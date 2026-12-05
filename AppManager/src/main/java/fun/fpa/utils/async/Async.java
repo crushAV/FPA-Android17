@@ -1,0 +1,217 @@
+/*
+ *                               _ooOoo_
+ *                              o8888888o
+ *                              88" . "88
+ *                              (| -_- |)
+ *                              O\  =  /O
+ *                           ____/`- -'\____
+ *                         .'  \\|     |//  `.
+ *                        /  \\|||  :  |||//  \
+ *                       /  _||||| -:- |||||-  \
+ *                       |   | \\\  -  /// |   |
+ *                       | \_|  ''\- -/''  |   |
+ *                       \  .-\__  `-`  ___/-. /
+ *                     ___`. .'  / -.- \  `. . __
+ *                  ."" '<  `.___\_<|>_/___.'  >'"".
+ *                 | | :  `- \`.;`\ _ /`;.`/ - ` : | |
+ *                 \  \ `-.   \_ __\ /__ _/   .-` /  /
+ *            ======`-.____`-.___\_____/___.-`____.-'======
+ *                               `=- -='
+ *            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ *                       佛祖保佑        永无BUG
+ *              佛曰:
+ *                     写字楼里写字间，写字间里程序员；
+ *                     程序人员写程序，又拿程序换酒钱。
+ *                     酒醒只在网上坐，酒醉还来网下眠；
+ *                     酒醉酒醒日复日，网上网下年复年。
+ *                     但愿老死电脑间，不愿鞠躬老板前；
+ *                     奔驰宝马贵者趣，公交自行程序员。
+ *                     别人笑我忒疯癫，我笑自己命太贱；
+ *                     不见满街漂亮妹，哪个归得程序员？
+ */
+
+package fun.fpa.utils.async;
+
+import android.app.ProgressDialog;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import fun.fpa.FPAApp;
+import fun.fpa.R;
+
+
+/**
+ * 负责Async相关逻辑。
+ */
+public class Async {
+    /**
+     * 定义NoExceptionRunnable相关能力约束。
+     */
+    public interface NoExceptionRunnable{
+        /**
+         * 处理run相关逻辑。
+         */
+        void run() throws Throwable;
+    }
+    /**
+     * 定义LoadingRunnable相关能力约束。
+     */
+    public interface LoadingRunnable{
+        /**
+         * 处理run相关逻辑。
+         */
+        void run(LoadingOperator operator) throws Throwable;
+    }
+    /**
+     * 定义LoadingOperator相关能力约束。
+     */
+    public interface LoadingOperator{
+        /**
+         * 设置Text相关状态。
+         */
+        void setText(String text);
+    }
+    /**
+     * 定义OnFailedRunnable相关能力约束。
+     */
+    public interface OnFailedRunnable{
+        /**
+         * 处理run相关逻辑。
+         */
+        void run(Throwable t);
+    }
+    /**
+     * 处理safeInvoke相关逻辑。
+     */
+    public static void safeInvoke(NoExceptionRunnable run){
+        try {
+            run.run();
+        }catch (Throwable t){
+
+        }
+    }
+    /**
+     * 处理runOnUi相关逻辑。
+     */
+    public static void runOnUi(NoExceptionRunnable run, OnFailedRunnable onFailed){
+        getMainHandler().post(()->{
+            try {
+                run.run();
+            }catch (Throwable t){
+                try {
+                    onFailed.run(t);
+                }catch (Throwable t2){
+
+                }
+            }
+        });
+    }
+    /**
+     * 处理runOnUi相关逻辑。
+     */
+    public static void runOnUi(NoExceptionRunnable run, long time){
+        getMainHandler().postDelayed(()->{
+            try {
+                run.run();
+            }catch (Throwable t){
+
+            }
+        },time);
+    }
+    /**
+     * 处理runOnUi相关逻辑。
+     */
+    public static void runOnUi(NoExceptionRunnable run){
+        getMainHandler().post(()->{
+            try {
+                run.run();
+            }catch (Throwable t){
+
+            }
+        });
+    }
+    /**
+     * 处理runLoading相关逻辑。
+     */
+    public static void runLoading(Context mContext, LoadingRunnable run){
+        sendToMainHandler(()->{
+            ProgressDialog mDialog = new ProgressDialog(mContext);
+            mDialog.setTitle(mContext.getString(R.string.dialog_loading));
+            mDialog.setCancelable(false);
+            mDialog.show();
+            new Thread(()->{
+                try {
+                    run.run(text -> sendToMainHandler(()-> mDialog.setMessage(text)));
+                }catch (Throwable t){
+                    FPAApp.toast(mContext.getString(R.string.async_error_format, t));
+                    Log.e("AsyncErr", Log.getStackTraceString(t));
+                }finally {
+                    sendToMainHandler(mDialog::dismiss);
+                }
+            },"AsyncRunOnUI").start();
+        });
+    }
+    /**
+     * 处理runCommon相关逻辑。
+     */
+    public static void runCommon(String tag, NoExceptionRunnable run){
+        new Thread(()->{
+            try {
+                run.run();
+            }catch (Throwable t){
+
+            }
+        },tag).start();
+    }
+    /**
+     * 处理runCommon相关逻辑。
+     */
+    public static void runCommon(String tag, NoExceptionRunnable run,OnFailedRunnable onFailed){
+        new Thread(()->{
+            try {
+                run.run();
+            }catch (Throwable t){
+                try {
+                    onFailed.run(t);
+                }catch (Throwable t2){
+
+                }
+            }
+        },tag).start();
+    }
+    private static Handler mainHandler;
+    /**
+     * 处理sendToMainHandler相关逻辑。
+     */
+    private static void sendToMainHandler(Runnable run){
+        getMainHandler().post(run);
+    }
+    /**
+     * 获取MainHandler相关信息。
+     */
+    private static Handler getMainHandler(){
+        if (mainHandler == null){
+            mainHandler = new Handler(Looper.getMainLooper());
+        }
+        return mainHandler;
+    }
+    private final static ExecutorService threadPool = Executors.newFixedThreadPool(8);
+    /**
+     * 处理runAsyncThread8相关逻辑。
+     */
+    public static void runAsyncThread8(Runnable runnable){
+        threadPool.submit(runnable);
+    }
+    private final static ExecutorService singleThreadPool = Executors.newFixedThreadPool(2);
+    /**
+     * 处理runAsyncThread2相关逻辑。
+     */
+    public static void runAsyncThread2(Runnable runnable){
+        threadPool.submit(runnable);
+    }
+}

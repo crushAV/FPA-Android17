@@ -1,0 +1,311 @@
+package fun.fpa.utils;
+
+import static java.security.AccessController.getContext;
+
+import android.annotation.SuppressLint;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Process;
+import android.util.Log;
+
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import fun.fpa.provider.InstallProvider;
+
+/**
+ * PMUtils 工具类，负责通用辅助逻辑。
+ */
+public class PMUtils {
+    /**
+     * 负责RemoteInstallStage相关逻辑。
+     */
+    public static class RemoteInstallStage {
+        public final File stageDir;
+        public final ArrayList<String> stagedPaths;
+
+        /**
+         * 初始化RemoteInstallStage实例。
+         */
+        public RemoteInstallStage(File stageDir, ArrayList<String> stagedPaths) {
+            this.stageDir = stageDir;
+            this.stagedPaths = stagedPaths;
+        }
+
+        /**
+         * 处理cleanup相关逻辑。
+         */
+        public void cleanup() {
+            FileUtils.delete(stageDir);
+        }
+    }
+
+    /**
+     * 判断apks相关状态。
+     */
+    public static boolean isapks(String path){
+        try {
+            ZipFile zf = new ZipFile(path);
+            ZipEntry ze = zf.getEntry("base.apk");
+            zf.close();
+            if (ze != null) {
+                return true;
+            }
+        }catch (Exception ignored){}
+        return false;
+    }
+    /**
+     * 获取ApkPackageName相关信息。
+     */
+    public static String getApkPackageName(Context context,String apkPath){
+        try {
+            PackageManager manager = context.getPackageManager();
+            PackageInfo info = manager.getPackageArchiveInfo(apkPath, 0);
+            return info.packageName;
+        }catch (Exception e){
+            return "";
+        }
+    }
+    /**
+     * 获取InstallSign相关信息。
+     */
+    public static String getInstallSign(Context context,String packageName){
+        try {
+            PackageManager manager = context.getPackageManager();
+            PackageInfo info = manager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+            return info.signingInfo.getApkContentsSigners()[0].toCharsString();
+        }catch (Exception e){
+            return "";
+        }
+
+    }
+    /**
+     * 获取ApkSign相关信息。
+     */
+    public static String getApkSign(Context context,String apkPath){
+        try {
+            PackageManager manager = context.getPackageManager();
+            PackageInfo info = manager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+            return info.signingInfo.getApkContentsSigners()[0].toCharsString();
+        }catch (Exception e){
+            return "";
+        }
+    }
+
+    /**
+     * 获取ApkVersionCode相关信息。
+     */
+    public static long getApkVersionCode(Context context,String apkPath){
+        try {
+            PackageManager manager = context.getPackageManager();
+            PackageInfo info = manager.getPackageArchiveInfo(apkPath, 0);
+            return info.getLongVersionCode();
+        }catch (Exception e){
+            return 0;
+        }
+    }
+    /**
+     * 获取ApkSignHash相关信息。
+     */
+    public static int getApkSignHash(Context context,String apkPath){
+        try {
+            PackageManager manager = context.getPackageManager();
+            PackageInfo info = manager.getPackageInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+            return info.signingInfo.getApkContentsSigners()[0].hashCode();
+        }catch (Exception e){
+            return 0;
+        }
+    }
+    /**
+     * 处理uninstallApk相关逻辑。
+     */
+    public static void uninstallApk(Context context,String packageName){
+        try {
+            Uri packageURI = Uri.parse("package:" + packageName);
+            Intent uninstallIntent = new Intent(Intent.ACTION_DELETE, packageURI);
+            uninstallIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(uninstallIntent);
+        }catch (Exception ignored){
+
+        }
+    }
+
+    /**
+     * 处理stageForRemoteInstall相关逻辑。
+     */
+    public static RemoteInstallStage stageForRemoteInstall(Context context, List<String> sourcePaths) throws IOException {
+        if (sourcePaths == null || sourcePaths.isEmpty()) {
+            throw new IOException("No APK paths provided for remote install staging");
+        }
+
+        File mediaRoot = new File(Environment.getExternalStorageDirectory(), "Android/media/" + context.getPackageName() + "/install");
+        if (!mediaRoot.exists() && !mediaRoot.mkdirs()) {
+            throw new IOException("Failed to create media install root: " + mediaRoot.getAbsolutePath());
+        }
+
+        String requestId = String.format(Locale.ROOT, "req_%d", System.currentTimeMillis());
+        File stageDir = new File(mediaRoot, requestId);
+        if (!stageDir.exists() && !stageDir.mkdirs()) {
+            throw new IOException("Failed to create media install stage dir: " + stageDir.getAbsolutePath());
+        }
+
+        ArrayList<String> stagedPaths = new ArrayList<>();
+        boolean isSplitInstall = sourcePaths.size() > 1;
+        try {
+            for (int i = 0; i < sourcePaths.size(); i++) {
+                File sourceFile = new File(sourcePaths.get(i));
+                if (!sourceFile.exists() || !sourceFile.isFile()) {
+                    throw new IOException("APK not found: " + sourceFile.getAbsolutePath());
+                }
+                String targetName = isSplitInstall && i == 0 ? "base.apk" : sourceFile.getName();
+                File targetFile = new File(stageDir, targetName);
+                copyFileOrThrow(sourceFile, targetFile);
+                stagedPaths.add(targetFile.getAbsolutePath());
+            }
+            return new RemoteInstallStage(stageDir, stagedPaths);
+        } catch (IOException e) {
+            FileUtils.delete(stageDir);
+            throw e;
+        }
+    }
+
+    /**
+     * 复制FileOrThrow相关内容。
+     */
+    private static void copyFileOrThrow(File sourceFile, File targetFile) throws IOException {
+        File parent = targetFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("Failed to create directory: " + parent.getAbsolutePath());
+        }
+
+        try (FileInputStream fis = new FileInputStream(sourceFile);
+             FileOutputStream fos = new FileOutputStream(targetFile)) {
+            byte[] buffer = new byte[8192];
+            int len;
+            while ((len = fis.read(buffer)) != -1) {
+                fos.write(buffer, 0, len);
+            }
+            fos.flush();
+        }
+    }
+
+    /**
+     * 处理installApk相关逻辑。
+     */
+    public static void installApk(Context context, String path){
+        // 大包复制要几秒到几十秒，放在主线程会阻塞 UI 触发 ANR，
+        // 表现就是界面被系统退出或点击无响应。
+        new Thread(() -> {
+            try {
+                File apk = new File(path);
+                if (!apk.isFile() || apk.length() == 0) {
+                    throw new IllegalStateException("apk 不存在或为空: " + path);
+                }
+
+                // 产物本来就在应用 cacheDir 里，直接交给 FileProvider，
+                // 不再往外部存储复制一份（大包上是双重开销）。
+                Uri apkUri = FileProvider.getUriForFile(context,
+                        context.getApplicationContext().getPackageName() + ".FileProvider", apk);
+
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                intent.addCategory("android.intent.category.DEFAULT");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+
+                context.startActivity(intent);
+            } catch (Throwable ex) {
+                // 复制/拉起失败必须告知，否则用户只看到“没反应”。
+                Log.e("PMUtils", "install apk failed", ex);
+                android.os.Handler main = new android.os.Handler(
+                        context.getMainLooper());
+                main.post(() -> android.widget.Toast.makeText(context,
+                        "拉起安装失败：" + ex, android.widget.Toast.LENGTH_LONG).show());
+            }
+        }, "fpa-install-apk").start();
+    }
+    /**
+     * 处理installApks相关逻辑。
+     */
+    public static void installApks(Context context, String baseApk, List<String> apkFiles){
+        // 同 installApk：复制 + 写 session 都很耗时，不能占主线程。
+        new Thread(() -> installApksBlocking(context, baseApk, apkFiles),
+                "fpa-install-apks").start();
+    }
+
+    private static void installApksBlocking(Context context, String baseApk, List<String> apkFiles){
+        try {
+            String baseApkPath = context.getCacheDir() + "/base_install.apk";
+            FileUtils.copy(baseApk, baseApkPath);
+            ArrayList<String> mPatchs = new ArrayList<>();
+            mPatchs.add(baseApkPath);
+            mPatchs.addAll(apkFiles);
+
+
+            PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
+            for (PackageInstaller.SessionInfo info : packageInstaller.getMySessions()) {
+                packageInstaller.abandonSession(info.getSessionId());
+            }
+            // 创建 session 参数
+            PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setInstallLocation(0);params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+
+            // 创建 Session
+            int sessionId = packageInstaller.createSession(params);
+            PackageInstaller.Session session = packageInstaller.openSession(sessionId);
+
+            // 写入所有 split apk 到 session
+            for (String path : mPatchs) {
+                File apk = new File(path);
+                String name = apk.getName();
+                long sizeBytes = apk.length();
+                OutputStream out = session.openWrite(name, 0, sizeBytes);
+                InputStream in = new FileInputStream(apk);
+
+                DataUtils.copyStream(in, out);
+                session.fsync(out);
+
+                in.close();
+                out.close();
+            }
+
+            // 提交安装
+            Intent callbackIntent = new Intent(context, InstallProvider.class);
+            PendingIntent pendingIntent = PendingIntent.getService(
+                    context,
+                    0,
+                    callbackIntent,
+                    PendingIntent.FLAG_MUTABLE
+            );
+
+            InstallProvider.mContext = context;
+
+            session.commit(pendingIntent.getIntentSender());
+            session.close();
+
+        }catch (Exception e){
+            Log.e("FPA", "installApks failed", e);
+        }
+
+    }
+}

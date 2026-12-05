@@ -1,0 +1,524 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+import javax.inject.Inject
+
+import org.gradle.process.ExecOperations
+
+// Gradle 9 移除了 Project.exec()，只能通过注入的 ExecOperations 执行外部命令。
+abstract class FpaExecHolder {
+    @Inject
+    abstract ExecOperations getExecOperations()
+}
+ext.fpaExecHolder = project.objects.newInstance(FpaExecHolder)
+
+ext.fpaHookLibs = ['lsplant', 'pine', 'lsplantnoline']
+ext.fpaWrapperLibs = ['xp89', 'xp100', 'xp101', 'xp102']
+
+ext.getFpaStringProperty = { List<String> names, String defaultValue = null ->
+    for (String name : names) {
+        if (project.hasProperty(name)) {
+            def value = project.property(name)?.toString()?.trim()
+            if (value) {
+                return value
+            }
+        }
+    }
+    return defaultValue
+}
+
+ext.requireFpaStringProperty = { List<String> names, String displayName ->
+    def value = getFpaStringProperty(names, null)
+    if (value == null) {
+        throw new GradleException("缺少属性 ${displayName}，可通过 ${names.collect { "-P${it}=..." }.join(' 或 ')} 传入")
+    }
+    return value
+}
+
+ext.resolveFpaPathProperty = { List<String> names, String defaultPath = null ->
+    def rawPath = getFpaStringProperty(names, defaultPath)
+    if (rawPath == null || rawPath.trim().isEmpty()) {
+        return null
+    }
+    return file(rawPath)
+}
+
+ext.fpaIsWindows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+ext.fpaJavaExecutable = new File(System.getProperty('java.home'), fpaIsWindows ? 'bin/java.exe' : 'bin/java').absolutePath
+ext.fpaPackagingDir = layout.buildDirectory.dir('fpa-packaging')
+
+ext.fpaPackagingFile = { String relativePath ->
+    fpaPackagingDir.get().file(relativePath).asFile
+}
+
+ext.copyFpaFile = { File from, File to ->
+    if (!from.isFile()) {
+        throw new GradleException("缺少输入文件: ${from}")
+    }
+    if (to.parentFile != null) {
+        to.parentFile.mkdirs()
+    }
+    Files.copy(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+}
+
+ext.writeFpaBytes = { File target, byte[] data ->
+    if (target.parentFile != null) {
+        target.parentFile.mkdirs()
+    }
+    Files.write(target.toPath(), data)
+}
+
+ext.readFpaZipEntry = { File archive, String entryName ->
+    if (!archive.isFile()) {
+        throw new GradleException("缺少归档文件: ${archive}")
+    }
+    try {
+        ZipFile zipFile = new ZipFile(archive)
+        try {
+            ZipEntry entry = zipFile.getEntry(entryName)
+            if (entry == null) {
+                throw new GradleException("${archive} 中缺少条目 ${entryName}")
+            }
+            InputStream inputStream = zipFile.getInputStream(entry)
+            try {
+                return inputStream.bytes
+            } finally {
+                inputStream.close()
+            }
+        } finally {
+            zipFile.close()
+        }
+    } catch (IOException exception) {
+        throw new GradleException("读取 ${archive} 的 ${entryName} 失败", exception)
+    }
+}
+
+ext.copyFpaZipEntries = { File archive, ZipOutputStream outputStream, Set<String> writtenEntries, Closure<Boolean> includeEntry ->
+    if (!archive.isFile()) {
+        throw new GradleException("缺少归档文件: ${archive}")
+    }
+    try {
+        ZipInputStream inputStream = new ZipInputStream(new FileInputStream(archive))
+        try {
+            ZipEntry entry
+            byte[] buffer = new byte[8192]
+            while ((entry = inputStream.nextEntry) != null) {
+                String entryName = entry.name
+                if (!includeEntry.call(entryName)) {
+                    inputStream.closeEntry()
+                    continue
+                }
+                if (!writtenEntries.add(entryName)) {
+                    inputStream.closeEntry()
+                    continue
+                }
+                ZipEntry newEntry = new ZipEntry(entryName)
+                newEntry.comment = entry.comment
+                newEntry.extra = entry.extra
+                newEntry.time = entry.time
+                if (entry.method == ZipEntry.STORED) {
+                    newEntry.method = ZipEntry.STORED
+                    newEntry.size = entry.size
+                    newEntry.compressedSize = entry.compressedSize
+                    newEntry.crc = entry.crc
+                }
+                outputStream.putNextEntry(newEntry)
+                if (!entry.directory) {
+                    int length
+                    while ((length = inputStream.read(buffer)) != -1) {
+                        outputStream.write(buffer, 0, length)
+                    }
+                }
+                outputStream.closeEntry()
+                inputStream.closeEntry()
+            }
+        } finally {
+            inputStream.close()
+        }
+    } catch (IOException exception) {
+        throw new GradleException("复制 ${archive} 条目失败", exception)
+    }
+}
+
+ext.addFpaZipEntry = { ZipOutputStream outputStream, Set<String> writtenEntries, String entryName, byte[] data ->
+    if (!writtenEntries.add(entryName)) {
+        throw new GradleException("检测到重复条目: ${entryName}")
+    }
+    ZipEntry zipEntry = new ZipEntry(entryName)
+    outputStream.putNextEntry(zipEntry)
+    outputStream.write(data)
+    outputStream.closeEntry()
+}
+
+ext.execFpaCommand = { List<String> cmd ->
+    fpaExecHolder.execOperations.exec {
+        workingDir = rootDir
+        commandLine(cmd)
+    }
+}
+
+ext.getFpaToolPaths = {
+    [
+            d8       : resolveFpaPathProperty(['fpa.tools.d8', 'fpaD8'], 'd8.jar'),
+            androidJar: resolveFpaPathProperty(['fpa.tools.androidJar', 'fpaAndroidJar'], 'android.jar'),
+            zipalign : resolveFpaPathProperty(['fpa.tools.zipalign', 'fpaZipalign'], fpaIsWindows ? 'zipalign.exe' : 'zipalign'),
+            apksigner: resolveFpaPathProperty(['fpa.tools.apksigner', 'fpaApksigner'], 'apksigner.jar')
+    ]
+}
+
+ext.getFpaSigningConfig = {
+    [
+            keystore: resolveFpaPathProperty(['fpa.signing.keystore', 'fpaKeystore']),
+            alias   : getFpaStringProperty(['fpa.signing.alias', 'fpaKeyAlias']),
+            password: getFpaStringProperty(['fpa.signing.password', 'fpaKeyPassword'])
+    ]
+}
+
+// FPA 官方默认签名（CN=FPA, O=FunProject），签名材料与 xpatch-manager 的 assets/xp/sign/fpa 一致。
+ext.fpaDefaultKeystoreFile = rootProject.file('gradle/fpa_default.p12')
+ext.fpaDefaultKeystorePassword = '12345678'
+ext.fpaDefaultKeyAlias = 'fpa'
+ext.fpaDefaultKeyPassword = '12345678'
+
+ext.computeFpaCertSha256 = { File keystoreFile, String alias, String password ->
+    if (keystoreFile == null || !keystoreFile.isFile() || alias == null || password == null) {
+        return ''
+    }
+    for (String type : ['JKS', 'PKCS12']) {
+        try {
+            def keyStore = java.security.KeyStore.getInstance(type)
+            keystoreFile.withInputStream { InputStream input ->
+                keyStore.load(input, password.toCharArray())
+            }
+            def certificate = keyStore.getCertificate(alias)
+            if (certificate != null) {
+                def digest = java.security.MessageDigest.getInstance('SHA-256').digest(certificate.getEncoded())
+                return digest.collect { String.format('%02x', it & 0xff) }.join()
+            }
+        } catch (Exception ignored) {
+        }
+    }
+    return ''
+}
+
+ext.fpaDebugCertSha256 = computeFpaCertSha256(fpaDefaultKeystoreFile, fpaDefaultKeyAlias, fpaDefaultKeystorePassword)
+
+ext.getFpaEffectiveSigningConfig = {
+    def configured = getFpaSigningConfig()
+    boolean anyConfigured = configured.keystore != null || configured.alias || configured.password
+    if (!anyConfigured) {
+        return [
+                keystore: fpaDefaultKeystoreFile,
+                alias   : fpaDefaultKeyAlias,
+                password: fpaDefaultKeystorePassword,
+                debug   : false
+        ]
+    }
+    if (!configured.keystore?.isFile()) {
+        throw new GradleException("签名文件不存在: ${configured.keystore}")
+    }
+    if (!configured.alias || !configured.password) {
+        throw new GradleException('签名配置不完整，请同时提供 -PfpaKeyAlias 与 -PfpaKeyPassword')
+    }
+    return configured + [debug: false]
+}
+
+ext.fpaDebugSigning = false
+
+ext.fpaSigningCertSha256 = {
+    def signing = getFpaEffectiveSigningConfig()
+    def signCertSha256 = computeFpaCertSha256(signing.keystore, signing.alias, signing.password)
+    if (!signCertSha256) {
+        throw new GradleException("无法从签名配置中读取证书: ${signing.keystore}")
+    }
+    return signCertSha256
+}()
+
+ext.getFpaOutputFiles = {
+    [
+            unsigned: resolveFpaPathProperty(['fpa.output.unsigned', 'fpaUnsignedOutput'], 'release/~FPAApp-unsigned.Apk'),
+            signed  : resolveFpaPathProperty(['fpa.output.signed', 'fpaOutput'], 'release/~FPAApp.Apk')
+    ]
+}
+
+ext.getFpaArtifactFiles = {
+    [
+            managerApk       : file('AppManager/build/outputs/apk/release/AppManager-release-unsigned.apk'),
+            loaderAar        : file('core/loader/build/outputs/aar/loader-release.aar'),
+            coreAar          : file('core/core/build/outputs/aar/core-release.aar'),
+            hiddenApiWrapper : file('stub/hidden_api_wrapper/build/libs/hidden_api_wrapper.jar')
+    ]
+}
+
+ext.verifyFpaPackagingCommonInputs = {
+    def tools = getFpaToolPaths()
+    tools.each { name, path ->
+        if (!path?.isFile()) {
+            throw new GradleException("缺少工具文件 ${name}: ${path}")
+        }
+    }
+    getFpaArtifactFiles().each { name, path ->
+        if (!path.isFile()) {
+            throw new GradleException("缺少构建产物 ${name}: ${path}")
+        }
+    }
+    fpaHookLibs.each { hookLib ->
+        File hookAar = file("hook/${hookLib}/build/outputs/aar/${hookLib}-release.aar")
+        if (!hookAar.isFile()) {
+            throw new GradleException("缺少 hook 产物 ${hookLib}: ${hookAar}")
+        }
+    }
+    fpaWrapperLibs.each { wrapperLib ->
+        File wrapperAar = file("wrapper/${wrapperLib}/build/outputs/aar/${wrapperLib}-release.aar")
+        if (!wrapperAar.isFile()) {
+            throw new GradleException("缺少 wrapper 产物 ${wrapperLib}: ${wrapperAar}")
+        }
+    }
+}
+
+ext.runFpaD8 = { File inputJar, File outputArchive, boolean withAndroidJar ->
+    def tools = getFpaToolPaths()
+    if (outputArchive.parentFile != null) {
+        outputArchive.parentFile.mkdirs()
+    }
+    def commandLine = [
+            fpaJavaExecutable,
+            '-cp', tools.d8.absolutePath,
+            'com.android.tools.r8.D8'
+    ]
+    if (withAndroidJar) {
+        commandLine += ['--lib', tools.androidJar.absolutePath]
+    }
+    commandLine += [
+            '--release',
+            '--min-api', '28',
+            '--output', outputArchive.absolutePath,
+            inputJar.absolutePath
+    ]
+    execFpaCommand(commandLine)
+}
+
+ext.buildFpaUnsignedApk = {
+    verifyFpaPackagingCommonInputs()
+    def artifacts = getFpaArtifactFiles()
+    def tools = getFpaToolPaths()
+    def outputs = getFpaOutputFiles()
+    File workspaceDir = fpaPackagingDir.get().asFile
+    delete(workspaceDir)
+    workspaceDir.mkdirs()
+    outputs.unsigned.parentFile.mkdirs()
+
+    File managerApk = fpaPackagingFile('manager.apk')
+    File appStubAar = fpaPackagingFile('app_stub.aar')
+    File coreAar = fpaPackagingFile('core.aar')
+    File hiddenApiWrapperJar = fpaPackagingFile('hidden_api_wrapper.jar')
+    File appStubPreJar = fpaPackagingFile('app_stub_pre.jar')
+    File corePreJar = fpaPackagingFile('core_pre.jar')
+    File coreMergedJar = fpaPackagingFile('core_pre0.jar')
+    File coreArm64So = fpaPackagingFile('core_arm64.so')
+    File appStubDexArchive = fpaPackagingFile('app_stub.zip')
+    File coreDexArchive = fpaPackagingFile('core.zip')
+    File appStubDex = fpaPackagingFile('app_stub_pre.dex')
+    File coreDex = fpaPackagingFile('core_pre.dex')
+    File packagedApk = fpaPackagingFile('manager0.apk')
+
+    copyFpaFile(artifacts.managerApk, managerApk)
+    copyFpaFile(artifacts.loaderAar, appStubAar)
+    copyFpaFile(artifacts.coreAar, coreAar)
+    copyFpaFile(artifacts.hiddenApiWrapper, hiddenApiWrapperJar)
+
+    writeFpaBytes(appStubPreJar, readFpaZipEntry(appStubAar, 'classes.jar'))
+    writeFpaBytes(corePreJar, readFpaZipEntry(coreAar, 'classes.jar'))
+    writeFpaBytes(coreArm64So, readFpaZipEntry(coreAar, 'jni/arm64-v8a/libfpacore.so'))
+
+    ZipOutputStream coreMergeOutput = new ZipOutputStream(new FileOutputStream(coreMergedJar))
+    try {
+        Set<String> mergedEntries = new LinkedHashSet<>()
+        copyFpaZipEntries(corePreJar, coreMergeOutput, mergedEntries) { true }
+        copyFpaZipEntries(hiddenApiWrapperJar, coreMergeOutput, mergedEntries) { String entryName ->
+            entryName.startsWith('fpa/bridge')
+        }
+    } finally {
+        coreMergeOutput.close()
+    }
+
+    runFpaD8(appStubPreJar, appStubDexArchive, true)
+    runFpaD8(coreMergedJar, coreDexArchive, true)
+    writeFpaBytes(appStubDex, readFpaZipEntry(appStubDexArchive, 'classes.dex'))
+    writeFpaBytes(coreDex, readFpaZipEntry(coreDexArchive, 'classes.dex'))
+
+    ZipOutputStream apkOutput = new ZipOutputStream(new FileOutputStream(packagedApk))
+    try {
+        Set<String> apkEntries = new LinkedHashSet<>()
+        copyFpaZipEntries(managerApk, apkOutput, apkEntries) { String entryName ->
+            !entryName.startsWith('extra/')
+        }
+        addFpaZipEntry(apkOutput, apkEntries, 'extra/app_stub.dex', appStubDex.bytes)
+        addFpaZipEntry(apkOutput, apkEntries, 'extra/core.dex', coreDex.bytes)
+        addFpaZipEntry(apkOutput, apkEntries, 'extra/core.so', coreArm64So.bytes)
+
+        fpaHookLibs.each { String hookLib ->
+            File hookAar = file("hook/${hookLib}/build/outputs/aar/${hookLib}-release.aar")
+            File hookJar = fpaPackagingFile("${hookLib}_classes.jar")
+            File hookDexArchive = fpaPackagingFile("${hookLib}_dex.zip")
+            writeFpaBytes(hookJar, readFpaZipEntry(hookAar, 'classes.jar'))
+            runFpaD8(hookJar, hookDexArchive, false)
+            addFpaZipEntry(apkOutput, apkEntries, "extra/${hookLib}.dex", readFpaZipEntry(hookDexArchive, 'classes.dex'))
+            addFpaZipEntry(apkOutput, apkEntries, "extra/${hookLib}.so", readFpaZipEntry(hookAar, "jni/arm64-v8a/lib${hookLib}.so"))
+        }
+
+        fpaWrapperLibs.each { String wrapperLib ->
+            File wrapperAar = file("wrapper/${wrapperLib}/build/outputs/aar/${wrapperLib}-release.aar")
+            File wrapperJar = fpaPackagingFile("${wrapperLib}_classes.jar")
+            File wrapperDexArchive = fpaPackagingFile("${wrapperLib}_dex.zip")
+            writeFpaBytes(wrapperJar, readFpaZipEntry(wrapperAar, 'classes.jar'))
+            runFpaD8(wrapperJar, wrapperDexArchive, false)
+            addFpaZipEntry(apkOutput, apkEntries, "extra/${wrapperLib}.dex", readFpaZipEntry(wrapperDexArchive, 'classes.dex'))
+        }
+    } finally {
+        apkOutput.close()
+    }
+
+    execFpaCommand([
+            tools.zipalign.absolutePath,
+            '-v',
+            '-f',
+            '-P',
+            '16',
+            '4',
+            packagedApk.absolutePath,
+            outputs.unsigned.absolutePath
+    ])
+
+    return outputs.unsigned
+}
+
+def fpaPackagingDependencies = [
+        ':AppManager:assembleRelease',
+        ':core:loader:assembleRelease',
+        ':core:core:assembleRelease',
+        ':stub:hidden_api_wrapper:jar',
+        ':wrapper:xp89:assembleRelease',
+        ':wrapper:xp100:assembleRelease',
+        ':wrapper:xp101:assembleRelease',
+        ':wrapper:xp102:assembleRelease',
+        ':hook:lsplant:assembleRelease',
+        ':hook:pine:assembleRelease',
+        ':hook:lsplantnoline:assembleRelease'
+]
+
+tasks.register('buildFpaReleaseArtifacts') {
+    group = 'build'
+    description = 'Builds all intermediate release artifacts required by the FPA packaging pipeline.'
+    dependsOn(fpaPackagingDependencies)
+}
+
+tasks.register('cleanFpaPackaging', Delete) {
+    group = 'build'
+    description = 'Deletes the temporary workspace used by the FPA packaging pipeline.'
+    delete(fpaPackagingDir)
+}
+
+tasks.register('packageFpaReleaseUnsigned') {
+    group = 'build'
+    description = 'Packages the final unsigned FPA release APK from the built module artifacts.'
+    dependsOn(tasks.named('buildFpaReleaseArtifacts'), tasks.named('cleanFpaPackaging'))
+    outputs.file(provider { getFpaOutputFiles().unsigned })
+    outputs.upToDateWhen { false }
+    doLast {
+        File unsignedOutput = getFpaOutputFiles().unsigned
+        Files.deleteIfExists(unsignedOutput.toPath())
+        File unsignedApk = buildFpaUnsignedApk()
+        logger.lifecycle("FPA unsigned APK 已生成: ${unsignedApk}")
+    }
+}
+
+tasks.register('verifyFpaPackaging') {
+    group = 'verification'
+    description = 'Validates that the packaged unsigned FPA APK contains all embedded runtime payloads.'
+    dependsOn(tasks.named('packageFpaReleaseUnsigned'))
+    doLast {
+        File unsignedApk = getFpaOutputFiles().unsigned
+        List<String> requiredEntries = [
+                'extra/app_stub.dex',
+                'extra/core.dex',
+                'extra/core.so'
+        ]
+        requiredEntries += fpaHookLibs.collectMany { hookLib ->
+            ["extra/${hookLib}.dex", "extra/${hookLib}.so"]
+        }
+        requiredEntries += fpaWrapperLibs.collect { wrapperLib ->
+            "extra/${wrapperLib}.dex"
+        }
+
+        ZipFile zipFile = new ZipFile(unsignedApk)
+        try {
+            List<String> missingEntries = requiredEntries.findAll { entryName -> zipFile.getEntry(entryName) == null }
+            if (!missingEntries.isEmpty()) {
+                throw new GradleException("打包校验失败，缺少条目: ${missingEntries.join(', ')}")
+            }
+        } finally {
+            zipFile.close()
+        }
+
+        logger.lifecycle("FPA 打包校验通过: ${unsignedApk}")
+    }
+}
+
+tasks.register('packageFpaRelease') {
+    group = 'build'
+    description = 'Packages and signs the final FPA release APK.'
+    dependsOn(tasks.named('packageFpaReleaseUnsigned'))
+    outputs.file(provider { getFpaOutputFiles().signed })
+    outputs.upToDateWhen { false }
+    doLast {
+        def signing = getFpaEffectiveSigningConfig()
+        def tools = getFpaToolPaths()
+        def outputs = getFpaOutputFiles()
+        File unsignedApk = outputs.unsigned
+        File signedApk = outputs.signed
+
+        if (signing.debug) {
+            logger.lifecycle('未配置签名，已使用内置的 FPA 默认签名进行打包')
+        }
+        if (!signing.keystore?.isFile()) {
+            throw new GradleException("缺少签名文件: ${signing.keystore}")
+        }
+        if (!signing.alias || !signing.password) {
+            throw new GradleException('签名配置不完整，请同时提供 -PfpaKeyAlias 与 -PfpaKeyPassword')
+        }
+
+        signedApk.parentFile.mkdirs()
+        Files.deleteIfExists(signedApk.toPath())
+        execFpaCommand([
+                fpaJavaExecutable,
+                '-jar', tools.apksigner.absolutePath,
+                'sign',
+                '--ks', signing.keystore.absolutePath,
+                '--ks-key-alias', signing.alias,
+                '--ks-pass', "pass:${signing.password}",
+                '--v1-signing-enabled', 'false',
+                '--v2-signing-enabled', 'true',
+                '--v3-signing-enabled', 'true',
+                '--v4-signing-enabled', 'false',
+                '--in', unsignedApk.absolutePath,
+                '--out', signedApk.absolutePath
+        ])
+        execFpaCommand([
+                fpaJavaExecutable,
+                '-jar', tools.apksigner.absolutePath,
+                'verify',
+                '--verbose',
+                signedApk.absolutePath
+        ])
+        logger.lifecycle("FPA signed APK 已生成: ${signedApk}")
+    }
+}
+
+
+

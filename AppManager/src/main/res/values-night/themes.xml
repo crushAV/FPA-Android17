@@ -1,0 +1,45 @@
+<resources>
+    <!-- Base application theme. -->
+    <style name="Base.Theme.FPA" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/fpa_primary</item>
+        <item name="colorOnPrimary">@color/fpa_on_primary</item>
+        <item name="colorPrimaryContainer">@color/fpa_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/fpa_on_primary_container</item>
+        <item name="colorSecondary">@color/fpa_secondary</item>
+        <item name="colorOnSecondary">@color/fpa_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/fpa_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/fpa_on_secondary_container</item>
+        <item name="colorTertiary">@color/fpa_tertiary</item>
+        <item name="colorOnTertiary">@color/fpa_on_tertiary</item>
+        <item name="colorTertiaryContainer">@color/fpa_tertiary_container</item>
+        <item name="colorOnTertiaryContainer">@color/fpa_on_tertiary_container</item>
+        <item name="colorError">@color/fpa_error</item>
+        <item name="colorOnError">@color/fpa_on_error</item>
+        <item name="colorErrorContainer">@color/fpa_error_container</item>
+        <item name="colorOnErrorContainer">@color/fpa_on_error_container</item>
+        <item name="android:colorBackground">@color/fpa_background</item>
+        <item name="colorOnBackground">@color/fpa_on_background</item>
+        <item name="colorSurface">@color/fpa_surface</item>
+        <item name="colorOnSurface">@color/fpa_on_surface</item>
+        <item name="colorSurfaceContainerLowest">@color/fpa_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/fpa_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/fpa_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/fpa_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/fpa_surface_container_highest</item>
+        <item name="colorSurfaceVariant">@color/fpa_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/fpa_on_surface_variant</item>
+        <item name="colorOutline">@color/fpa_outline</item>
+        <item name="colorOutlineVariant">@color/fpa_outline_variant</item>
+        <item name="colorControlHighlight">@color/fpa_primary_container</item>
+        <item name="android:windowBackground">@color/fpa_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.FPA.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.FPA.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.FPA.Large</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.FPA.MaterialAlertDialog</item>
+        <item name="floatingActionButtonStyle">@style/Widget.FPA.FloatingActionButton</item>
+    </style>
+</resources>

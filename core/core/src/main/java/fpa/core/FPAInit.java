@@ -1,0 +1,553 @@
+package fpa.core;
+
+import android.annotation.SuppressLint;
+import android.app.Instrumentation;
+import android.app.LoadedApk;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.Signature;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.ArrayMap;
+import android.util.Log;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.lsposed.hidden.HiddenApiBypass;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import dalvik.system.BaseDexClassLoader;
+import dalvik.system.InMemoryDexClassLoader;
+import fpa.core.module.ModuleLoader;
+import fpa.core.module.RemoteModule;
+import fpa.core.module.RemoteModuleProvider;
+import fpa.core.remote.RemoteAccessBridge;
+import fpa.core.signbypass.SignBypass;
+import fpa.hook.AppEnv;
+import fpa.hook.FPAHelper;
+import fpa.hook.FPAHook;
+import fpa.utils.AppUtils;
+import fpa.utils.DataUtils;
+
+/**
+ * FPA 启动入口，负责读取补丁配置、初始化 Hook Core，并在目标进程中完成运行时注入。
+ */
+public class FPAInit {
+    private static final String CONFIG_PATH = "fpa/config.json";
+    private static final String ORIGIN_PATH= "fpa/source.apk";
+    private static final String O_ORIGIN_PATH= "fpa/o_app.apk";
+    private static final String HOOK_CORE_PATH = "fpa/hook_core.dex";
+    private static final String TAG = "FPAInit";
+    static Object activityThread;
+    static LoadedApk loadedApk;
+    static ApplicationInfo selfApplicationInfo;
+
+    /**
+     * 串起 FPA 的完整初始化流程，包括配置读取、类加载器调整、Native 能力与模块加载。
+     */
+    public static void startInit(){
+        try {
+            AppUtils.removeProfileFiles(AppEnv.packageName);
+            AppUtils.remoteOATFiles(AppEnv.packageName);
+
+            new File(AppEnv.baseApp.dataDir + "/cache/android_id/").mkdirs();
+
+            performFPAConfig();
+            initHookCore();
+            preDeopt();
+
+            if (AppEnv.dynamicMode && AppEnv.packageName.equals(AppEnv.processName)){
+                try {
+                    getApplicationInfo();
+                    initClassLoaderInject();
+                    loadFPALib();
+                    injectFileProviderDexFile();
+                    FPAHook.log0(TAG,"switch app success ");
+                }catch (Throwable t){
+                    FPAHook.log0(TAG,"switch app failed " + Log.getStackTraceString(t));
+                }
+            }else {
+                createAppContext();
+                loadFPALib();
+            }
+
+            if (AppEnv.appContext != null) {
+                RemoteAccessBridge.initialize(AppEnv.appContext);
+            }
+
+            createFakeInstrumentation();
+
+            if (AppEnv.baseApp.appComponentFactory != null){
+                try {
+                    AppEnv.appClassLoader.loadClass(AppEnv.baseApp.appComponentFactory);
+                }catch (Exception ignored){ }
+            }
+
+
+            ModuleLoader.preloadWrapperDexes();
+            loadNativeBypass();
+            verifySelfApkRedirect();
+            refreshScopeModulePaths();
+
+            showDebugBuildToast();
+            initModules();
+
+            doLoop();
+        }catch (Throwable e){
+            FPAHook.log0(TAG,"create app failed " + Log.getStackTraceString(e));
+        }
+    }
+
+    /**
+     * 对关键系统方法预先去优化，降低后续 Hook 与替换流程受到编译优化的干扰。
+     */
+    private static void preDeopt(){
+        for (Method m : Instrumentation.class.getDeclaredMethods()){
+            if (m.getName().equals("newApplication")){
+                FPAHook.deopt0(m);
+                FPAHook.log0(TAG,"deopt " + m);
+            }
+        }
+
+        try {
+            for (Method m : LoadedApk.class.getDeclaredMethods()){
+                if (m.getName().contains("makeApplication")){
+                    FPAHook.deopt0(m);
+                    FPAHook.log0(TAG,"deopt " + m);
+                }
+            }
+        }catch (Exception ignored){}
+    }
+
+    /**
+     * 构造替代 Instrumentation 并回写到 ActivityThread，确保应用创建流程仍可控。
+     */
+    @SuppressLint({"SoonBlockedPrivateApi", "DiscouragedPrivateApi"})
+    private static void createFakeInstrumentation() {
+        try {
+            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+            Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+
+            Instrumentation instrumentation = new Instrumentation();
+            // mThread / mAppContext 声明在 Instrumentation 上，不随子类变化。
+            Class<?> instrumentationClz = Instrumentation.class;
+
+            Field mThreadField = findObjectField(instrumentationClz, "mThread");
+            mThreadField.setAccessible(true);
+            mThreadField.set(instrumentation, activityThread);
+
+            Field mAppContextField = findObjectField(instrumentationClz, "mAppContext");
+            mAppContextField.setAccessible(true);
+            mAppContextField.set(instrumentation, AppEnv.appContext);
+
+            Field mInstruemntationField = activityThreadClz.getDeclaredField("mInstrumentation");
+            mInstruemntationField.setAccessible(true);
+            mInstruemntationField.set(activityThread, instrumentation);
+        }catch (Exception e){
+            throw new ExceptionInInitializerError("FPA初始化失败!!!\n" + e);
+        }
+    }
+
+    /**
+     * 在启用文件提供器注入时，把附加 dex 动态插入应用 ClassLoader。
+     */
+    private static void injectFileProviderDexFile() throws Exception {
+        if (AppEnv.fp){
+            ZipFile zf = new ZipFile(AppEnv.selfApk);
+            var ze = zf.getEntry("fpa/fp");
+            byte[] data = DataUtils.readAllBytes(zf.getInputStream(ze));
+            zf.close();
+
+            // Android 17 上 DexFile 已没有内存构造器，只能借 InMemoryDexClassLoader
+            // 建一个临时加载器，再把它的 dexElements 接到应用加载器后面。
+            ClassLoader fpLoader = new InMemoryDexClassLoader(new ByteBuffer[]{ByteBuffer.wrap(data)}, null, AppEnv.appClassLoader);
+
+            Field f_pathList = findObjectField(BaseDexClassLoader.class, "pathList");
+            f_pathList.setAccessible(true);
+            Object pathList = f_pathList.get(AppEnv.appClassLoader);
+
+            Class<?> dexPathListClass = Class.forName("dalvik.system.DexPathList");
+            Field f_dexElements = findObjectField(dexPathListClass, "dexElements");
+            f_dexElements.setAccessible(true);
+            Object dexElements = f_dexElements.get(pathList);
+            Object fpDexElements = f_dexElements.get(f_pathList.get(fpLoader));
+
+            Object newArr = Array.newInstance(Class.forName("dalvik.system.DexPathList$Element"), Array.getLength(dexElements) + Array.getLength(fpDexElements));
+            for (int i=0;i<Array.getLength(dexElements);i++){
+                Array.set(newArr, i , Array.get(dexElements, i));
+            }
+            for (int i=0;i<Array.getLength(fpDexElements);i++){
+                Array.set(newArr, Array.getLength(dexElements) + i, Array.get(fpDexElements, i));
+            }
+            f_dexElements.set(pathList, newArr);
+        }
+    }
+
+
+    /**
+     * 在动态模式下替换 LoadedApk 与应用上下文使用的 ClassLoader。
+     */
+    private static void initClassLoaderInject() throws Exception {
+        Field mAppBindDataField = findObjectField(Class.forName("android.app.ActivityThread"), "mBoundApplication");
+        mAppBindDataField.setAccessible(true);
+        Object mAppBindData = mAppBindDataField.get(activityThread);
+
+        selfApplicationInfo.sourceDir = AppEnv.source_apk_path;
+        selfApplicationInfo.publicSourceDir = AppEnv.source_apk_path;
+
+        Map<?,?> pkgCache = (Map<?, ?>) getObjectField(activityThread, "mPackages");
+        pkgCache.remove(selfApplicationInfo.packageName);
+
+        Object compatInfo = getObjectField(mAppBindData, "compatInfo");
+        LoadedApk remoteLoadedApk = (LoadedApk) HiddenApiBypass.invoke(Class.forName("android.app.ActivityThread"),
+                activityThread, "getPackageInfoNoCheck", selfApplicationInfo, compatInfo);
+        FPAHook.log0(TAG,"load from " + selfApplicationInfo.sourceDir);
+
+        //switch env to remove app
+        ArrayMap<?,?> activityMap = (ArrayMap<?,?>) getObjectField(activityThread, "mActivities");
+
+        Field mPackagesField = findObjectField(Class.forName("android.app.ActivityThread$ActivityClientRecord"), "packageInfo");
+        mPackagesField.setAccessible(true);
+        activityMap.forEach((key, value) -> {
+            if (value != null){
+                try {
+                    mPackagesField.set(value, remoteLoadedApk);
+                } catch (IllegalAccessException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        });
+
+        AppEnv.appContext = (Context) HiddenApiBypass.invoke(Class.forName("android.app.ContextImpl"), null, "createAppContext", activityThread, remoteLoadedApk);
+        switchField(remoteLoadedApk, loadedApk, "mBaseClassLoader");
+        switchField(remoteLoadedApk, loadedApk, "mClassLoader");
+        switchField(remoteLoadedApk, loadedApk, "mDefaultClassLoader");
+
+        setFieldValue(mAppBindData, "info", remoteLoadedApk);
+        selfApplicationInfo.sourceDir = AppEnv.selfApk;
+        selfApplicationInfo.publicSourceDir = AppEnv.selfApk;
+
+        AppEnv.appClassLoader = (ClassLoader) getObjectField(remoteLoadedApk, "mClassLoader");
+    }
+
+    /**
+     * 基于当前 ActivityThread 和 LoadedApk 创建可用的应用 Context。
+     */
+    private static void createAppContext(){
+        try {
+            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+            Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+
+            Field mBoundApplicationField = findObjectField(activityThreadClz, "mBoundApplication");
+            mBoundApplicationField.setAccessible(true);
+            Object mBoundApplication = mBoundApplicationField.get(activityThread);
+
+            Field loadedApkField = findObjectField(mBoundApplication.getClass(), "info");
+            loadedApkField.setAccessible(true);
+            Object loadedApk = loadedApkField.get(mBoundApplication);
+
+            Class<?> contextImplClz = Class.forName("android.app.ContextImpl");
+            Method createAppContext = HiddenApiBypass.getDeclaredMethod(contextImplClz,"createAppContext",activityThreadClz,  LoadedApk.class);
+            createAppContext.setAccessible(true);
+            AppEnv.appContext = (Context) createAppContext.invoke(null, activityThread, loadedApk);
+        }catch (Exception e){
+            throw new ExceptionInInitializerError("FPA初始化失败!!!\n" + e);
+        }
+    }
+    /**
+     * 通过反射写入对象字段值。
+     */
+    private static void setFieldValue(Object obj, String fieldName, Object value) {
+        try {
+            Field field = findObjectField(obj.getClass(), fieldName);
+            field.setAccessible(true);
+            field.set(obj, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+    /**
+     * 把源对象指定字段的值复制到目标对象的同名字段中。
+     */
+    private static void switchField(Object fromObj, Object toObj, String name){
+        try {
+            Field field = findObjectField(fromObj.getClass(), name);
+            field.setAccessible(true);
+            Object value = field.get(fromObj);
+            field.set(toObj, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+    /**
+     * 从 ActivityThread 的绑定信息中提取当前进程的 ApplicationInfo 与 LoadedApk。
+     */
+    private static void getApplicationInfo() {
+        try {
+            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+            activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+            Field mmAppBindDataField = findObjectField(Class.forName("android.app.ActivityThread"), "mBoundApplication");
+            mmAppBindDataField.setAccessible(true);
+            Object mAppBindData = mmAppBindDataField.get(activityThread);
+
+            Field loadedApkField = findObjectField(mAppBindData.getClass(), "info");
+            loadedApkField.setAccessible(true);
+            loadedApk = (LoadedApk) loadedApkField.get(mAppBindData);
+
+            Field infoField = findObjectField(mAppBindData.getClass(), "appInfo");
+            infoField.setAccessible(true);
+
+            selfApplicationInfo =  (ApplicationInfo) infoField.get(mAppBindData);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+    /**
+     * 通过反射读取对象上的指定字段值。
+     */
+    private static Object getObjectField(Object obj, String fieldName) {
+        try {
+            Field field = findObjectField(obj.getClass(), fieldName);
+            field.setAccessible(true);
+            return field.get(obj);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+    /**
+     * 在实例字段列表中查找指定名称的字段。
+     */
+    private static Field findObjectField(Class<?> clz, String name){
+        List<Field> fields = HiddenApiBypass.getInstanceFields(clz);
+        for (Field field : fields) {
+            if (field.getName().equals(name)) {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 提取并加载核心 native 库，同时将相关 ClassLoader 标记为可信。
+     */
+    private static void loadFPALib() throws Exception {
+        String path = FPAHelper.extractSo("core.so");
+
+        System.load(path);
+        new File(path).delete();
+
+        FPAHelper.setClassLoaderTrusted(FPAInit.class.getClassLoader());
+        FPAHelper.setClassLoaderTrusted(AppEnv.hook_core_cl);
+    }
+
+    /**
+     * 根据签名绕过模式启用对应的 IO 重定向与签名替换逻辑。
+     */
+    private static void loadNativeBypass() throws Exception {
+        SignBypass.enable();
+    }
+
+    /**
+     * 自检：验证 native 重定向对「读自身 APK」是否生效。
+     *
+     * 用 FileInputStream 打开 selfApk（补丁包路径），若重定向正常，实际读到的是原包。
+     * 两者大小不同，比较读到的长度即可判断，不影响业务逻辑。
+     */
+    private static void verifySelfApkRedirect() {
+        try {
+            if (AppEnv.source_apk_path == null) {
+                // 当前档位不需要原包副本，也就没有重定向可验证。
+                FPAHook.log0(TAG, "redirect check skipped: no origin apk");
+                return;
+            }
+            File origin = new File(AppEnv.source_apk_path);
+            if (AppEnv.selfApk == null || !origin.exists()) {
+                FPAHook.log0(TAG, "redirect check skipped: file missing");
+                return;
+            }
+            long patchSize = new File(AppEnv.selfApk).length();
+            long readSize;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(AppEnv.selfApk)) {
+                readSize = in.getChannel().size();
+            }
+            FPAHook.log0(TAG, "redirect check patchSize=" + patchSize
+                    + " readViaPatchPath=" + readSize
+                    + " originSize=" + origin.length());
+        } catch (Throwable t) {
+            FPAHook.log0(TAG, "redirect check failed: " + t);
+        }
+    }
+    /**
+     * 读取补丁包中的配置与原始 APK 文件，并填充运行时环境参数。
+     */
+    private static void performFPAConfig() throws IOException {
+        ZipFile zf = new ZipFile(AppEnv.selfApk);
+
+        ZipEntry config_entry = zf.getEntry(CONFIG_PATH);
+        try (var configReader = zf.getInputStream(config_entry)){
+            String data = new String(DataUtils.readAllBytes(configReader));
+            JSONObject json = new JSONObject(data);
+            AppEnv.baseApp.appComponentFactory = json.getString("app_component_name");
+
+
+            AppEnv.sign_bypass_engine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
+            AppEnv.sign_bypass_type = SignBypass.coerceType(AppEnv.sign_bypass_engine, json.optInt("bypass_sign_type"));
+            AppEnv.core_ver = json.optInt("ver");
+            AppEnv.dynamicMode = json.optBoolean("dynamic_mode");
+            AppEnv.read_version_code = json.optLong("real_version_code", -1);
+            AppEnv.fp = json.optBoolean("fp");
+            AppEnv.sign_bypass_enhance = json.optBoolean("bypass_sign_enhance", false);
+            AppEnv.buildNonce = json.optString("build_nonce", "");
+
+            if (AppEnv.sign_bypass_type > 0){
+                String sign = json.getString("sign");
+                JSONArray signs = new JSONArray(sign);
+                AppEnv.signatures = new Signature[signs.length()];
+                for (int i = 0; i < signs.length(); i++) {
+                    AppEnv.signatures[i] = new Signature(DataUtils.hexToByteArray(signs.getString(i)));
+                }
+            }
+
+        }catch (Exception e){
+            FPAHook.log0(TAG,"can't read config file: " + CONFIG_PATH);
+        }
+
+        if (AppEnv.needsOriginApk()) {
+            ZipEntry origin_entry = zf.getEntry(ORIGIN_PATH);
+            if (origin_entry == null) {
+                FPAHook.log0(TAG, "origin apk missing in package: " + ORIGIN_PATH);
+            } else {
+                String originTarget = AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID + "/" + origin_entry.getCrc() + ".apk";
+                File originFile = new File(originTarget);
+                if (!originFile.getParentFile().exists() || originFile.length() != origin_entry.getSize()) {
+                    originFile.getParentFile().mkdirs();
+                    FileOutputStream fos = new FileOutputStream(originFile);
+                    InputStream is = zf.getInputStream(origin_entry);
+                    DataUtils.copyStream(is, fos);
+                    is.close();
+                    fos.close();
+                }
+                AppEnv.source_apk_path = originTarget;
+
+                new File(originTarget).setWritable(false);
+            }
+        }
+
+        try {
+            ZipEntry origin_entry = zf.getEntry(O_ORIGIN_PATH);
+
+            String originTarget = AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID + "/" + origin_entry.getCrc() + ".apk";
+            File originFile = new File(originTarget);
+            if (!originFile.getParentFile().exists() || originFile.length() != origin_entry.getSize()) {
+                originFile.getParentFile().mkdirs();
+                FileOutputStream fos = new FileOutputStream(originFile);
+                InputStream is = zf.getInputStream(origin_entry);
+                DataUtils.copyStream(is, fos);
+                is.close();
+                fos.close();
+            }
+            AppEnv.o_apk_path = originTarget;
+
+            new File(originTarget).setWritable(false);
+        }catch (Exception ignored){}
+        zf.close();
+
+    }
+
+    /**
+     * 加载 Hook Core dex，并调用入口完成底层 Hook 能力初始化。
+     */
+    private static void initHookCore() throws Exception {
+        ZipFile zf = new ZipFile(AppEnv.selfApk);
+        ZipEntry ze = zf.getEntry(HOOK_CORE_PATH);
+        byte[] data = DataUtils.readAllBytes(zf.getInputStream(ze));
+        zf.close();
+        AppEnv.hook_core_cl = SimpleClassLoader.loadDex(new ByteBuffer[]{ByteBuffer.wrap(data)}, FPAInit.class.getClassLoader());
+        Method m = AppEnv.hook_core_cl.loadClass("fpa.core.entry.CoreEntry").getMethod("InitHookCore");
+        m.invoke(null);
+    }
+
+    /**
+     * 刷新模块作用域缓存文件，确保后续模块加载使用最新路径。
+     */
+    private static void refreshScopeModulePaths() {
+        if (AppEnv.appContext == null) {
+            return;
+        }
+        try {
+            new RemoteModuleProvider(AppEnv.appContext).refreshScopeModulePaths();
+        } catch (Throwable throwable) {
+            FPAHook.log0(TAG, "refresh scope module paths failed " + Log.getStackTraceString(throwable));
+        }
+    }
+
+    /**
+     * 保留一个轻量后台线程，兼容旧流程中的循环保活逻辑。
+     */
+    private static void doLoop(){
+        new Thread(()->{
+            while (true){
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+
+                if (System.currentTimeMillis() < 999L){
+                    FPAHook.log0(TAG,"loop");
+                }else {
+                    break;
+                }
+
+            }
+        }).start();;
+    }
+    /**
+     * 调试签名构建时，在目标应用启动后提示仅供测试使用。
+     */
+    private static void showDebugBuildToast() {
+        if (!BuildConfig.FPA_DEBUG_SIGNING || AppEnv.appContext == null || !AppEnv.isInMainProc()) {
+            return;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() ->
+                Toast.makeText(AppEnv.appContext, "此App由调试版FPA生成,仅供测试使用", Toast.LENGTH_LONG).show(), 1200L);
+    }
+
+    /**
+     * 读取并加载当前应用可用的远程模块，必要时提示模块路径已失效。
+     */
+    @SuppressLint("BlockedPrivateApi")
+    private static void initModules() throws Exception {
+        AppEnv.modules = new RemoteModuleProvider(AppEnv.appContext).getModules();
+        boolean moduleChange = false;
+        for (RemoteModule remoteModule : AppEnv.modules) {
+            if (new File(remoteModule.apkPath).exists()){
+                ModuleLoader.loadModule(remoteModule);
+            }else {
+                moduleChange = true;
+            }
+        }
+        if (moduleChange){
+            new Handler(Looper.getMainLooper()).post(() -> {
+                Toast.makeText(AppEnv.appContext, "部分模块apk路径已变更,请保持FPA后台以更新模块apk路径", Toast.LENGTH_LONG).show();
+            });
+        }
+
+        FPAHook.log0(TAG,"init modules done," + AppEnv.modules);
+    }
+}

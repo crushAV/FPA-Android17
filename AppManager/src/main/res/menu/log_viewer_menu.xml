@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_copy_all"
+        android:title="@string/log_viewer_copy_all"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_share_all"
+        android:title="@string/log_viewer_share_all"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_clear_logs"
+        android:title="@string/log_viewer_clear"
+        app:showAsAction="never" />
+</menu>

@@ -1,0 +1,284 @@
+<resources>
+    <string name="app_name">FPA</string>
+    <string name="home_subtitle">Fast Patch App Manager</string>
+    <string name="shizuku_disabled">Shizuku service disabled</string>
+    <string name="shizuku_enabled">Shizuku service enabled</string>
+    <string name="user_service_version_title">UserService version</string>
+    <string name="user_service_version_message">This app\n• Version name: %1$s\n• Version code: %2$d\n• Build nonce: %3$s\n\nUserService\n• Build nonce: %4$s\n• Shizuku declared version: %5$d\n\n%6$s</string>
+    <string name="user_service_remote_nonce_unknown">(not connected)</string>
+    <string name="user_service_nonce_match">Build nonce matches this installation.</string>
+    <string name="user_service_nonce_mismatch">Build nonce differs from this installation. If features misbehave, tap \"Restart UserService\" below.</string>
+    <string name="user_service_nonce_unknown">UserService is not connected. Grant Shizuku and ensure the service is bound.</string>
+    <string name="user_service_restart">Restart UserService</string>
+    <string name="user_service_restart_failed">Failed to restart UserService</string>
+    <string name="join_official_channel">Join official channel</string>
+    <string name="join_qq_group">Join QQ group</string>
+    <string name="join_qq_group_failed">Cannot open QQ, please visit the group link manually</string>
+    <string name="qq_group_url" translatable="false">https://qun.qq.com/universal-share/share?ac=1&amp;authKey=nobJrynvD9JFRn4hVs3ZYeTi5CQtNz9K019N0EVlFn74fL7aQWYBm4yuYGNl8nL%2F&amp;busi_data=eyJncm91cENvZGUiOiI3NjYyMzQ1NzUiLCJ0b2tlbiI6Im1uV1REMW9jYW1vQ2tZdjFCZEJSbEtaQTJoaWhDZWJVUlZrTXYySzZBYmVUS0wwZUZjK0dISDc0Ymp2Y2F0Vi8iLCJ1aW4iOiIxMjc3MzkzMDA5In0%3D&amp;data=kPKyTrXwm5g40NMihtNnWEs_5_YrUsZZ09sw-NIsqAbiUcBr4GkngUmLtUuNydPVzB8pcKqx7phR_v91_DMciQ&amp;svctype=4&amp;tempid=h5_group_info</string>
+    <string name="donate_support">Donate</string>
+    <string name="repo_content_desc">Repository</string>
+    <string name="add_app_content_desc">Add app</string>
+    <string name="signature_manage_content_desc">Signature management</string>
+    <string name="user_manage_content_desc">User management</string>
+    <string name="search_apps_hint">Search apps</string>
+    <string name="repo_title">Module Repository</string>
+    <string name="repo_subtitle">Browse, filter, and install available modules</string>
+    <string name="repo_sort_default">Default sort</string>
+    <string name="repo_sort_update_time">Updated time</string>
+    <string name="repo_search_hint">Search modules, authors, or descriptions</string>
+    <string name="repo_filter_scope">Filter by target app</string>
+    <string name="repo_more_actions">More actions</string>
+    <string name="repo_hide_actions">Hide actions</string>
+    <string name="repo_filter_scope_title">Filter by target app</string>
+    <string name="repo_filter_clear">Clear filter</string>
+    <string name="repo_filter_scope_selected">Filter: %1$s</string>
+    <string name="repo_loading_repo">Loading mirror repository…</string>
+    <string name="repo_loading">Loading…</string>
+    <string name="repo_loading_versions">Loading versions…</string>
+    <string name="repo_downloading">Downloading…</string>
+    <string name="repo_preparing_install">Preparing installation…</string>
+    <string name="repo_installing">Installing…</string>
+    <string name="repo_install_complete">Installation complete</string>
+    <string name="repo_open_failed">Failed to open</string>
+    <string name="repo_file_action_title">Choose action</string>
+    <string name="repo_file_action_install">Download and install</string>
+    <string name="repo_file_action_browser">Download in browser</string>
+    <string name="repo_module_title_format">%1$s (%2$s)</string>
+    <string name="repo_module_api_suffix_format"> (API %1$s)</string>
+    <string name="repo_detail_version_title_format">%1$s (%2$s)</string>
+    <string name="repo_item_latest_info_format">Latest: %1$s  Updated: %2$s</string>
+    <string name="repo_detail_update_time">Updated: %1$s</string>
+    <string name="repo_file_item_format">[File] %1$s</string>
+    <string name="repo_app_name_with_label_format">%1$s (%2$s)</string>
+    <string name="repo_version_name_code_format">%1$s (%2$s)</string>
+    <string name="repo_applicable_apps_title">Applicable apps</string>
+    <string name="repo_dialog_close">Close</string>
+    <string name="repo_uninstalled_pkg_format">(Not installed) %1$s</string>
+    <string name="repo_fpa_load_warning">This module may not work when loaded with FPA</string>
+    <string name="placeholder_app_name">Demo App</string>
+    <string name="placeholder_app_version">9.9.9 (12556)</string>
+    <string name="placeholder_pkg_name">app.example.demo</string>
+    <string name="repo_item_title_placeholder">FunBox (have.fun) [Update available]</string>
+    <string name="repo_item_use_tip_placeholder">This module is available for 8 apps on your device</string>
+    <string name="repo_item_desc_placeholder">This is a sample description</string>
+    <string name="repo_item_info_placeholder">Latest: 8899  Updated: 2024–06–01 12:00</string>
+    <string name="repo_detail_title">Module details</string>
+    <string name="repo_detail_title_format">Module (%1$s)</string>
+    <string name="repo_info_tab">Info</string>
+    <string name="repo_download_tab">Downloads</string>
+    <string name="scope_title_placeholder">Scope for QQ</string>
+    <string name="module_api_placeholder">1.0 · Api93, 100, 101</string>
+    <string name="module_api_format">Api%1$s</string>
+    <string name="module_scope_title_format">Scope for %1$s</string>
+    <string name="module_scope_partial_enabled_format">(Partially enabled) %1$s</string>
+    <string name="module_scope_loading_modules">Loading module list…</string>
+    <string name="module_scope_selected_api_format">Using API: %1$s</string>
+    <string name="module_scope_choose_api_title_format">Choose API version for %1$s</string>
+    <string name="module_desc_placeholder">This is a module</string>
+    <string name="signature_manage_title">Custom package signing</string>
+    <string name="add_signature_content_desc">Add signature</string>
+    <string name="dialog_hint_title">Notice</string>
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_save">Save</string>
+    <string name="dialog_delete">Delete</string>
+    <string name="dialog_please_wait">Please wait…</string>
+    <string name="dialog_loading">Loading…</string>
+    <string name="async_error_format">An error occurred: %1$s</string>
+    <string name="main_clone_scope_warning">You should always manage the scopes of all cloned apps from FPA in the primary user, instead of cloning FPA itself</string>
+    <string name="main_all_files_access_message">FPA needs the “manage all files” permission so it can write scope JSON into the target app\'s Android/media directory. Please grant it first, otherwise injected apps cannot read the latest scopes.</string>
+    <string name="main_open_settings">Open settings</string>
+    <string name="donate_title">Donate</string>
+    <string name="donate_message">If you find this app useful, please consider supporting the author</string>
+    <string name="donate_afdian">Afdian</string>
+    <string name="donate_alipay">Alipay</string>
+    <string name="donate_alipay_open_failed">Unable to open Alipay</string>
+    <string name="main_choose_app_title">Choose app</string>
+    <string name="main_select_apk_file_title">Choose APK file</string>
+    <string name="main_loading_app_list">Loading app list…</string>
+    <string name="main_app_operations_title">App actions</string>
+    <string name="main_scope_requires_core_update">You need to update the core before editing this app\'s scope</string>
+    <string name="main_dexopt_running">Running Dexopt…</string>
+    <string name="main_dexopt_complete">Optimization complete</string>
+    <string name="user_manage_title">User management</string>
+    <string name="user_manage_empty">No manageable modules found in the primary user</string>
+    <string name="user_manage_tab_modules">Modules</string>
+    <string name="user_manage_tab_apps">Apps</string>
+    <string name="user_manage_empty_modules">No manageable modules found in the primary user</string>
+    <string name="user_manage_empty_apps">No patched apps found in the primary user</string>
+    <string name="user_manage_unavailable">This feature is only available in the primary user when Shizuku is active</string>
+    <string name="user_manage_current_users_title">Users where this app is currently installed</string>
+    <string name="user_manage_version_format">Version: %1$s (%2$s)</string>
+    <string name="user_manage_install_hint">Not installed for all users. Tap to install to other users (%1$s remaining)</string>
+    <string name="user_manage_install_dialog_title">Install to user</string>
+    <string name="user_manage_installing_format">Installing to %1$s…</string>
+    <string name="user_manage_install_result_title">Installation result</string>
+    <string name="user_manage_install_result_message">%1$s\nTarget user: %2$s\nResult: %3$s</string>
+    <string name="user_manage_install_result_unknown">Unknown install result</string>
+    <string name="user_manage_user_fallback_name">User</string>
+    <string name="user_manage_user_label_format">%1$s (%2$d)</string>
+    <string name="main_log_path_message_format">I skipped building a dedicated UI for this. Please check the path yourself: %1$s</string>
+    <string name="main_copy_path">Copy path</string>
+    <string name="log_viewer_title">Log viewer</string>
+    <string name="log_viewer_target_subtitle_format">Package: %1$s</string>
+    <string name="log_viewer_framework_label">Framework</string>
+    <string name="log_viewer_current_source_format">Current view: %1$s</string>
+    <string name="log_viewer_select_source_title">Choose log source</string>
+    <string name="log_viewer_empty">No logs to display</string>
+    <string name="log_viewer_expand">Tap to expand</string>
+    <string name="log_viewer_collapse">Tap to collapse</string>
+    <string name="patch_log_hint">Log</string>
+    <string name="patch_progress_dialog_title">Running Patch</string>
+    <string name="patch_progress_dialog_subtitle">Each packaging stage updates its status inline on a single row</string>
+    <string name="patch_progress_section_title">Stages</string>
+    <string name="patch_progress_stage_prepare_apk">Prepare source APK</string>
+    <string name="patch_progress_stage_patch_manifest">Patch Manifest</string>
+    <string name="patch_progress_stage_read_signature">Read signature info</string>
+    <string name="patch_progress_stage_build_target_apk">Build target APK</string>
+    <string name="patch_progress_stage_sign_split_apk">Sign split APK</string>
+    <string name="patch_progress_status_pending">Pending</string>
+    <string name="patch_progress_status_running">In progress</string>
+    <string name="patch_progress_status_success">Done</string>
+    <string name="patch_progress_status_failed">Failed</string>
+    <string name="patch_progress_summary_running_format">Processing: %1$s</string>
+    <string name="patch_progress_success_title">Patch complete</string>
+    <string name="patch_progress_success_message">All stages completed successfully. You can now install or export the result.</string>
+    <string name="patch_progress_failed_title">Patch failed</string>
+    <string name="patch_progress_failed_message">An error occurred during execution. Check the failed stage and try again.</string>
+    <string name="patch_copy_to_download">Copy to Download</string>
+    <string name="patch_install">Install</string>
+    <string name="patch_app_name_placeholder">FPA_App_Signature</string>
+    <string name="patch_hook_core">Hook core</string>
+    <string name="patch_hook_core_lsplant">LSPlant</string>
+    <string name="patch_hook_core_lsplant_noinline">LSPlant (NoInline)</string>
+    <string name="patch_hook_core_pine">Pine</string>
+    <string name="patch_bypass_scheme">Signature bypass</string>
+    <string name="patch_bypass_engine">Bypass engine</string>
+    <string name="patch_bypass_engine_fpa">FPA</string>
+    <string name="patch_bypass_engine_npatch">NPatch</string>
+    <string name="patch_bypass_engine_xpatch">XPatch</string>
+    <string name="patch_bypass_engine_fpa_hint">FPA built-in seccomp / inline hook / mix redirections</string>
+    <string name="patch_bypass_engine_npatch_hint">Adds Java IO redirection and PM hooks for self-read APK checks</string>
+    <string name="patch_bypass_engine_xpatch_hint">libc hooks plus GOT/PLT slot patching for inline svc calls</string>
+    <string name="patch_bypass_none">none</string>
+    <string name="patch_bypass_seccomp">seccomp</string>
+    <string name="patch_bypass_hook">hook</string>
+    <string name="patch_bypass_mix">mix</string>
+    <string name="patch_bypass_plt">plt</string>
+    <string name="patch_bypass_np_basic">basic</string>
+    <string name="patch_bypass_np_high">high</string>
+    <string name="patch_bypass_np_extreme">extreme</string>
+    <string name="patch_bypass_np_seccomp">seccomp</string>
+    <string name="patch_prebuilt_official_apk_format">Bundled official APK: %1$s</string>
+    <string name="patch_prebuilt_official_apk_unused">Bundled official APK: Unused</string>
+    <string name="patch_status_unused">Unused</string>
+    <string name="patch_status_used">Enabled</string>
+    <string name="patch_special_handling">Special handling</string>
+    <string name="patch_dynamic_load_main_process">Enable dynamic loading in the main process</string>
+    <string name="patch_inject_file_provider">Inject file provider (MT)</string>
+    <string name="patch_mix_loader_to_raw_dex">Merge stubloader into the original dex\n(lets it coexist with other signature bypass methods)</string>
+    <string name="patch_change_version_code">Change the packaged APK version code:</string>
+    <string name="patch_repackage_signature_format">Repackage signature: %1$s</string>
+    <string name="patch_repackage_signature_placeholder">Repackage signature: FPA_App_Signature</string>
+    <string name="patch_select_signature_title">Choose the repackage signature to use</string>
+    <string name="patch_prebuilt_apk_action_title">Choose an action for the bundled official APK</string>
+    <string name="patch_select_apk_for_signature">Choose an APK file to fetch the prebuilt signature</string>
+    <string name="patch_fetch_prebuilt_signature_failed_format">Failed to fetch prebuilt signature: %1$s</string>
+    <string name="patch_config_title">Patch configuration</string>
+    <string name="patch_execute">Run Patch</string>
+    <string name="patch_config_page_subtitle_format">Package: %1$s</string>
+    <string name="patch_start_button">Start Patch</string>
+    <string name="patch_config_missing">Patch configuration has expired. Please select the app again</string>
+    <string name="patch_core_section_hint">Choose the hook core that best fits this app</string>
+    <string name="patch_bypass_section_hint">Choose a signature bypass method</string>
+    <string name="patch_signature_button_label">Choose repackage signature</string>
+    <string name="patch_prebuilt_apk_button_label">Manage bundled official APK</string>
+    <string name="patch_options_section_hint">Enable extra features when needed</string>
+    <string name="patch_version_section_hint">You can customize the packaged version code</string>
+    <string name="patch_preprocessing_apk">Preprocessing APK…</string>
+    <string name="patch_parse_apk_failed">Unable to read APK metadata</string>
+    <string name="patch_install_conflict_message">The package signature does not match the installed app. You need to uninstall the original app before installing this one. Uninstall now?</string>
+    <string name="patch_install_directly">Install directly</string>
+    <string name="patch_uninstall_app">Uninstall app</string>
+    <string name="patch_writing_file">Writing file…</string>
+    <string name="patch_saved_to_download_format">Saved to Download/FPA/%1$s</string>
+    <string name="patch_save_failed_format">Save failed: %1$s</string>
+    <string name="patch_invalid_version_code">Please enter a valid version code</string>
+    <string name="patch_split_install_complete">Split APK installation complete</string>
+    <string name="patch_apk_install_complete">APK installation complete</string>
+    <string name="patch_uninstalling">Uninstalling…</string>
+    <string name="patch_uninstalled">Uninstalled</string>
+    <string name="signature_select_file_title">Choose your signature file</string>
+    <string name="signature_item_format">NAME: %1$s, Alias: %2$s</string>
+    <string name="signature_edit_title">Edit signature info</string>
+    <string name="signature_saved">Certificate saved</string>
+    <string name="signature_save_failed_format">Failed to save certificate: %1$s</string>
+    <string name="signature_label_name">NAME</string>
+    <string name="signature_label_store_key">store key</string>
+    <string name="signature_label_alias">alias</string>
+    <string name="signature_label_alias_key">alias key</string>
+    <string name="main_app_name_format">%1$s (%2$s, %3$s)</string>
+    <string name="main_app_version_format">%1$s (%2$s)</string>
+    <string name="app_tip">Notes\n1. If the patched app uses a different signature, uninstall the original app before installing it\n2. If the app verifies its signature, the patched app may fail to start or behave abnormally; handle the bypass yourself when patching\n3. After injecting the file provider, use MT Manager to manage files and install MT Manager yourself if needed\n4. FPA needs the manage all files permission to sync scopes into the target app\'s Android/media directory</string>
+
+    <plurals name="repo_available_module_count">
+        <item quantity="one">%d available module</item>
+        <item quantity="other">%d available modules</item>
+    </plurals>
+
+    <plurals name="repo_available_app_count">
+        <item quantity="one">This module is available for %d app on your device</item>
+        <item quantity="other">This module is available for %d apps on your device</item>
+    </plurals>
+
+    <string-array name="repo_file_actions">
+        <item>@string/repo_file_action_install</item>
+        <item>@string/repo_file_action_browser</item>
+    </string-array>
+
+    <string-array name="main_add_app_actions">
+        <item>Choose an installed app</item>
+        <item>Choose an APK file</item>
+    </string-array>
+
+    <string-array name="main_app_operation_actions">
+        <item>Run Dexopt</item>
+        <item>View logs</item>
+        <item>Update core</item>
+    </string-array>
+
+    <string-array name="patch_prebuilt_apk_actions">
+        <item>Choose APK</item>
+        <item>Disable bundled APK</item>
+    </string-array>
+    <string name="main_add_app">Add app</string>
+    <string name="main_more_actions">More actions</string>
+    <string name="main_empty_title">No patched apps yet</string>
+    <string name="main_empty_hint">Tap "Add app" at the bottom right to inject modules into an APK</string>
+    <string name="main_more_sheet_title">More actions</string>
+    <string name="main_about_entry">About FPA</string>
+    <string name="main_about_message">FPA rootless Xposed framework\n\nChannel: https://t.me/QToolCI\nQQ group: 766234575</string>
+    <string name="main_about_ok">OK</string>
+    <string name="patch_bypass_level">Level</string>
+    <string name="patch_signing_section">Signing &amp; packaging</string>
+    <string name="patch_signing_section_hint">Choose the signing key and optional version override</string>
+    <string name="patch_signature_row_label">Signing key</string>
+    <string name="patch_prebuilt_row_label">Bundled official APK</string>
+    <string name="patch_version_row_label">Version code</string>
+    <string name="patch_advanced_section">Advanced</string>
+    <string name="patch_summary_format">%1$s · %2$s %3$s · %4$s</string>
+    <string name="patch_page_subtitle_format">%1$s · %2$s</string>
+    <string name="signature_item_builtin_format">%1$s (built-in)
+Alias: %2$s</string>
+    <string name="log_viewer_copy_all">Copy all logs</string>
+    <string name="log_viewer_share_all">Export / share logs</string>
+    <string name="log_viewer_copied_format">Logs copied to clipboard</string>
+    <string name="log_viewer_copy_failed">Operation failed</string>
+    <string name="log_viewer_empty_logs">No logs</string>
+    <string name="log_viewer_clear">Clear logs</string>
+    <string name="log_viewer_clear_confirm_title">Clear logs</string>
+    <string name="log_viewer_clear_confirm_message">All log files under \"%1$s\" will be deleted. This cannot be undone.</string>
+    <string name="log_viewer_cleared">Logs cleared</string>
+    <string name="log_viewer_clear_failed">Failed to clear logs</string>
+</resources>
+
+

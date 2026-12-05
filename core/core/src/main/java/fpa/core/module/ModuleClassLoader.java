@@ -1,0 +1,118 @@
+package fpa.core.module;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import dalvik.system.PathClassLoader;
+import sun.misc.CompoundEnumeration;
+
+/**
+ * 模块自身的类来自模块 APK（PathClassLoader），wrapper 由父加载器提供；
+ * 模块资源与 APK 内 STORED 的原生库从这个 APK 读取。
+ */
+public class ModuleClassLoader extends PathClassLoader {
+
+    private static final String zipSeparator = "!/";
+
+    private final String apkPath;
+    private final List<String> nativeLibraryDirs;
+
+    public ModuleClassLoader(String dexPath, String librarySearchPath, ClassLoader parent, String apkPath) {
+        super(dexPath, librarySearchPath, parent);
+        this.apkPath = apkPath;
+        this.nativeLibraryDirs = splitLibraryPath(librarySearchPath);
+    }
+
+    private static List<String> splitLibraryPath(String librarySearchPath) {
+        if (librarySearchPath == null || librarySearchPath.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> dirs = new ArrayList<>();
+        for (String part : librarySearchPath.split(File.pathSeparator)) {
+            if (!part.isEmpty()) {
+                dirs.add(part);
+            }
+        }
+        return dirs;
+    }
+
+    @Override
+    public String findLibrary(String libraryName) {
+        String fileName = System.mapLibraryName(libraryName);
+        for (String dir : nativeLibraryDirs) {
+            if (dir.contains(zipSeparator)) {
+                String[] split = dir.split(zipSeparator, 2);
+                String entryName = split[1] + '/' + fileName;
+                try (ZipFile zipFile = new ZipFile(split[0])) {
+                    ZipEntry entry = zipFile.getEntry(entryName);
+                    if (entry != null && entry.getMethod() == ZipEntry.STORED) {
+                        return split[0] + zipSeparator + entryName;
+                    }
+                } catch (IOException ignored) {
+                }
+            } else if (new File(dir, fileName).isFile()) {
+                return new File(dir, fileName).getPath();
+            }
+        }
+        return super.findLibrary(libraryName);
+    }
+
+    @Override
+    public InputStream getResourceAsStream(String name) {
+        try {
+            ZipFile zipFile = new ZipFile(apkPath);
+            ZipEntry entry = zipFile.getEntry(name);
+            if (entry != null) {
+                // 流依赖 ZipFile 存活，不能在这里关闭。
+                return zipFile.getInputStream(entry);
+            }
+            zipFile.close();
+        } catch (IOException ignored) {
+        }
+        return super.getResourceAsStream(name);
+    }
+
+    @Override
+    protected URL findResource(String name) {
+        try (ZipFile zipFile = new ZipFile(apkPath)) {
+            if (zipFile.getEntry(name) == null) {
+                return null;
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        try {
+            return new URL("jar:" + new File(apkPath).toURI() + "!/" + name);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    @Override
+    protected Enumeration<URL> findResources(String name) {
+        List<URL> urls = new ArrayList<>();
+        URL url = findResource(name);
+        if (url != null) {
+            urls.add(url);
+        }
+        return Collections.enumeration(urls);
+    }
+
+    @Override
+    public Enumeration<URL> getResources(String name) throws IOException {
+        @SuppressWarnings("unchecked")
+        Enumeration<URL>[] resources = (Enumeration<URL>[]) new Enumeration<?>[]{
+                Object.class.getClassLoader().getResources(name),
+                findResources(name),
+                getParent() == null ? null : getParent().getResources(name)};
+        return new CompoundEnumeration<>(resources);
+    }
+}

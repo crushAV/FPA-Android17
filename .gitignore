@@ -1,0 +1,60 @@
+# Gradle
+.gradle/
+/build/
+/AppManager/build/
+/core/*/build/
+/hook/*/build/
+/stub/*/build/
+/wrapper/*/build/
+/build-logic/*/build/
+/build-logic/raung-plugin/bin/
+/build_tool/build/
+/lib/*/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration
+local.properties
+
+# IDE / tooling
+.idea/
+*.iml
+.vscode/
+.commandcode/
+
+# Android / NDK
+.externalNativeBuild/
+.cxx/
+captures/
+.kotlin/
+
+# Build outputs
+/release/
+AppManager/release/
+
+# Signing material
+*.jks
+*.keystore
+!gradle/fpa_debug.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.pk8
+*.bks
+keystore.properties
+
+# Third-party build tools (provide via -Pfpa.tools.* or place locally)
+/android.jar
+/d8.jar
+/apksigner.jar
+/zipalign.exe
+/BuildHelper.jar
+
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Backup files
+*~
+*.bak
+*.orig

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="install_apk_cache"
+        path="." />
+    <external-path
+        name="install_apk"
+        path="." />
+    <cache-path
+        name="log_export"
+        path="." />
+</paths>

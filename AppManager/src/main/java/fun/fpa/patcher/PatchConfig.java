@@ -1,0 +1,119 @@
+package fun.fpa.patcher;
+
+import java.util.List;
+
+/**
+ * PatchConfig 配置类，负责承载或管理相关配置。
+ */
+public class PatchConfig {
+    public static final int HOOK_CORE_LSPLANT = 0;
+    public static final int HOOK_CORE_PINE = 1;
+    public static final int HOOK_CORE_LSPLANT_NOINLINE = 2;
+
+    /** 过签引擎。各引擎的档位各自独立，由 bypass_sign_type 在引擎内解释。 */
+    public static final int BYPASS_ENGINE_FPA = 0;
+    public static final int BYPASS_ENGINE_NPATCH = 1;
+    public static final int BYPASS_ENGINE_XPATCH = 2;
+
+    public static final int BYPASS_SIGN_DISABLE = 0;
+    public static final int BYPASS_SIGN_SECCOMP = 1;
+    public static final int BYPASS_SIGN_HOOK = 2;
+    public static final int BYPASS_SIGN_MIX = 3;
+
+    /** XPatch 引擎独有的 GOT/PLT 档，FPA 引擎没有对应实现。 */
+    public static final int BYPASS_SIGN_PLT = 4;
+
+    public SignConfig signaturePath;
+    public String sourceApkPath;
+    public List<String> splitApkPaths;
+    public String targetApkPath;
+
+
+    public String packageName;
+    public long patch_version_code;
+    public int hook_core = HOOK_CORE_LSPLANT;
+    public int bypass_sign_engine = BYPASS_ENGINE_FPA;
+    public int bypass_sign_type = BYPASS_SIGN_SECCOMP;
+
+    public boolean inject_file_provider;
+
+    protected byte[] patched_axml;
+    protected String old_appComponentName;
+    protected String old_sign;
+    /** 抖音档把注入点从 appComponentFactory 换成了 application，需要记住原名。 */
+    protected String old_application_name;
+    public boolean useDynamicLoader;
+    public long real_version_code;
+
+    public String extra_app_apk_path;
+
+    /**
+     * 本配置是否需要把原包（fpa/source.apk）嵌进产物。
+     * 逻辑需与运行时 AppEnv.needsOriginApk() 保持一致。
+     */
+    public boolean needsOriginApk() {
+        if (useDynamicLoader) {
+            return true;
+        }
+        return bypass_sign_type > BYPASS_SIGN_DISABLE;
+    }
+
+    public static int normalizeHookCore(int hookCore) {
+        return switch (hookCore) {
+            case HOOK_CORE_LSPLANT, HOOK_CORE_PINE, HOOK_CORE_LSPLANT_NOINLINE -> hookCore;
+            default -> HOOK_CORE_LSPLANT;
+        };
+    }
+
+    public static int normalizeBypassEngine(int bypassEngine) {
+        return switch (bypassEngine) {
+            case BYPASS_ENGINE_FPA, BYPASS_ENGINE_NPATCH,
+                 BYPASS_ENGINE_XPATCH -> bypassEngine;
+            default -> BYPASS_ENGINE_FPA;
+        };
+    }
+
+    /**
+     * 归一化档位。档位编号在不同引擎下含义不同，必须跟引擎一起收敛。
+     * 无引擎上下文时（旧产物字段缺省），按 FPA 引擎处理。
+     */
+    public static int normalizeBypassSignType(int bypassSignType) {
+        return coerceBypassType(BYPASS_ENGINE_FPA, bypassSignType);
+    }
+
+    /**
+     * 归一化档位：先按引擎校验，再在引擎内收敛。
+     */
+    public static int normalizeBypassSignType(int engine, int bypassSignType) {
+        return coerceBypassType(normalizeBypassEngine(engine), bypassSignType);
+    }
+
+    /** 各引擎支持的档位，用于接口校验与配置页联动。 */
+    public static boolean isBypassTypeSupported(int engine, int bypassSignType) {
+        return switch (engine) {
+            // FPA：none / seccomp / hook / mix，保持原有方案不做扩展
+            case BYPASS_ENGINE_FPA -> bypassSignType >= BYPASS_SIGN_DISABLE
+                    && bypassSignType <= BYPASS_SIGN_MIX;
+            // NPatch：lv0 none / lv1 basic / lv2 high / lv3 extreme / lv4 seccomp
+            case BYPASS_ENGINE_NPATCH -> bypassSignType >= BYPASS_SIGN_DISABLE
+                    && bypassSignType <= BYPASS_SIGN_PLT;
+            // XPatch：1 seccomp / 2 dobby / 3 mix / 4 plt（没有 none 档）
+            case BYPASS_ENGINE_XPATCH -> bypassSignType >= BYPASS_SIGN_SECCOMP
+                    && bypassSignType <= BYPASS_SIGN_PLT;
+            default -> false;
+        };
+    }
+
+    /** 把档位收敛到指定引擎可用的范围，避免跨引擎切换后残留非法值。 */
+    public static int coerceBypassType(int engine, int bypassSignType) {
+        if (isBypassTypeSupported(engine, bypassSignType)) {
+            return bypassSignType;
+        }
+        return defaultBypassType(engine);
+    }
+
+    /** 指定引擎的默认档位。 */
+    public static int defaultBypassType(int engine) {
+        return BYPASS_SIGN_SECCOMP;
+    }
+}

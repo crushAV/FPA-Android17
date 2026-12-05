@@ -1,0 +1,217 @@
+package fun.fpa.helper;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.text.TextUtils;
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Properties;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import fun.fpa.FPAApp;
+import fun.fpa.R;
+import fun.fpa.provider.IAppInfoProvider;
+import fun.fpa.utils.DataUtils;
+
+/**
+ * 提供补丁 APK 与 Xposed 模块信息的解析辅助方法。
+ */
+public class AppHelper {
+    /**
+     * 描述已处理 APK 中记录的核心补丁信息。
+     */
+    public static class PatchAppInfo{
+        public boolean bypass_sign_enable;
+        public int core_type;
+        public long vercode;
+    }
+    /**
+     * 检查 APK 是否包含 FPA 补丁配置，并返回解析后的补丁信息。
+     */
+    public static PatchAppInfo checkApkIsPatched(String apkPath){
+        try {
+            ZipFile zf = new ZipFile(apkPath);
+            ZipEntry ze = zf.getEntry("fpa/config.json");
+            if (ze == null){
+                zf.close();
+                return null;
+            }
+            InputStream is = zf.getInputStream(ze);
+            String s = new String(DataUtils.readAllBytes(is));
+            is.close();
+            zf.close();
+            PatchAppInfo info = new PatchAppInfo();
+            JSONObject json = new JSONObject(s);
+            info.core_type = json.getInt("hook_core");
+            info.vercode = json.getLong("ver");
+            return info;
+        }catch (Exception e){
+            return null;
+        }
+
+    }
+
+
+    /**
+     * 描述 Xposed 模块的声明信息、支持 API 范围及展示字段。
+     */
+    public static class ModuleAppInfo{
+        public boolean is_modern_module;
+        public int api_ver;
+        public int legacy_api_ver;
+
+        public int modern_min_api_ver;
+        public int modern_target_api_ver;
+        public String desc;
+        public String apkPath;
+        public String packageName;
+
+        /**
+         * 汇总模块声明中可选的 API level 列表。
+         */
+        public List<Integer> getAvailableApiLevels() {
+            LinkedHashSet<Integer> apiVersions = new LinkedHashSet<>();
+            if (legacy_api_ver > 0) {
+                apiVersions.add(legacy_api_ver);
+            }
+
+            int minApiVersion = modern_min_api_ver;
+            int targetApiVersion = modern_target_api_ver;
+            if (targetApiVersion > 0 && (minApiVersion < 100 || minApiVersion > targetApiVersion)) {
+                minApiVersion = targetApiVersion;
+            }
+
+            if (targetApiVersion >= 100) {
+                int firstApiVersion = minApiVersion >= 100 ? minApiVersion : targetApiVersion;
+                for (int apiVersion = firstApiVersion; apiVersion <= targetApiVersion; apiVersion++) {
+                    apiVersions.add(apiVersion);
+                }
+            } else if (minApiVersion >= 100) {
+                apiVersions.add(minApiVersion);
+            }
+
+            return new ArrayList<>(apiVersions);
+        }
+
+        /**
+         * 推导模块默认应使用的 API level。
+         */
+        public int getDefaultUseApiLevel() {
+            List<Integer> apiLevels = getAvailableApiLevels();
+            if (apiLevels.isEmpty()) {
+                return api_ver;
+            }
+            if (modern_target_api_ver > 0 && apiLevels.contains(modern_target_api_ver)) {
+                return modern_target_api_ver;
+            }
+            if (modern_min_api_ver > 0 && apiLevels.contains(modern_min_api_ver)) {
+                return modern_min_api_ver;
+            }
+            if (legacy_api_ver > 0 && apiLevels.contains(legacy_api_ver)) {
+                return legacy_api_ver;
+            }
+            return apiLevels.get(apiLevels.size() - 1);
+        }
+
+        /**
+         * 拼接模块版本与 API 支持范围的展示文案。
+         */
+        public String buildModuleInfoText(Context context, String versionName) {
+            List<String> infoParts = new ArrayList<>();
+            if (!TextUtils.isEmpty(versionName)) {
+                infoParts.add(versionName);
+            }
+
+            List<Integer> apiVersions = getAvailableApiLevels();
+
+            if (!apiVersions.isEmpty()) {
+                List<String> values = new ArrayList<>();
+                for (Integer version : apiVersions) {
+                    values.add(String.valueOf(version));
+                }
+                infoParts.add(context.getString(R.string.module_api_format, TextUtils.join(", ", values)));
+            }
+
+            if (infoParts.isEmpty()) {
+                return "";
+            }
+            return TextUtils.join(" · ", infoParts);
+        }
+    }
+
+    /**
+     * 解析应用 APK 与元数据，判断其是否为可识别的 Xposed 模块。
+     */
+    public static ModuleAppInfo checkIsXposedModule(IAppInfoProvider.AppInfo appInfo){
+        try {
+            ModuleAppInfo info = null;
+            ZipFile zf = new ZipFile(appInfo.apkPath);
+            ZipEntry ze = zf.getEntry("META-INF/xposed/module.prop");
+            if (ze != null){
+                InputStream is = zf.getInputStream(ze);
+
+                Properties properties = new Properties();
+                properties.load(is);
+                info = new ModuleAppInfo();
+                info.modern_min_api_ver = parseInt(properties.getProperty("minApiVersion"));
+                info.modern_target_api_ver = parseInt(properties.getProperty("targetApiVersion"));
+                if (info.modern_target_api_ver > 0 &&
+                        (info.modern_min_api_ver < 100 || info.modern_min_api_ver > info.modern_target_api_ver)) {
+                    info.modern_min_api_ver = info.modern_target_api_ver;
+                }
+                info.is_modern_module = true;
+                info.api_ver = info.modern_min_api_ver;
+                info.desc = appInfo.desc;
+                info.apkPath = appInfo.apkPath;
+                info.packageName = appInfo.packageName;
+
+                is.close();
+            }
+            zf.close();
+
+
+            PackageManager pm = FPAApp.appContext.getPackageManager();
+            var applicationInfo = pm.getApplicationInfo(appInfo.packageName, PackageManager.GET_META_DATA);
+            if (applicationInfo.metaData != null){
+                int minApiVersion = applicationInfo.metaData.getInt("xposedminversion");
+                if (minApiVersion == 0) return info;
+                if (info == null) {
+                    info = new ModuleAppInfo();
+                }
+                info.is_modern_module = info.modern_min_api_ver > 0;
+                info.desc = applicationInfo.metaData.getString("xposeddescription");
+                info.apkPath = appInfo.apkPath;
+                info.api_ver = minApiVersion;
+                info.legacy_api_ver = minApiVersion;
+                info.packageName = appInfo.packageName;
+                return info;
+            }
+
+            return info;
+        }catch (Exception e){
+            Log.e("AppHelper", "Failed to parse module info", e);
+            return null;
+        }
+    }
+
+    /**
+     * 安全解析字符串整数，解析失败时返回 0。
+     */
+    private static int parseInt(String value) {
+        if (TextUtils.isEmpty(value)) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+}

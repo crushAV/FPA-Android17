@@ -1,0 +1,284 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">FPA</string>
+    <string name="home_subtitle">Fast Patch App Manager</string>
+    <string name="shizuku_disabled">shizuku服务未启用</string>
+    <string name="shizuku_enabled">Shizuku服务已启用</string>
+    <string name="user_service_version_title">UserService 版本</string>
+    <string name="user_service_version_message">本应用\n• 版本名：%1$s\n• 版本号：%2$d\n• 构建标识：%3$s\n\nUserService\n• 构建标识：%4$s\n• Shizuku 声明版本号：%5$d\n\n%6$s</string>
+    <string name="user_service_remote_nonce_unknown">（未连接）</string>
+    <string name="user_service_nonce_match">构建标识与当前安装一致。</string>
+    <string name="user_service_nonce_mismatch">构建标识与当前安装不一致。若补丁或守护进程行为异常，可点击下方「重启 UserService」。</string>
+    <string name="user_service_nonce_unknown">未能连接 UserService，请确认 Shizuku 已授权后重试绑定。</string>
+    <string name="user_service_restart">重启 UserService</string>
+    <string name="user_service_restart_failed">重启 UserService 失败</string>
+    <string name="join_official_channel">加入官方频道</string>
+    <string name="join_qq_group">加入QQ群</string>
+    <string name="join_qq_group_failed">无法打开 QQ，请手动访问群链接</string>
+    <string name="qq_group_url" translatable="false">https://qun.qq.com/universal-share/share?ac=1&amp;authKey=nobJrynvD9JFRn4hVs3ZYeTi5CQtNz9K019N0EVlFn74fL7aQWYBm4yuYGNl8nL%2F&amp;busi_data=eyJncm91cENvZGUiOiI3NjYyMzQ1NzUiLCJ0b2tlbiI6Im1uV1REMW9jYW1vQ2tZdjFCZEJSbEtaQTJoaWhDZWJVUlZrTXYySzZBYmVUS0wwZUZjK0dISDc0Ymp2Y2F0Vi8iLCJ1aW4iOiIxMjc3MzkzMDA5In0%3D&amp;data=kPKyTrXwm5g40NMihtNnWEs_5_YrUsZZ09sw-NIsqAbiUcBr4GkngUmLtUuNydPVzB8pcKqx7phR_v91_DMciQ&amp;svctype=4&amp;tempid=h5_group_info</string>
+    <string name="donate_support">赞助支持</string>
+    <string name="repo_content_desc">仓库</string>
+    <string name="add_app_content_desc">添加应用</string>
+    <string name="signature_manage_content_desc">签名管理</string>
+    <string name="user_manage_content_desc">用户管理</string>
+    <string name="search_apps_hint">搜索应用</string>
+    <string name="repo_title">模块仓库</string>
+    <string name="repo_subtitle">浏览、筛选并安装可用模块</string>
+    <string name="repo_sort_default">默认排序</string>
+    <string name="repo_sort_update_time">更新时间</string>
+    <string name="repo_search_hint">搜索模块、作者或描述</string>
+    <string name="repo_filter_scope">按适用应用筛选</string>
+    <string name="repo_more_actions">更多操作</string>
+    <string name="repo_hide_actions">收起操作</string>
+    <string name="repo_filter_scope_title">按适用应用筛选</string>
+    <string name="repo_filter_clear">清除筛选</string>
+    <string name="repo_filter_scope_selected">筛选：%1$s</string>
+    <string name="repo_loading_repo">正在加载镜像仓库…</string>
+    <string name="repo_loading">正在加载…</string>
+    <string name="repo_loading_versions">正在加载版本列表…</string>
+    <string name="repo_downloading">正在下载…</string>
+    <string name="repo_preparing_install">正在安装…</string>
+    <string name="repo_installing">安装中…</string>
+    <string name="repo_install_complete">安装完成</string>
+    <string name="repo_open_failed">打开失败</string>
+    <string name="repo_file_action_title">选择操作</string>
+    <string name="repo_file_action_install">下载并安装</string>
+    <string name="repo_file_action_browser">浏览器下载</string>
+    <string name="repo_module_title_format">%1$s (%2$s)</string>
+    <string name="repo_module_api_suffix_format">（API %1$s）</string>
+    <string name="repo_detail_version_title_format">%1$s (%2$s)</string>
+    <string name="repo_item_latest_info_format">最新版：%1$s  更新时间：%2$s</string>
+    <string name="repo_detail_update_time">更新时间：%1$s</string>
+    <string name="repo_file_item_format">[文件]%1$s</string>
+    <string name="repo_app_name_with_label_format">%1$s（%2$s）</string>
+    <string name="repo_version_name_code_format">%1$s (%2$s)</string>
+    <string name="repo_applicable_apps_title">适用应用列表</string>
+    <string name="repo_dialog_close">关闭</string>
+    <string name="repo_uninstalled_pkg_format">(未安装) %1$s</string>
+    <string name="repo_fpa_load_warning">此模块可能不适用于使用 FPA 加载</string>
+    <string name="placeholder_app_name">打死南浔</string>
+    <string name="placeholder_app_version">9.9.9 (12556)</string>
+    <string name="placeholder_pkg_name">app.dasinanxun.demo</string>
+    <string name="repo_item_title_placeholder">FunBox (have.fun) [可更新]</string>
+    <string name="repo_item_use_tip_placeholder">当前模块适用于你设备上的 8 个应用</string>
+    <string name="repo_item_desc_placeholder">这是一个示例描述</string>
+    <string name="repo_item_info_placeholder">最新版：8899  更新时间：2024–06–01 12:00</string>
+    <string name="repo_detail_title">模块详情</string>
+    <string name="repo_detail_title_format">模块(%1$s)</string>
+    <string name="repo_info_tab">模块信息</string>
+    <string name="repo_download_tab">模块下载</string>
+    <string name="scope_title_placeholder">QQ 的作用域</string>
+    <string name="module_api_placeholder">1.0 · Api93, 100, 101</string>
+    <string name="module_api_format">Api%1$s</string>
+    <string name="module_scope_title_format">%1$s作用域</string>
+    <string name="module_scope_partial_enabled_format">(部分启用)%1$s</string>
+    <string name="module_scope_loading_modules">正在加载模块列表…</string>
+    <string name="module_scope_selected_api_format" tools:ignore="MissingTranslation">使用 API：%1$s</string>
+    <string name="module_scope_choose_api_title_format" tools:ignore="MissingTranslation">选择 %1$s 的 API 版本</string>
+    <string name="module_desc_placeholder">这是一个模块</string>
+    <string name="signature_manage_title">自定义打包签名</string>
+    <string name="add_signature_content_desc">添加签名</string>
+    <string name="dialog_hint_title">提示</string>
+    <string name="dialog_ok">确定</string>
+    <string name="dialog_save">保存</string>
+    <string name="dialog_delete">删除</string>
+    <string name="dialog_please_wait">请稍候…</string>
+    <string name="dialog_loading">加载中…</string>
+    <string name="async_error_format">发生错误：%1$s</string>
+    <string name="main_clone_scope_warning">你应该始终在主用户的 FPA 中管理所有分身的作用域，而不应该将其分身</string>
+    <string name="main_all_files_access_message" tools:ignore="MissingTranslation">FPA 需要“管理所有文件”权限，才能将作用域 JSON 写入目标应用的 Android/media 目录。请先完成授权，否则注入后的应用无法读取最新作用域。</string>
+    <string name="main_open_settings" tools:ignore="MissingTranslation">前往授权</string>
+    <string name="donate_title">赞助</string>
+    <string name="donate_message">如果觉得软件好用的话，不妨赞助一下作者</string>
+    <string name="donate_afdian">爱发电</string>
+    <string name="donate_alipay">支付宝</string>
+    <string name="donate_alipay_open_failed">无法打开支付宝</string>
+    <string name="main_choose_app_title">选择应用</string>
+    <string name="main_select_apk_file_title">选择 Apk 文件</string>
+    <string name="main_loading_app_list">加载应用列表中…</string>
+    <string name="main_app_operations_title">App操作</string>
+    <string name="main_scope_requires_core_update">你需要更新核心才能修改此App的作用域</string>
+    <string name="main_dexopt_running">正在执行 Dexopt</string>
+    <string name="main_dexopt_complete">优化完成</string>
+    <string name="user_manage_title">用户管理</string>
+    <string name="user_manage_empty">当前主用户下未发现可管理的模块</string>
+    <string name="user_manage_tab_modules">模块</string>
+    <string name="user_manage_tab_apps">App</string>
+    <string name="user_manage_empty_modules">当前主用户下未发现可管理的模块</string>
+    <string name="user_manage_empty_apps">当前主用户下未发现可管理的被修改 App</string>
+    <string name="user_manage_unavailable">仅主用户且 Shizuku 服务可用时可使用此功能</string>
+    <string name="user_manage_current_users_title">当前App所在的用户</string>
+    <string name="user_manage_version_format">版本：%1$s (%2$s)</string>
+    <string name="user_manage_install_hint">未安装到全部用户，点击安装到其他用户（剩余 %1$s 个）</string>
+    <string name="user_manage_install_dialog_title">安装到用户</string>
+    <string name="user_manage_installing_format">正在安装到 %1$s…</string>
+    <string name="user_manage_install_result_title">安装结果</string>
+    <string name="user_manage_install_result_message">%1$s\n目标用户：%2$s\n结果：%3$s</string>
+    <string name="user_manage_install_result_unknown">安装结果未知</string>
+    <string name="user_manage_user_fallback_name">用户</string>
+    <string name="user_manage_user_label_format">%1$s(%2$d)</string>
+    <string name="main_log_path_message_format">不想画 UI 了，自己去找，路径 %1$s</string>
+    <string name="main_copy_path">复制路径</string>
+    <string name="log_viewer_title">日志查看</string>
+    <string name="log_viewer_target_subtitle_format">包名：%1$s</string>
+    <string name="log_viewer_framework_label">框架层</string>
+    <string name="log_viewer_current_source_format">当前展示：%1$s</string>
+    <string name="log_viewer_select_source_title">选择日志来源</string>
+    <string name="log_viewer_empty">暂无可显示的日志</string>
+    <string name="log_viewer_expand">点击展开</string>
+    <string name="log_viewer_collapse">点击收起</string>
+    <string name="patch_log_hint">日志</string>
+    <string name="patch_progress_dialog_title">正在执行 Patch</string>
+    <string name="patch_progress_dialog_subtitle">每个打包阶段都会在单行内实时切换状态</string>
+    <string name="patch_progress_section_title">执行阶段</string>
+    <string name="patch_progress_stage_prepare_apk">准备原始 APK</string>
+    <string name="patch_progress_stage_patch_manifest">修改 Manifest</string>
+    <string name="patch_progress_stage_read_signature">读取签名信息</string>
+    <string name="patch_progress_stage_build_target_apk">生成目标 APK</string>
+    <string name="patch_progress_stage_sign_split_apk">签名 split APK</string>
+    <string name="patch_progress_status_pending">准备开始</string>
+    <string name="patch_progress_status_running">正在进行</string>
+    <string name="patch_progress_status_success">完成</string>
+    <string name="patch_progress_status_failed">失败</string>
+    <string name="patch_progress_summary_running_format">正在处理：%1$s</string>
+    <string name="patch_progress_success_title">Patch 完成</string>
+    <string name="patch_progress_success_message">所有阶段已成功完成，现在可以安装或导出结果。</string>
+    <string name="patch_progress_failed_title">Patch 失败</string>
+    <string name="patch_progress_failed_message">执行过程中发生错误，请检查失败阶段后重试。</string>
+    <string name="patch_copy_to_download">复制到 Download 目录</string>
+    <string name="patch_install">安装</string>
+    <string name="patch_app_name_placeholder">FPA_App_Signature</string>
+    <string name="patch_hook_core">Hook核心</string>
+    <string name="patch_hook_core_lsplant">LSPlant</string>
+    <string name="patch_hook_core_lsplant_noinline">LSPlant(无内联)</string>
+    <string name="patch_hook_core_pine">Pine</string>
+    <string name="patch_bypass_scheme">过签方案</string>
+    <string name="patch_bypass_engine">过签引擎</string>
+    <string name="patch_bypass_engine_fpa">FPA</string>
+    <string name="patch_bypass_engine_npatch">NPatch</string>
+    <string name="patch_bypass_engine_xpatch">XPatch</string>
+    <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">叠加 Java IO 重定向与 PM 层 hook，覆盖自读 APK 的校验</string>
+    <string name="patch_bypass_engine_xpatch_hint">以 libc hook 为主，另有 GOT/PLT 槽改写应对内联 svc 调用</string>
+    <string name="patch_bypass_none">none</string>
+    <string name="patch_bypass_seccomp">seccomp</string>
+    <string name="patch_bypass_hook">hook</string>
+    <string name="patch_bypass_mix">mix(实验性)</string>
+    <string name="patch_bypass_plt">plt</string>
+    <string name="patch_bypass_np_basic">basic</string>
+    <string name="patch_bypass_np_high">high</string>
+    <string name="patch_bypass_np_extreme">extreme</string>
+    <string name="patch_bypass_np_seccomp">seccomp</string>
+    <string name="patch_prebuilt_official_apk_format">预置官方 APK：%1$s</string>
+    <string name="patch_prebuilt_official_apk_unused">预置官方 APK：未使用</string>
+    <string name="patch_status_unused">未使用</string>
+    <string name="patch_status_used">已使用</string>
+    <string name="patch_special_handling">特殊处理</string>
+    <string name="patch_dynamic_load_main_process">在主进程启用动态加载模式</string>
+    <string name="patch_inject_file_provider">注入文件提供器(MT)</string>
+    <string name="patch_mix_loader_to_raw_dex">将 stubloader 整合到原始 dex 中\n(启用后即可和其他过签共存)</string>
+    <string name="patch_change_version_code">修改打包后 Apk 的版本号：</string>
+    <string name="patch_repackage_signature_format">重打包签名：%1$s</string>
+    <string name="patch_repackage_signature_placeholder">重打包签名：FPA_App_Signature</string>
+    <string name="patch_select_signature_title">选择使用的重打包签名</string>
+    <string name="patch_prebuilt_apk_action_title">选择预置官方 APK 的操作</string>
+    <string name="patch_select_apk_for_signature">选择 Apk 文件以获取预制签名</string>
+    <string name="patch_fetch_prebuilt_signature_failed_format">获取预制签名失败：%1$s</string>
+    <string name="patch_config_title">Patch配置</string>
+    <string name="patch_execute">执行Patch</string>
+    <string name="patch_config_page_subtitle_format">包名：%1$s</string>
+    <string name="patch_start_button">开始 Patch</string>
+    <string name="patch_config_missing">Patch 配置已失效，请重新选择应用</string>
+    <string name="patch_core_section_hint">选择适合当前应用的 Hook 核心</string>
+    <string name="patch_bypass_section_hint">选择签名绕过方式</string>
+    <string name="patch_signature_button_label">选择重打包签名</string>
+    <string name="patch_prebuilt_apk_button_label">管理预置官方 APK</string>
+    <string name="patch_options_section_hint">按需启用额外功能</string>
+    <string name="patch_version_section_hint">可自定义打包后的版本号</string>
+    <string name="patch_preprocessing_apk">正在对 Apk 进行预处理…</string>
+    <string name="patch_parse_apk_failed">无法读取 Apk 信息</string>
+    <string name="patch_install_conflict_message">当前安装包和已安装的 App 签名不匹配，需要卸载原 App 再进行安装，是否卸载？</string>
+    <string name="patch_install_directly">直接安装</string>
+    <string name="patch_uninstall_app">卸载App</string>
+    <string name="patch_writing_file">正在写出文件…</string>
+    <string name="patch_saved_to_download_format">成功保存到 Download/FPA/%1$s</string>
+    <string name="patch_save_failed_format">保存失败：%1$s</string>
+    <string name="patch_invalid_version_code">请输入有效的版本号</string>
+    <string name="patch_split_install_complete">split apk 安装完成</string>
+    <string name="patch_apk_install_complete">apk 安装完成</string>
+    <string name="patch_uninstalling">卸载中…</string>
+    <string name="patch_uninstalled">已卸载</string>
+    <string name="signature_select_file_title">选择你的签名文件</string>
+    <string name="signature_item_format">NAME:%1$s, Alias:%2$s</string>
+    <string name="signature_edit_title">设置签名信息</string>
+    <string name="signature_saved">证书已保存</string>
+    <string name="signature_save_failed_format">证书保存失败：%1$s</string>
+    <string name="signature_label_name">NAME</string>
+    <string name="signature_label_store_key">store key</string>
+    <string name="signature_label_alias">alias</string>
+    <string name="signature_label_alias_key">alias key</string>
+    <string name="main_app_name_format">%1$s(%2$s,%3$s)</string>
+    <string name="main_app_version_format">%1$s(%2$s)</string>
+    <string name="app_tip">注意\n1. 安装 Patch 后的 App 如果签名不同，需要卸载原 App 后再安装\n2. 如果 App 有签名验证，可能导致 Patch 后的 App 无法启动、功能异常等，请自行 Patch 绕过处理\n3. 注入文件提供器后，需要配合使用 MT 管理器来管理文件，请自行安装 MT 管理器使用\n4. FPA 需要“管理所有文件”权限，才能把作用域同步到目标应用的 Android/media 目录</string>
+
+    <plurals name="repo_available_module_count">
+        <item quantity="one">%d个可用模块</item>
+        <item quantity="other">%d个可用模块</item>
+    </plurals>
+
+    <plurals name="repo_available_app_count">
+        <item quantity="one">当前模块适用于你设备上的 %d 个应用</item>
+        <item quantity="other">当前模块适用于你设备上的 %d 个应用</item>
+    </plurals>
+
+    <string-array name="repo_file_actions">
+        <item>@string/repo_file_action_install</item>
+        <item>@string/repo_file_action_browser</item>
+    </string-array>
+
+    <string-array name="main_add_app_actions">
+        <item>选择已安装的应用</item>
+        <item>选择Apk文件</item>
+    </string-array>
+
+    <string-array name="main_app_operation_actions">
+        <item>Dexopt优化</item>
+        <item>查看日志</item>
+        <item>更新核心</item>
+    </string-array>
+
+    <string-array name="patch_prebuilt_apk_actions">
+        <item>选择Apk</item>
+        <item>关闭预置APK</item>
+    </string-array>
+    <string name="main_add_app">添加应用</string>
+    <string name="main_more_actions">更多操作</string>
+    <string name="main_empty_title">还没有处理过的应用</string>
+    <string name="main_empty_hint">点击右下角「添加应用」，选择要注入模块的 APK</string>
+    <string name="main_more_sheet_title">更多操作</string>
+    <string name="main_about_entry">关于 FPA</string>
+    <string name="main_about_message">FPA 免 root Xposed 框架
+
+官方频道：https://t.me/QToolCI
+QQ群：766234575</string>
+    <string name="main_about_ok">知道了</string>
+    <string name="patch_bypass_level">档位</string>
+    <string name="patch_signing_section">签名与打包</string>
+    <string name="patch_signing_section_hint">选择重打包使用的签名，可自定义版本号</string>
+    <string name="patch_signature_row_label">重打包签名</string>
+    <string name="patch_prebuilt_row_label">预置官方 APK</string>
+    <string name="patch_version_row_label">打包后版本号</string>
+    <string name="patch_advanced_section">高级选项</string>
+    <string name="patch_summary_format">%1$s · %2$s %3$s · %4$s</string>
+    <string name="patch_page_subtitle_format">%1$s · %2$s</string>
+    <string name="signature_item_builtin_format">%1$s（内置）
+别名：%2$s</string>
+    <string name="log_viewer_copy_all">复制全部日志</string>
+    <string name="log_viewer_share_all">导出 / 分享日志</string>
+    <string name="log_viewer_copied_format">日志已复制到剪贴板</string>
+    <string name="log_viewer_copy_failed">操作失败</string>
+    <string name="log_viewer_empty_logs">当前没有日志</string>
+    <string name="log_viewer_clear">清空日志</string>
+    <string name="log_viewer_clear_confirm_title">清空日志</string>
+    <string name="log_viewer_clear_confirm_message">将删除「%1$s」下的全部日志文件，且无法恢复。</string>
+    <string name="log_viewer_cleared">日志已清空</string>
+    <string name="log_viewer_clear_failed">清空失败</string>
+</resources>

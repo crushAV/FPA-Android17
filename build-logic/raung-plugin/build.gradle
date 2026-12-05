@@ -1,0 +1,47 @@
+plugins {
+    id 'java-gradle-plugin'
+    id 'maven-publish'
+}
+
+group = 'com.v7878.gradle.raung.RaungPlugin'
+version = '999'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly gradleApi()
+    compileOnly 'com.android.tools.build:gradle:8.5.2'
+
+    implementation 'io.github.skylot:raung-asm:0.1.1'
+}
+
+gradlePlugin {
+    plugins {
+        register('raungPlugin') {
+            id = 'com.v7878.gradle.raung.RaungPlugin'
+            implementationClass = 'com.v7878.gradle.raung.RaungPlugin'
+        }
+    }
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            groupId = 'com.v7878.gradle.raung.RaungPlugin'
+            artifactId = 'com.v7878.gradle.raung.RaungPlugin.gradle.plugin'
+            version = '999'
+
+            from components.java
+        }
+    }
+}
+

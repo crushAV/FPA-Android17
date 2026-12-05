@@ -1,0 +1,48 @@
+pluginManagement {
+    includeBuild("build-logic/raung-plugin")
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        mavenLocal()
+        gradlePluginPortal()
+        maven { url 'https://jitpack.io' }
+    }
+
+    plugins {
+        id("org.lsposed.lsparanoid") version "0.6.0"
+    }
+
+
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
+
+rootProject.name = "FPA"
+include ':AppManager'
+
+include ':hook:lsplant'
+include ':hook:lsplantnoline'
+include ':hook:pine'
+
+include ':core:core'
+include ':core:loader'
+
+include ':stub:android_stub'
+include ':stub:hidden_api'
+include ':stub:hidden_api_wrapper'
+include ':wrapper:xp89'
+include ':wrapper:xp100'
+include ':wrapper:xp101'
+include ':wrapper:xp102'

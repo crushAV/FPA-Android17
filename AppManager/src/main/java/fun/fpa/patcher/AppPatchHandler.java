@@ -1,0 +1,728 @@
+package fun.fpa.patcher;
+
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.text.TextUtils;
+import android.util.Log;
+
+import com.android.apksig.ApkSigner;
+import com.android.apksig.DefaultApkSignerEngine;
+import com.android.tools.build.apkzlib.sign.SigningExtension;
+import com.android.tools.build.apkzlib.sign.SigningOptions;
+import com.android.tools.build.apkzlib.zip.AlignmentRules;
+import com.android.tools.build.apkzlib.zip.NestedZip;
+import com.android.tools.build.apkzlib.zip.StoredEntry;
+import com.android.tools.build.apkzlib.zip.ZFile;
+import com.android.tools.build.apkzlib.zip.ZFileOptions;
+import com.android.tools.build.apkzlib.utils.SigningBlockUtils;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import fun.fpa.BuildConfig;
+import fun.fpa.FPAApp;
+import fun.fpa.utils.DataUtils;
+import fun.fpa.utils.DocumentHelper;
+import fun.fpa.utils.FileUtils;
+import fun.fpa.utils.PMUtils;
+
+/**
+ * 负责AppPatchHandler相关逻辑。
+ */
+public class AppPatchHandler {
+    private static final String TAG = "AppPatchHandler";
+    private static final String[] WRAPPER_NAMES = {"xp89", "xp100", "xp101", "xp102"};
+    public static final int STAGE_PREPARE_APK = 1;
+    public static final int STAGE_PATCH_MANIFEST = 2;
+    public static final int STAGE_READ_SIGNATURE = 3;
+    public static final int STAGE_BUILD_TARGET_APK = 4;
+    public static final int STAGE_SIGN_SPLIT_APK = 5;
+
+    public static final int STAGE_STATUS_PENDING = 0;
+    public static final int STAGE_STATUS_RUNNING = 1;
+    public static final int STAGE_STATUS_SUCCESS = 2;
+    public static final int STAGE_STATUS_FAILED = 3;
+
+    /**
+     * 定义PatchProgressListener相关能力约束。
+     */
+    public interface PatchProgressListener {
+        /**
+         * 处理onStageChanged相关回调。
+         */
+        void onStageChanged(int stage, int status, String detail);
+    }
+
+    PatchConfig config;
+    private PrintWriter log_print;
+    private final PatchProgressListener progressListener;
+    private ZipFile zf;
+    private int currentStage = STAGE_PREPARE_APK;
+
+    /**
+     * 初始化AppPatchHandler实例。
+     */
+    public AppPatchHandler(PatchConfig config, PrintWriter log_writer) {
+        this(config, log_writer, null);
+    }
+
+    /**
+     * 初始化AppPatchHandler实例。
+     */
+    public AppPatchHandler(PatchConfig config, PrintWriter log_writer, PatchProgressListener progressListener) {
+        this.log_print = log_writer;
+        this.config = config;
+        this.progressListener = progressListener;
+    }
+
+    /**
+     * 启动Patch相关流程。
+     */
+    public boolean startPatch(){
+        log_print.println("开始执行Patch");
+        try {
+            config.bypass_sign_engine = PatchConfig.normalizeBypassEngine(config.bypass_sign_engine);
+            config.bypass_sign_type = PatchConfig.coerceBypassType(config.bypass_sign_engine, config.bypass_sign_type);
+            updateStage(STAGE_PREPARE_APK, STAGE_STATUS_RUNNING, "正在准备 apk");
+            reloadSourceApk();
+            updateStage(STAGE_PREPARE_APK, STAGE_STATUS_SUCCESS, "准备完成");
+
+            long r_version_code = PMUtils.getApkVersionCode(FPAApp.appContext,config.sourceApkPath);
+            if (r_version_code > 0){
+                config.real_version_code = r_version_code;
+            }
+            zf = new ZipFile(config.sourceApkPath);
+
+            updateStage(STAGE_PATCH_MANIFEST, STAGE_STATUS_RUNNING, "正在修改 AndroidManifest");
+            patchAXML();
+            updateStage(STAGE_PATCH_MANIFEST, STAGE_STATUS_SUCCESS, "Manifest 修改完成");
+
+            updateStage(STAGE_READ_SIGNATURE, STAGE_STATUS_RUNNING, "正在读取签名信息");
+            get_signature();
+            updateStage(STAGE_READ_SIGNATURE, STAGE_STATUS_SUCCESS, "签名信息读取完成");
+
+            updateStage(STAGE_BUILD_TARGET_APK, STAGE_STATUS_RUNNING, "正在生成目标 apk");
+            if (!config.needsOriginApk()) {
+                // 不内嵌原包时无法做嵌套链接，逐条复制。
+                writeTargetApkNoNested();
+            } else if (checkZipFileIsBase()){
+                writeTargetApk();
+            }else {
+                log_print.println("apk文件不符合预期，将使用整体复制打包方式(文件较大)");
+                writeTargetApkNoNested();
+            }
+            updateStage(STAGE_BUILD_TARGET_APK, STAGE_STATUS_SUCCESS, "目标 apk 生成完成");
+
+            zf.close();
+
+            if (config.splitApkPaths != null && !config.splitApkPaths.isEmpty()){
+                updateStage(STAGE_SIGN_SPLIT_APK, STAGE_STATUS_RUNNING, "正在签名 split apk");
+                rebuild_split_apk_signature();
+                updateStage(STAGE_SIGN_SPLIT_APK, STAGE_STATUS_SUCCESS, "split apk 签名完成");
+            }
+
+            log_print.println("Patch完成");
+            return true;
+        } catch (Exception e) {
+            markFailure(e);
+            logError("Patch失败", e);
+            return false;
+        }
+
+    }
+
+    /**
+     * 处理reloadSourceApk相关逻辑。
+     */
+    private void reloadSourceApk() throws IOException {
+        log_print.println("正在准备apk...");
+        config.packageName = PMUtils.getApkPackageName(FPAApp.appContext,config.sourceApkPath);
+
+        ZipFile zf = new ZipFile(config.sourceApkPath);
+        if(zf.getEntry("fpa/source.apk") == null && zf.getEntry("fpa/core.so") != null){
+            // 旧产物或不需要原包副本的档位打的包，里面没有原包，
+            // 这种情况下直接用当前这份 APK 作为源，不再要求用户另选原包。
+            zf.close();
+            log_print.println("产物未包含原包副本，将直接在其基础上重新打包");
+            return;
+        }
+
+        ZipEntry ze = zf.getEntry("fpa/source.apk");
+        if (ze != null){
+            log_print.println("发现FPA打包过的APP,正在提取原始apk...");
+            File tmpFile = new File(FPAApp.appContext.getCacheDir(), Math.random() + ".apk");
+            OutputStream out = new FileOutputStream(tmpFile);
+            DataUtils.copyStream(zf.getInputStream(ze), out);
+            config.sourceApkPath = tmpFile.getAbsolutePath();
+            zf.close();
+            out.close();
+            log_print.println("原始apk提取完成");
+            return;
+        }
+        ze = zf.getEntry("assets/opatch/origin.apk");
+        if (ze != null){
+            log_print.println("发现OPatch打包过的APP,正在提取原始apk...");
+            File tmpFile = new File(FPAApp.appContext.getCacheDir(), Math.random() + ".apk");
+            OutputStream out = new FileOutputStream(tmpFile);
+            DataUtils.copyStream(zf.getInputStream(ze), out);
+            config.sourceApkPath = tmpFile.getAbsolutePath();
+            zf.close();
+            out.close();
+            log_print.println("原始apk提取完成");
+            return;
+        }
+
+        ze = zf.getEntry("assets/lspatch/origin.apk");
+        if (ze != null){
+            log_print.println("发现lspatch打包过的APP,正在提取原始apk...");
+            File tmpFile = new File(FPAApp.appContext.getCacheDir(), Math.random() + ".apk");
+            OutputStream out = new FileOutputStream(tmpFile);
+            DataUtils.copyStream(zf.getInputStream(ze), out);
+            config.sourceApkPath = tmpFile.getAbsolutePath();
+            zf.close();
+            out.close();
+            log_print.println("原始apk提取完成");
+            return;
+        }
+        zf.close();
+    }
+
+    /**
+     * 处理rebuild_split_apk_signature相关逻辑。
+     */
+    private void rebuild_split_apk_signature(){
+        log_print.println("正在对split apk进行签名...");
+        ArrayList<String> new_split_apk_paths = new ArrayList<>();
+        ArrayList<String> failedSplitNames = new ArrayList<>();
+        new File(FPAApp.appContext.getCacheDir() + "/split_cache/").mkdirs();
+        for (String split_apk_path : config.splitApkPaths){
+            try {
+                log_print.println("正在签名 " + new File(split_apk_path).getName());
+                File temp_signed_apk = new File(FPAApp.appContext.getCacheDir() + "/split_cache/" + new File(split_apk_path).getName());
+
+                //获取key签名
+                var keyStore = loadSignatureKeyStore(config.signaturePath);
+
+                var privateKeyEntry =  (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
+                DefaultApkSignerEngine.SignerConfig signerConfig =
+                        new DefaultApkSignerEngine.SignerConfig.Builder(
+                                "CERT", privateKeyEntry.getPrivateKey(), Collections.singletonList((X509Certificate) privateKeyEntry.getCertificate()))
+                                .build();
+                var signer = new ApkSigner.Builder(new DefaultApkSignerEngine.Builder(ImmutableList.of(signerConfig), 29)
+                        .setOtherSignersSignaturesPreserved(false)
+                        .setV1SigningEnabled(true)
+                        .setV2SigningEnabled(true)
+                        .setV3SigningEnabled(true)
+                        .setCreatedBy("1.0 (Android)")
+                        .build())
+                        .setInputApk(new File(split_apk_path))
+                        .setOutputApk(temp_signed_apk)
+                        .build();
+
+                signer.sign();
+
+                new_split_apk_paths.add(temp_signed_apk.getAbsolutePath());
+            }catch (Exception e){
+                failedSplitNames.add(new File(split_apk_path).getName());
+                logError("对split apk签名失败:" + split_apk_path, e);
+            }
+        }
+
+        if (!failedSplitNames.isEmpty()) {
+            throw new IllegalStateException("以下 split apk 签名失败: " + TextUtils.join(", ", failedSplitNames));
+        }
+
+        config.splitApkPaths = new_split_apk_paths;
+        log_print.println("split apk签名完成");
+    }
+
+
+    private static final ZFileOptions Z_FILE_OPTIONS = new ZFileOptions().setAlignmentRule(AlignmentRules.compose(
+            // resources.arsc 在 R+ 上要求 4 字节对齐（配合 STORED 才能被直接映射）
+            AlignmentRules.constantForSuffix("resources.arsc", 4),
+            AlignmentRules.constantForSuffix(".so", 4096),
+            AlignmentRules.constantForSuffix("fpa/source.apk", 4096)
+    ));
+
+    /**
+     * 处理checkZipFileIsBase相关逻辑。
+     */
+    private boolean checkZipFileIsBase(){
+        log_print.println("正在检测原始apk文件...");
+        try (var result = ZFile.openReadOnly(new File(config.sourceApkPath))){
+            return true;
+        }catch (Exception e){
+            return false;
+        }
+    }
+
+    /**
+     * 打开RequiredExtraResource相关内容。
+     */
+    private InputStream openRequiredExtraResource(String relativePath) throws IOException {
+        InputStream inputStream = AppPatchHandler.class.getClassLoader().getResourceAsStream(relativePath);
+        if (inputStream == null) {
+            throw new IOException("缺少内置打包资源: " + relativePath);
+        }
+        return inputStream;
+    }
+
+    /**
+     * 判断是否为原 APK 里的旧签名文件，重签时需要剔除。
+     */
+    private boolean isOldSignatureEntry(String entryName) {
+        if (!entryName.startsWith("META-INF/")) {
+            return false;
+        }
+        return entryName.endsWith(".SF")
+                || entryName.endsWith(".MF")
+                || entryName.endsWith(".RSA")
+                || entryName.endsWith(".DSA")
+                || entryName.endsWith(".EC");
+    }
+
+    /**
+     * 处理addBundledWrapperPayloads相关逻辑。
+     */
+    private void addBundledWrapperPayloads(ZFile target) throws IOException {
+        for (String wrapperName : WRAPPER_NAMES) {
+            String entryName = "extra/" + wrapperName + ".dex";
+            String targetName = "fpa/" + wrapperName + ".dex";
+            try (InputStream inputStream = openRequiredExtraResource(entryName)) {
+                target.add(targetName, inputStream);
+            }
+        }
+    }
+
+    /**
+     * 写入TargetApkNoNested相关内容。
+     */
+    private void writeTargetApkNoNested() throws Exception {
+        log_print.println("正在加载原始apk中...");
+        FileUtils.delete(new File(config.targetApkPath));
+        ZFile target = ZFile.openReadWrite(new File(config.targetApkPath),Z_FILE_OPTIONS);
+        //获取key签名
+        var keyStore = loadSignatureKeyStore(config.signaturePath);
+
+        var privateKeyEntry =  (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
+        new SigningExtension(SigningOptions.builder()
+                .setMinSdkVersion(29)
+                .setV1SigningEnabled(true)
+                .setV2SigningEnabled(true)
+                .setV3SigningEnabled(true)
+                .setExtraSigningBlocks(ImmutableMap.copyOf(
+                        SigningBlockUtils.extractCustomBlocks(new File(config.sourceApkPath))))
+                .setCertificates((X509Certificate) privateKeyEntry.getCertificate())
+                .setKey(privateKeyEntry.getPrivateKey())
+                .build()).register(target);
+
+        log_print.println("写出FPA加载组件中...");
+        String configJson = generateConfigJson();
+        target.add("fpa/config.json", new ByteArrayInputStream(configJson.getBytes()));
+
+        InputStream ins;
+        InputStream insDex;
+        if (config.hook_core == PatchConfig.HOOK_CORE_LSPLANT){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplant.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplant.dex");
+        }else if (config.hook_core == PatchConfig.HOOK_CORE_PINE){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/pine.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/pine.dex");
+        }else if (config.hook_core == PatchConfig.HOOK_CORE_LSPLANT_NOINLINE){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplantnoline.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplantnoline.dex");
+        }else {
+            throw new IllegalStateException("不应该执行到这里");
+        }
+        target.add("fpa/hook_core.so", ins);
+        target.add("fpa/hook_core.dex", insDex);
+        ins.close();
+
+        if (!TextUtils.isEmpty(config.extra_app_apk_path)){
+            ins = new FileInputStream(config.extra_app_apk_path);
+            target.add("fpa/o_app.apk", ins);
+            ins.close();
+        }
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/core.dex");
+        target.add("fpa/core.dex", ins);
+        ins.close();
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/core.so");
+        target.add("fpa/core.so", ins);
+        ins.close();
+
+        addBundledWrapperPayloads(target);
+
+        ins = new ByteArrayInputStream(config.packageName.getBytes());
+        target.add("fpa/pkg", ins);
+        ins.close();
+
+        log_print.println("正在写出目标apk...");
+        target.add("AndroidManifest.xml", new ByteArrayInputStream(config.patched_axml));
+
+        ZipFile zf = new ZipFile(config.sourceApkPath);
+        var zes = zf.entries();
+        while (zes.hasMoreElements()){
+            ZipEntry ze = zes.nextElement();
+            String name = ze.getName();
+            if (target.get(name) != null) continue;
+            if (name.equals("AndroidManifest.xml")) continue;
+            if (isOldSignatureEntry(name)) continue;
+            InputStream source_in = zf.getInputStream(ze);
+            // 必须保持原条目的存储方式：resources.arsc 等条目在 R+ 上
+            // 要求 STORED 且 4 字节对齐，重压缩会导致安装被拒。
+            target.add(ze.getName(), source_in, ze.getMethod() != ZipEntry.STORED);
+            source_in.close();
+        }
+        zf.close();
+
+        if (config.needsOriginApk()) {
+            InputStream source_ins = new FileInputStream(config.sourceApkPath);
+            target.add("fpa/source.apk", source_ins);
+            source_ins.close();
+        }
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/app_stub.dex");
+        for (int i=2;i<99;i++){
+            if (target.get("classes" + i + ".dex") == null){
+                target.add("classes" + i + ".dex", ins);
+                break;
+            }
+        }
+        if (config.inject_file_provider){
+            ins = new FileInputStream(FPAApp.fp_path);
+            for (int i=2;i<99;i++){
+                if (target.get("classes" + i + ".dex") == null){
+                    target.add("classes" + (i + 1) + ".dex", ins);
+                    break;
+                }
+            }
+        }
+
+        ins.close();
+        target.realign();
+        target.close();
+        log_print.println("成功写出apk");
+    }
+    /**
+     * 写入TargetApk相关内容。
+     */
+    private void writeTargetApk() throws Exception {
+        log_print.println("正在加载原始apk中...");
+        FileUtils.delete(new File(config.targetApkPath));
+        ZFile target = ZFile.openReadWrite(new File(config.targetApkPath),Z_FILE_OPTIONS);
+        NestedZip source = target.addNestedZip(file -> "fpa/source.apk", new File(config.sourceApkPath), false);
+
+        //获取key签名
+        KeyStore keyStore = loadSignatureKeyStore(config.signaturePath);
+        var privateKeyEntry =  (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
+        new SigningExtension(SigningOptions.builder()
+                .setMinSdkVersion(29)
+                .setV1SigningEnabled(true)
+                .setV2SigningEnabled(true)
+                .setV3SigningEnabled(true)
+                .setExtraSigningBlocks(ImmutableMap.copyOf(
+                        SigningBlockUtils.extractCustomBlocks(new File(config.sourceApkPath))))
+                .setCertificates((X509Certificate) privateKeyEntry.getCertificate())
+                .setKey(privateKeyEntry.getPrivateKey())
+                .build()).register(target);
+
+        log_print.println("写出FPA加载组件中...");
+        String configJson = generateConfigJson();
+        target.add("fpa/config.json", new ByteArrayInputStream(configJson.getBytes()));
+
+        InputStream ins;
+        InputStream insDex;
+        if (config.hook_core == PatchConfig.HOOK_CORE_LSPLANT){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplant.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplant.dex");
+        }else if (config.hook_core == PatchConfig.HOOK_CORE_PINE){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/pine.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/pine.dex");
+        }else if (config.hook_core == PatchConfig.HOOK_CORE_LSPLANT_NOINLINE){
+            ins =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplantnoline.so");
+            insDex =  AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/lsplantnoline.dex");
+        }else {
+            throw new IllegalStateException("不应该执行到这里");
+        }
+        target.add("fpa/hook_core.so", ins);
+        target.add("fpa/hook_core.dex", insDex);
+        ins.close();
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/core.dex");
+        target.add("fpa/core.dex", ins);
+        ins.close();
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/core.so");
+        target.add("fpa/core.so", ins);
+        ins.close();
+
+        addBundledWrapperPayloads(target);
+
+        ins = new ByteArrayInputStream(config.packageName.getBytes());
+        target.add("fpa/pkg", ins);
+        ins.close();
+
+        if (!TextUtils.isEmpty(config.extra_app_apk_path)){
+            ins = new FileInputStream(config.extra_app_apk_path);
+            target.add("fpa/o_app.apk", ins);
+            ins.close();
+        }
+
+        log_print.println("正在写出目标apk...");
+        target.add("AndroidManifest.xml", new ByteArrayInputStream(config.patched_axml));
+
+        for (StoredEntry entry : source.entries()) {
+            String name = entry.getCentralDirectoryHeader().getName();
+            if (target.get(name) != null) continue;
+            if (name.equals("AndroidManifest.xml")) continue;
+            if (isOldSignatureEntry(name)) continue;
+            source.addFileLink(name, name);
+        }
+
+
+        ins = AppPatchHandler.class.getClassLoader().getResourceAsStream("extra/app_stub.dex");
+        for (int i=2;i<99;i++){
+            if (source.get("classes" + i + ".dex") == null){
+                target.add("classes" + i + ".dex", ins);
+                break;
+            }
+        }
+        if (config.inject_file_provider){
+            ins = new FileInputStream(FPAApp.fp_path);
+            for (int i=2;i<99;i++){
+                if (source.get("classes" + i + ".dex") == null){
+                    target.add("classes" + (i + 1) + ".dex", ins);
+                    break;
+                }
+            }
+            ins.close();
+            ins = new FileInputStream(FPAApp.fp_path);
+            target.add("fpa/fp", ins);
+        }
+
+        ins.close();
+        target.realign();
+        target.close();
+        source.close();
+        log_print.println("成功写出apk");
+    }
+    /**
+     * 处理patchAXML相关逻辑。
+     */
+    private void patchAXML() throws Exception {
+        log_print.println("正在patch axml");
+
+        ZipEntry ze = zf.getEntry("AndroidManifest.xml");
+        if(ze == null){
+            throw new IllegalArgumentException("AndroidManifest.xml 不存在");
+        }
+
+        Document doc = DocumentHelper.fromBytes(DataUtils.readAllBytes(zf.getInputStream(ze)));
+
+        //修改appComponentFactory以实现数据初始化
+        Element root = doc.getDocumentElement();
+        root.setAttribute("android:versionCode", String.valueOf(config.patch_version_code));
+
+        NodeList nodeList = root.getElementsByTagName("application");
+        Element applicationElement = (Element) nodeList.item(0);
+
+        // 所有档位都走 AppEntry 工厂注入，再由它委派回目标应用原本的工厂。
+        config.old_appComponentName = applicationElement.getAttribute("android:appComponentFactory");
+        applicationElement.setAttribute("android:appComponentFactory", "fpa.AppEntry");
+
+        NodeList queriesList = root.getElementsByTagName("queries");
+        Element queriesElement;
+        if (queriesList.getLength() > 0) {
+            queriesElement = (Element) queriesList.item(0);
+        } else {
+            queriesElement = doc.createElement("queries");
+            root.appendChild(queriesElement);
+        }
+        // 重复声明同一个 package 会让部分系统的包解析器报错，先查重。
+        boolean alreadyDeclared = false;
+        NodeList declared = queriesElement.getElementsByTagName("package");
+        for (int i = 0; i < declared.getLength(); i++) {
+            Element p = (Element) declared.item(i);
+            if (BuildConfig.APPLICATION_ID.equals(p.getAttribute("android:name"))) {
+                alreadyDeclared = true;
+                break;
+            }
+        }
+        if (!alreadyDeclared) {
+            Element packageElement = doc.createElement("package");
+            packageElement.setAttribute("android:name", BuildConfig.APPLICATION_ID);
+            queriesElement.appendChild(packageElement);
+        }
+
+
+
+        //注入文件提供器需要的XML数据
+        if (config.inject_file_provider){
+            Element mt_wakeup = doc.createElement("activity");
+            mt_wakeup.setAttribute("android:name", "bin.mt.file.content.MTDataFilesWakeUpActivity");
+            mt_wakeup.setAttribute("android:exported", "true");
+            mt_wakeup.setAttribute("android:taskAffinity", config.packageName+".MTDataFilesWakeUp");
+            mt_wakeup.setAttribute("android:excludeFromRecents", "true");
+            mt_wakeup.setAttribute("android:noHistory", "true");
+            applicationElement.appendChild(mt_wakeup);
+
+            Element provider = doc.createElement("provider");
+            provider.setAttribute("android:name", "bin.mt.file.content.MTDataFilesProvider");
+            provider.setAttribute("android:permission", "android.permission.MANAGE_DOCUMENTS");
+            provider.setAttribute("android:exported", "true");
+            provider.setAttribute("android:authorities", config.packageName+".MTDataFilesProvider");
+            provider.setAttribute("android:grantUriPermissions", "true");
+            Element intentFilter = doc.createElement("intent-filter");
+            Element action = doc.createElement("action");
+            action.setAttribute("android:name", "android.content.action.DOCUMENTS_PROVIDER");
+            intentFilter.appendChild(action);
+            provider.appendChild(intentFilter);
+            applicationElement.appendChild(provider);
+        }
+
+
+        //写出XML数据
+        config.patched_axml = DocumentHelper.toBytes(doc);
+
+        log_print.println("patch axml完成");
+    }
+    /**
+     * 获取_signature相关信息。
+     */
+    private void get_signature() throws IOException {
+        if (config.bypass_sign_type != 0){
+            if (TextUtils.isEmpty(config.extra_app_apk_path)){
+                log_print.println("正在获取App签名信息...");
+
+                PackageManager manager = FPAApp.appContext.getPackageManager();
+                PackageInfo info = manager.getPackageArchiveInfo(config.sourceApkPath, PackageManager.GET_SIGNATURES);
+                Signature[] signs = info.signatures;
+
+                JSONArray signArr = new JSONArray();
+                for (Signature sign : signs) {
+                    log_print.println("Signature对象签名字节长度:" + sign.toByteArray().length);
+
+                    signArr.put(DataUtils.byteArrayToHex(sign.toByteArray()));
+                }
+
+                config.old_sign = signArr.toString();
+            }else {
+                log_print.println("正在获取App签名信息...");
+
+                PackageManager manager = FPAApp.appContext.getPackageManager();
+                PackageInfo info = manager.getPackageArchiveInfo(config.extra_app_apk_path, PackageManager.GET_SIGNATURES);
+                Signature[] signs = info.signatures;
+
+                JSONArray signArr = new JSONArray();
+                for (Signature sign : signs) {
+                    log_print.println("Signature对象签名字节长度:" + sign.toByteArray().length);
+
+                    signArr.put(DataUtils.byteArrayToHex(sign.toByteArray()));
+                }
+
+                config.old_sign = signArr.toString();
+            }
+        }
+
+
+    }
+    /**
+     * 按 JKS → PKCS12 → BKS 依次尝试加载签名密钥库，兼容用户导入的各种格式与内置的 PKCS12。
+     */
+    private static KeyStore loadSignatureKeyStore(SignConfig signature) throws Exception {
+        Exception last = null;
+        for (String type : new String[]{"JKS", "PKCS12", "BKS"}) {
+            try {
+                KeyStore keyStore = KeyStore.getInstance(type);
+                try (FileInputStream in = new FileInputStream(signature.path)) {
+                    keyStore.load(in, signature.key.toCharArray());
+                }
+                return keyStore;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last;
+    }
+
+    /**
+     * 处理generateConfigJson相关逻辑。
+     */
+    private String generateConfigJson(){
+        try {
+            JSONObject configJson = new JSONObject();
+            configJson.put("hook_core", config.hook_core);
+            configJson.put("app_component_name", config.old_appComponentName);
+            configJson.put("sign", config.old_sign);
+            configJson.put("ver", BuildConfig.VERSION_CODE);
+            configJson.put("build_nonce", BuildConfig.BUILD_NONCE);
+            configJson.put("bypass_sign_engine", config.bypass_sign_engine);
+            configJson.put("bypass_sign_type", config.bypass_sign_type);
+            configJson.put("app_application_name", config.old_application_name);
+            configJson.put("dynamic_mode", config.useDynamicLoader);
+            configJson.put("fp", config.inject_file_provider);
+            configJson.put("real_version_code", config.real_version_code);
+            return configJson.toString();
+        }catch (Exception ignored){ }
+        throw new IllegalStateException("不应该执行到这里");
+    }
+
+    /**
+     * 更新Stage相关状态。
+     */
+    private void updateStage(int stage, int status, String detail) {
+        if (status == STAGE_STATUS_RUNNING) {
+            currentStage = stage;
+        }
+        if (progressListener != null) {
+            progressListener.onStageChanged(stage, status, detail);
+        }
+    }
+
+    /**
+     * 处理markFailure相关逻辑。
+     */
+    private void markFailure(Exception exception) {
+        String detail = exception == null ? "未知错误" : exception.getMessage();
+        if (TextUtils.isEmpty(detail) && exception != null) {
+            detail = exception.getClass().getSimpleName();
+        }
+        updateStage(currentStage, STAGE_STATUS_FAILED, detail);
+    }
+
+    /**
+     * 同时输出错误到界面日志和 logcat。
+     */
+    private void logError(String message, Exception exception) {
+        if (exception == null) {
+            log_print.println(message);
+            Log.e(TAG, message);
+            return;
+        }
+        log_print.println(message + ":\n" + Log.getStackTraceString(exception));
+        Log.e(TAG, message, exception);
+    }
+}

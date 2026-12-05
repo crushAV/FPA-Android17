@@ -1,0 +1,162 @@
+plugins {
+    id 'java'
+}
+
+group = 'cc.hicore'
+version = ''
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.10.0')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+def fpaRootDir = file('..').canonicalFile
+def isWindows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+def rootGradleWrapper = new File(fpaRootDir, isWindows ? 'gradlew.bat' : 'gradlew')
+
+def readOptionalProperty = { String name ->
+    def value = providers.gradleProperty(name).orNull
+    if (value == null) {
+        return null
+    }
+    value = value.trim()
+    return value.isEmpty() ? null : value
+}
+
+def requireProperty = { String name ->
+    def value = readOptionalProperty(name)
+    if (value == null) {
+        throw new GradleException("缺少 Gradle 属性 -P${name}=...")
+    }
+    value
+}
+
+tasks.register('buildProjectArtifacts', Exec) {
+    group = 'build'
+    description = 'Builds the release artifacts required by the custom FPA packager.'
+    workingDir = fpaRootDir
+    def buildArgs = [
+            rootGradleWrapper.absolutePath,
+            ':AppManager:assembleRelease',
+            ':core:loader:assembleRelease',
+            ':core:core:assembleRelease',
+            ':stub:hidden_api_wrapper:jar',
+            ':wrapper:xp89:assembleRelease',
+            ':wrapper:xp100:assembleRelease',
+            ':wrapper:xp101:assembleRelease',
+            ':wrapper:xp102:assembleRelease',
+            ':hook:lsplant:assembleRelease',
+            ':hook:pine:assembleRelease',
+            ':hook:lsplantnoline:assembleRelease'
+    ]
+    def signingKeystore = readOptionalProperty('fpaKeystore')
+    if (signingKeystore != null) {
+        buildArgs += "-PfpaKeystore=${signingKeystore}"
+    }
+    def signingAlias = readOptionalProperty('fpaKeyAlias')
+    if (signingAlias != null) {
+        buildArgs += "-PfpaKeyAlias=${signingAlias}"
+    }
+    def signingPassword = readOptionalProperty('fpaKeyPassword')
+    if (signingPassword != null) {
+        buildArgs += "-PfpaKeyPassword=${signingPassword}"
+    }
+    commandLine(buildArgs)
+}
+
+tasks.register('packageRelease', JavaExec) {
+    group = 'build'
+    description = 'Builds and packages the final signed FPA release APK.'
+    dependsOn tasks.named('classes'), tasks.named('buildProjectArtifacts')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'fpa.build.helper.BuildHelper'
+    workingDir = fpaRootDir
+
+    doFirst {
+        def configuredKeystore = readOptionalProperty('fpaKeystore')
+        boolean useDefaultSigning = configuredKeystore == null
+        def keyAlias = readOptionalProperty('fpaKeyAlias') ?: (useDefaultSigning ? 'fpa' : requireProperty('fpaKeyAlias'))
+        def keyPassword = readOptionalProperty('fpaKeyPassword') ?: (useDefaultSigning ? '12345678' : requireProperty('fpaKeyPassword'))
+        def keystorePath = useDefaultSigning
+                ? new File(fpaRootDir, 'gradle/fpa_default.p12').absolutePath
+                : configuredKeystore
+        def taskArgs = [
+                'package',
+                '--project-dir', fpaRootDir.absolutePath,
+                '--key-alias', keyAlias,
+                '--key-password', keyPassword,
+                '--keystore', keystorePath,
+                '--output', readOptionalProperty('fpaOutput') ?: new File(fpaRootDir, 'release/~FPAApp.Apk').absolutePath
+        ]
+
+        [
+                'fpaD8'       : '--d8',
+                'fpaAndroidJar': '--android-jar',
+                'fpaZipalign' : '--zipalign',
+                'fpaApksigner': '--apksigner'
+        ].each { propertyName, optionName ->
+            def value = readOptionalProperty(propertyName)
+            if (value != null) {
+                taskArgs += [optionName, value]
+            }
+        }
+
+        args = taskArgs
+    }
+}
+
+tasks.register('packageReleaseUnsigned', JavaExec) {
+    group = 'build'
+    description = 'Builds and packages the final unsigned FPA release APK for local verification.'
+    dependsOn tasks.named('classes'), tasks.named('buildProjectArtifacts')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'fpa.build.helper.BuildHelper'
+    workingDir = fpaRootDir
+
+    doFirst {
+        def taskArgs = [
+                'package',
+                '--project-dir', fpaRootDir.absolutePath,
+                '--skip-sign',
+                '--output', readOptionalProperty('fpaOutput') ?: new File(fpaRootDir, 'release/~FPAApp-unsigned.Apk').absolutePath
+        ]
+
+        [
+                'fpaD8'       : '--d8',
+                'fpaAndroidJar': '--android-jar',
+                'fpaZipalign' : '--zipalign',
+                'fpaApksigner': '--apksigner'
+        ].each { propertyName, optionName ->
+            def value = readOptionalProperty(propertyName)
+            if (value != null) {
+                taskArgs += [optionName, value]
+            }
+        }
+
+        args = taskArgs
+    }
+}
+
+jar{
+    manifest {
+        attributes 'Main-Class': 'fpa.build.helper.BuildHelper'
+    }
+}

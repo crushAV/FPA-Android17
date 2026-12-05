@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <color name="fpa_primary">#006D5B</color>
+    <color name="fpa_on_primary">#FFFFFFFF</color>
+    <color name="fpa_primary_container">#75F8D9</color>
+    <color name="fpa_on_primary_container">#002019</color>
+
+    <color name="fpa_secondary">#4A635C</color>
+    <color name="fpa_on_secondary">#FFFFFFFF</color>
+    <color name="fpa_secondary_container">#CCE8DE</color>
+    <color name="fpa_on_secondary_container">#06201A</color>
+
+    <color name="fpa_tertiary">#416277</color>
+    <color name="fpa_on_tertiary">#FFFFFFFF</color>
+    <color name="fpa_tertiary_container">#C5E7FF</color>
+    <color name="fpa_on_tertiary_container">#001E2E</color>
+
+    <color name="fpa_error">#BA1A1A</color>
+    <color name="fpa_on_error">#FFFFFFFF</color>
+    <color name="fpa_error_container">#FFDAD6</color>
+    <color name="fpa_on_error_container">#410002</color>
+
+    <color name="fpa_background">#F4FBF6</color>
+    <color name="fpa_on_background">#161D1A</color>
+    <color name="fpa_surface">#F4FBF6</color>
+    <color name="fpa_on_surface">#161D1A</color>
+    <color name="fpa_surface_variant">#DAE5DF</color>
+    <color name="fpa_on_surface_variant">#3F4945</color>
+    <color name="fpa_outline">#6F7974</color>
+    <color name="fpa_outline_variant">#BEC9C3</color>
+    <color name="fpa_inverse_surface">#2B322F</color>
+    <color name="fpa_inverse_on_surface">#ECF2ED</color>
+
+    <color name="shizuku_status_enabled_bg">#B8F2D6</color>
+    <color name="shizuku_status_enabled_text">#0A6C43</color>
+    <color name="shizuku_status_disabled_bg">#FFF1B8</color>
+    <color name="shizuku_status_disabled_text">#8A5B00</color>
+
+    <color name="patch_progress_pending_bg">#E8EFEA</color>
+    <color name="patch_progress_pending_text">#4D635A</color>
+    <color name="patch_progress_pending_stroke">#A9B8B0</color>
+    <color name="patch_progress_running_bg">#FFF1B8</color>
+    <color name="patch_progress_running_text">#8A5B00</color>
+    <color name="patch_progress_running_stroke">#D59A00</color>
+    <color name="patch_progress_success_bg">#B8F2D6</color>
+    <color name="patch_progress_success_text">#0A6C43</color>
+    <color name="patch_progress_success_stroke">#1E8E5A</color>
+    <color name="patch_progress_failed_bg">#FFDAD6</color>
+    <color name="patch_progress_failed_text">#BA1A1A</color>
+    <color name="patch_progress_failed_stroke">#D14343</color>
+
+    <color name="global_color_font">@color/fpa_on_surface</color>
+    <color name="global_color_desc">@color/fpa_on_surface_variant</color>
+    <color name="global_color_background">@color/fpa_background</color>
+
+    <!-- Material3 surface container 系列：不定义会回落到默认紫调，与本项目薄荷绿冲突 -->
+    <color name="fpa_surface_container_lowest">#FFFFFF</color>
+    <color name="fpa_surface_container_low">#EEF7F1</color>
+    <color name="fpa_surface_container">#E8F2EC</color>
+    <color name="fpa_surface_container_high">#E2EDE7</color>
+    <color name="fpa_surface_container_highest">#DCE8E1</color>
+</resources>
