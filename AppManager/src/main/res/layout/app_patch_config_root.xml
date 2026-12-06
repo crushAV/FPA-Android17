@@ -159,6 +159,13 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/patch_bypass_engine_xpatch" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/rb_engine_gotbinder"
+                        style="@style/Widget.FPA.ChoiceChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/patch_bypass_engine_gotbinder" />
                     </com.google.android.material.chip.ChipGroup>
                 </HorizontalScrollView>
 

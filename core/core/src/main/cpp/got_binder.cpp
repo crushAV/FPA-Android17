@@ -1,0 +1,848 @@
+/*
+ * Binder 层过签：拦截 libbinder.so 的 ioctl，改写 PM 查询应答。
+ *
+ * 关键约束：只改应答缓冲区的内容，绝不替换 data.ptr.buffer、不改 data_size、
+ * 不改 offsets_size。BR_REPLY 的数据位于应用自己 mmap 的 binder 缓冲区
+ * （内核 binder.c: trd->data.ptr.buffer = t->buffer->user_data），
+ * 框架与驱动都按这个指针归还 buffer；一旦换成自己 malloc 的地址，
+ * BC_FREE_BUFFER 阶段驱动就找不到对应 buffer，直接崩。
+ */
+
+#include "sign_bypass.h"
+
+#include <android/log.h>
+#include <cerrno>
+#include <cinttypes>
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <link.h>
+#include <map>
+#include <mutex>
+#include <string>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace got_binder {
+
+#define GOT_BINDER_TAG "FPAGotBinder"
+
+// 诊断日志不设编译开关：上一版把日志编译掉了，出问题只能靠行为倒推。
+#define GOT_BINDER_LOG(...) \
+    do { \
+        __android_log_print(ANDROID_LOG_WARN, GOT_BINDER_TAG, __VA_ARGS__); \
+    } while (false)
+
+#define GOT_BINDER_INFO(...) \
+    do { \
+        __android_log_print(ANDROID_LOG_INFO, GOT_BINDER_TAG, __VA_ARGS__); \
+    } while (false)
+
+// ---------- binder 协议结构（与 linux/android/binder.h 一致） ----------
+
+using binder_size_t = __u64;
+using binder_uintptr_t = __u64;
+
+constexpr unsigned long kIoctlWriteRead = _IOWR('b', 1, int);
+
+struct binder_write_read {
+    binder_size_t write_size;
+    binder_size_t write_consumed;
+    binder_uintptr_t write_buffer;
+    binder_size_t read_size;
+    binder_size_t read_consumed;
+    binder_uintptr_t read_buffer;
+};
+
+struct binder_transaction_data {
+    union {
+        __u32 handle;
+        binder_uintptr_t ptr;
+    } target;
+    binder_uintptr_t cookie;
+    __u32 code;
+    __u32 flags;
+    __s32 sender_pid;
+    __u32 sender_euid;
+    binder_size_t data_size;
+    binder_size_t offsets_size;
+    union {
+        struct {
+            binder_uintptr_t buffer;
+            binder_uintptr_t offsets;
+        } ptr;
+        __u8 buf[8];
+    } data;
+};
+
+struct binder_transaction_data_sg {
+    binder_transaction_data transaction_data;
+    binder_size_t buffers_size;
+};
+
+// ioctl 命令号依赖上面结构体的 sizeof
+static constexpr unsigned long kBrReply = _IOR('r', 3, binder_transaction_data);
+static constexpr unsigned long kBrDeadReply = _IO('r', 5);
+static constexpr unsigned long kBrTransactionComplete = _IO('r', 6);
+static constexpr unsigned long kBrFailedReply = _IO('r', 17);
+static constexpr unsigned long kBrFrozenReply = _IO('r', 18);
+static constexpr unsigned long kBcTransaction = _IOW('c', 0, binder_transaction_data);
+static constexpr unsigned long kBcTransactionSg = _IOW('c', 17, binder_transaction_data_sg);
+
+constexpr __u32 kTfOneWay = 0x01;
+
+// -128 / -127：异常头，此时第二个 int32 是 header 长度而不是返回值。
+constexpr __s32 kExHasReplyHeader = -128;
+constexpr __s32 kExHasNotedAppOpsReplyHeader = -127;
+
+enum class PmMethod : __u8 {
+    None = 0,
+    GetPackageInfo = 1,
+    HasSigningCertificate = 2,
+    CheckSignatures = 3,
+};
+
+struct PendingTxn {
+    __u32 code;
+    PmMethod method;
+};
+
+// ---------- 模块映射与 GOT 定位 ----------
+
+struct ModuleSpan {
+    uintptr_t lo;
+    uintptr_t hi;
+};
+
+// 由 dl_iterate_phdr 给出的权威视图；不用自解析 /proc/self/maps，
+// 后者取到的第一条映射行不一定是加载基址。
+struct ModuleDyn {
+    uintptr_t base;
+    const ElfW(Dyn) *dyn;
+    ModuleSpan span;
+};
+
+bool in_span(const ModuleSpan &span, uintptr_t addr, size_t len) {
+    if (len == 0) {
+        return false;
+    }
+    uintptr_t end = addr + len;
+    if (end < addr) {
+        return false;
+    }
+    return addr >= span.lo && end <= span.hi;
+}
+
+void *span_ptr(const ModuleSpan &span, uintptr_t addr, size_t len) {
+    return in_span(span, addr, len) ? reinterpret_cast<void *>(addr) : nullptr;
+}
+
+bool compute_span(struct dl_phdr_info *info, ModuleSpan *out) {
+    uintptr_t lo = 0;
+    uintptr_t hi = 0;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+        if (ph.p_type != PT_LOAD) {
+            continue;
+        }
+        uintptr_t start = static_cast<uintptr_t>(info->dlpi_addr) + ph.p_vaddr;
+        uintptr_t end = start + ph.p_memsz;
+        if (end < start) {
+            continue;
+        }
+        if (lo == 0 || start < lo) {
+            lo = start;
+        }
+        if (end > hi) {
+            hi = end;
+        }
+    }
+    if (lo == 0 || hi <= lo) {
+        return false;
+    }
+    out->lo = lo;
+    out->hi = hi;
+    return true;
+}
+
+struct FindDynCtx {
+    const char *name;
+    ModuleDyn result;
+    bool found;
+};
+
+bool leaf_name_matches(const char *full, const char *want) {
+    if (full == nullptr || full[0] == '\0') {
+        return false;
+    }
+    const char *leaf = strrchr(full, '/');
+    leaf = leaf == nullptr ? full : leaf + 1;
+    return strcmp(leaf, want) == 0;
+}
+
+int find_dyn_callback(struct dl_phdr_info *info, size_t, void *data) {
+    auto *ctx = static_cast<FindDynCtx *>(data);
+    if (!leaf_name_matches(info->dlpi_name, ctx->name)) {
+        return 0;
+    }
+    ModuleSpan span{};
+    if (!compute_span(info, &span)) {
+        return 0;
+    }
+    uintptr_t dyn_addr = 0;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn_addr = static_cast<uintptr_t>(info->dlpi_addr) + info->dlpi_phdr[i].p_vaddr;
+            break;
+        }
+    }
+    if (dyn_addr == 0 || span_ptr(span, dyn_addr, sizeof(ElfW(Dyn))) == nullptr) {
+        return 0;
+    }
+    ctx->result.base = static_cast<uintptr_t>(info->dlpi_addr);
+    ctx->result.dyn = reinterpret_cast<const ElfW(Dyn) *>(dyn_addr);
+    ctx->result.span = span;
+    ctx->found = true;
+    return 1;
+}
+
+bool find_module_dyn(const char *name, ModuleDyn *out) {
+    FindDynCtx ctx{name, {}, false};
+    dl_iterate_phdr(find_dyn_callback, &ctx);
+    if (!ctx.found) {
+        return false;
+    }
+    *out = ctx.result;
+    return true;
+}
+
+// DT_NULL 之前最多这么多项；超出说明动态段不可信。
+constexpr int kMaxDynamicEntries = 512;
+
+uintptr_t dyn_value(const ModuleDyn &mod, int64_t tag) {
+    for (int i = 0; i < kMaxDynamicEntries; i++) {
+        uintptr_t at = reinterpret_cast<uintptr_t>(mod.dyn) + static_cast<size_t>(i) * sizeof(ElfW(Dyn));
+        if (span_ptr(mod.span, at, sizeof(ElfW(Dyn))) == nullptr) {
+            return 0;
+        }
+        const ElfW(Dyn) &entry = mod.dyn[i];
+        if (entry.d_tag == DT_NULL) {
+            return 0;
+        }
+        if (entry.d_tag == tag) {
+            return static_cast<uintptr_t>(entry.d_un.d_ptr);
+        }
+    }
+    return 0;
+}
+
+// 动态段的 d_ptr 加载后是绝对地址，但个别实现会写成相对基址的偏移。
+uintptr_t fix_elf_ptr(const ModuleDyn &mod, uintptr_t value) {
+    if (value == 0) {
+        return 0;
+    }
+    if (in_span(mod.span, value, 1)) {
+        return value;
+    }
+    if (in_span(mod.span, mod.base + value, 1)) {
+        return mod.base + value;
+    }
+    return 0;
+}
+
+// 在重定位表里找 symbol 对应的槽位；任何一步越界都放弃。
+uintptr_t find_symbol_slot(const ModuleDyn &mod, uintptr_t table, size_t size,
+                           int plt_type, const char *symbol) {
+    if (table == 0 || size == 0) {
+        return 0;
+    }
+    if (span_ptr(mod.span, table, size) == nullptr) {
+        return 0;
+    }
+    uintptr_t symtab = fix_elf_ptr(mod, dyn_value(mod, DT_SYMTAB));
+    uintptr_t strtab = fix_elf_ptr(mod, dyn_value(mod, DT_STRTAB));
+    if (symtab == 0 || strtab == 0) {
+        return 0;
+    }
+
+    size_t entry_size = (plt_type == DT_REL) ? sizeof(ElfW(Rel)) : sizeof(ElfW(Rela));
+    size_t count = size / entry_size;
+    for (size_t i = 0; i < count; i++) {
+        uintptr_t at = table + i * entry_size;
+        if (span_ptr(mod.span, at, entry_size) == nullptr) {
+            return 0;
+        }
+        uintptr_t r_info = 0;
+        uintptr_t r_offset = 0;
+        if (plt_type == DT_REL) {
+            const ElfW(Rel) *rel = reinterpret_cast<const ElfW(Rel) *>(at);
+            r_info = rel->r_info;
+            r_offset = rel->r_offset;
+        } else {
+            const ElfW(Rela) *rela = reinterpret_cast<const ElfW(Rela) *>(at);
+            r_info = rela->r_info;
+            r_offset = rela->r_offset;
+        }
+
+        uint32_t idx = ELF64_R_SYM(r_info);
+        uintptr_t sym_at = symtab + static_cast<size_t>(idx) * sizeof(ElfW(Sym));
+        if (span_ptr(mod.span, sym_at, sizeof(ElfW(Sym))) == nullptr) {
+            continue;
+        }
+        const ElfW(Sym) *sym = reinterpret_cast<const ElfW(Sym) *>(sym_at);
+        uintptr_t name_at = strtab + sym->st_name;
+        size_t need = strlen(symbol) + 1;
+        if (span_ptr(mod.span, name_at, need) == nullptr) {
+            continue;
+        }
+        if (strcmp(reinterpret_cast<const char *>(name_at), symbol) != 0) {
+            continue;
+        }
+        uintptr_t slot = mod.base + r_offset;
+        if (span_ptr(mod.span, slot, sizeof(void *)) == nullptr) {
+            GOT_BINDER_LOG("slot for %s outside mapping (%p)", symbol,
+                           reinterpret_cast<void *>(slot));
+            return 0;
+        }
+        return slot;
+    }
+    return 0;
+}
+
+uintptr_t find_got_entry(const char *libname, const char *symbol) {
+    ModuleDyn mod{};
+    if (!find_module_dyn(libname, &mod)) {
+        GOT_BINDER_LOG("%s not mapped", libname);
+        return 0;
+    }
+
+    int plt_type = static_cast<int>(dyn_value(mod, DT_PLTREL));
+    if (plt_type != DT_REL && plt_type != DT_RELA) {
+        plt_type = DT_RELA;
+    }
+
+    uintptr_t jmprel = fix_elf_ptr(mod, dyn_value(mod, DT_JMPREL));
+    size_t pltrelsz = dyn_value(mod, DT_PLTRELSZ);
+    uintptr_t rela = fix_elf_ptr(mod, dyn_value(mod, DT_RELA));
+    size_t relasz = dyn_value(mod, DT_RELASZ);
+    uintptr_t rel = fix_elf_ptr(mod, dyn_value(mod, DT_REL));
+    size_t relsz = dyn_value(mod, DT_RELSZ);
+
+    uintptr_t slot = find_symbol_slot(mod, jmprel, pltrelsz, plt_type, symbol);
+    if (slot == 0) {
+        slot = find_symbol_slot(mod, rela, relasz, DT_RELA, symbol);
+    }
+    if (slot == 0) {
+        slot = find_symbol_slot(mod, rel, relsz, DT_REL, symbol);
+    }
+    if (slot == 0) {
+        GOT_BINDER_LOG("%s symbol %s not present in relocation tables", libname, symbol);
+    }
+    return slot;
+}
+
+// 从 /proc/self/maps 取该地址所在段的权限位，供 mprotect 还原。
+int page_protection(uintptr_t addr) {
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (fp == nullptr) {
+        return -1;
+    }
+    char line[512];
+    int prot = -1;
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        unsigned long start = 0;
+        unsigned long end = 0;
+        char perms[8] = {};
+        if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) != 3) {
+            continue;
+        }
+        if (addr < static_cast<uintptr_t>(start) || addr >= static_cast<uintptr_t>(end)) {
+            continue;
+        }
+        prot = 0;
+        if (perms[0] == 'r') prot |= PROT_READ;
+        if (perms[1] == 'w') prot |= PROT_WRITE;
+        if (perms[2] == 'x') prot |= PROT_EXEC;
+        break;
+    }
+    fclose(fp);
+    return prot;
+}
+
+// 只改 GOT 槽位本身。还原页权限用原权限位，
+// 统一改回 PROT_READ 会把可执行页降级。
+bool patch_got(uintptr_t slot, void *replace, void **origin) {
+    if (slot == 0) {
+        return false;
+    }
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        return false;
+    }
+    uintptr_t page = slot & ~(static_cast<uintptr_t>(page_size) - 1);
+    int saved = page_protection(page);
+    if (saved < 0) {
+        GOT_BINDER_LOG("page %p not found in maps", reinterpret_cast<void *>(page));
+        return false;
+    }
+    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size),
+                 saved | PROT_WRITE) != 0) {
+        GOT_BINDER_LOG("mprotect rw failed: %s", strerror(errno));
+        return false;
+    }
+    auto **cell = reinterpret_cast<void **>(slot);
+    void *old = *cell;
+    *cell = replace;
+    __builtin___clear_cache(reinterpret_cast<char *>(page),
+                            reinterpret_cast<char *>(page + static_cast<uintptr_t>(page_size)));
+    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved) != 0) {
+        GOT_BINDER_LOG("restore prot failed: %s", strerror(errno));
+    }
+    if (origin != nullptr) {
+        *origin = old;
+    }
+    return true;
+}
+
+// ---------- 状态 ----------
+
+std::mutex g_lock;
+bool g_installed = false;
+int (*g_original_ioctl)(int, unsigned long, void *) = nullptr;
+thread_local std::map<binder_uintptr_t, PendingTxn> g_pending;
+
+std::string g_target_package;
+int g_has_signing_certificate_code = -1;
+int g_check_signatures_code = -1;
+int g_get_package_info_code = -1;
+int g_level = 1;
+
+// ---------- 缓冲区访问 ----------
+
+bool range_readable(uintptr_t addr, size_t len) {
+    if (addr == 0 || len == 0 || addr + len < addr) {
+        return false;
+    }
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (fp == nullptr) {
+        return false;
+    }
+    char line[512];
+    uintptr_t want_end = addr + len;
+    bool ok = false;
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        uintptr_t start = 0;
+        uintptr_t end = 0;
+        char perms[8] = {};
+        if (sscanf(line, "%" SCNxPTR "-%" SCNxPTR " %7s", &start, &end, perms) != 3) {
+            continue;
+        }
+        if (addr >= start && want_end <= end && perms[0] == 'r') {
+            ok = true;
+            break;
+        }
+    }
+    fclose(fp);
+    return ok;
+}
+
+// ---------- 事务识别 ----------
+
+// transaction data 开头是 interface descriptor（String16），以此确认是 IPackageManager。
+bool data_has_interface(const binder_transaction_data *txn) {
+    uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
+    if (!range_readable(buf, 8)) {
+        return false;
+    }
+    const auto *data = reinterpret_cast<const uint8_t *>(buf);
+    size_t size = static_cast<size_t>(txn->data_size);
+    if (size < 12) {
+        return false;
+    }
+
+    // String16: int32 字符数（不含结尾），随后 UTF-16 内容 + 结尾 0
+    int32_t chars = 0;
+    memcpy(&chars, data, sizeof(chars));
+    if (chars <= 0 || static_cast<size_t>(chars) * 2 + 4 > size) {
+        return false;
+    }
+    static const char kIface[] = "android.content.pm.IPackageManager";
+    size_t iface_len = sizeof(kIface) - 1;
+    if (static_cast<size_t>(chars) != iface_len) {
+        return false;
+    }
+    const auto *utf16 = reinterpret_cast<const char16_t *>(data + 4);
+    if (!range_readable(buf + 4, iface_len * 2)) {
+        return false;
+    }
+    for (size_t i = 0; i < iface_len; i++) {
+        if (utf16[i] != static_cast<char16_t>(kIface[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// request data 里是否含目标包名的 UTF-16 串，用来确认是针对本应用。
+bool data_contains_package(const binder_transaction_data *txn) {
+    if (g_target_package.empty()) {
+        return false;
+    }
+    uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
+    size_t size = static_cast<size_t>(txn->data_size);
+    if (buf == 0 || size < 8 || !range_readable(buf, size)) {
+        return false;
+    }
+    const auto *data = reinterpret_cast<const uint8_t *>(buf);
+    size_t pkg_len = g_target_package.size();
+    if (size < pkg_len * 2) {
+        return false;
+    }
+    for (size_t off = 0; off + pkg_len * 2 <= size; off += 2) {
+        const auto *utf16 = reinterpret_cast<const char16_t *>(data + off);
+        bool same = true;
+        for (size_t i = 0; i < pkg_len; i++) {
+            if (utf16[i] != static_cast<char16_t>(g_target_package[i])) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PmMethod classify(const binder_transaction_data *txn) {
+    if (txn->data_size == 0 || txn->data.ptr.buffer == 0) {
+        return PmMethod::None;
+    }
+    uint32_t code = txn->code;
+    if (g_has_signing_certificate_code < 0 && g_check_signatures_code < 0
+            && g_get_package_info_code < 0) {
+        return PmMethod::None;
+    }
+    bool is_pm_code = (code == static_cast<uint32_t>(g_has_signing_certificate_code))
+                      || (code == static_cast<uint32_t>(g_check_signatures_code))
+                      || (code == static_cast<uint32_t>(g_get_package_info_code));
+    if (!is_pm_code) {
+        return PmMethod::None;
+    }
+    if (!data_has_interface(txn)) {
+        return PmMethod::None;
+    }
+    if (!data_contains_package(txn)) {
+        return PmMethod::None;
+    }
+    if (code == static_cast<uint32_t>(g_has_signing_certificate_code)) {
+        return PmMethod::HasSigningCertificate;
+    }
+    if (code == static_cast<uint32_t>(g_check_signatures_code)) {
+        return PmMethod::CheckSignatures;
+    }
+    return PmMethod::GetPackageInfo;
+}
+
+// ---------- 命令扫描 ----------
+
+size_t cmd_data_size(uint32_t cmd, bool is_read) {
+    if (is_read) {
+        switch (cmd) {
+            case kBrReply:
+                return sizeof(binder_transaction_data);
+            default:
+                return 0;
+        }
+    }
+    switch (cmd) {
+        case kBcTransaction:
+            return sizeof(binder_transaction_data);
+        case kBcTransactionSg:
+            return sizeof(binder_transaction_data_sg);
+        default:
+            // 其余命令不关心；返回 0 会让调用方停在这条，避免误判后续字节。
+            return 0;
+    }
+}
+
+struct binder_uintptr_t_box {
+    binder_uintptr_t value;
+};
+
+struct binder_ptr_cookie {
+    binder_uintptr_t ptr;
+    binder_uintptr_t cookie;
+};
+
+struct binder_handle_cookie {
+    __u32 handle;
+    binder_uintptr_t cookie;
+} __attribute__((__packed__));
+
+// 写入方向各命令的数据长度；无法确定的返回 SIZE_MAX 表示停止扫描。
+size_t write_cmd_len(uint32_t cmd) {
+    switch (cmd) {
+        case kBcTransaction:
+            return sizeof(binder_transaction_data);
+        case kBcTransactionSg:
+            return sizeof(binder_transaction_data_sg);
+        case _IOW('c', 1, binder_transaction_data):
+            return sizeof(binder_transaction_data);          // BC_REPLY
+        case _IOW('c', 18, binder_transaction_data_sg):
+            return sizeof(binder_transaction_data_sg);       // BC_REPLY_SG
+        case _IOW('c', 3, binder_uintptr_t):
+            return sizeof(binder_uintptr_t);                 // BC_FREE_BUFFER
+        case _IOW('c', 4, __u32):
+        case _IOW('c', 5, __u32):
+        case _IOW('c', 6, __u32):
+        case _IOW('c', 7, __u32):
+            return sizeof(__u32);                            // INCREFS/ACQUIRE/RELEASE/DECREFS
+        case _IOW('c', 8, binder_ptr_cookie):
+        case _IOW('c', 9, binder_ptr_cookie):
+            return sizeof(binder_ptr_cookie);
+        case _IOW('c', 10, __u32):
+            return sizeof(__u32);                            // BC_ATTEMPT_ACQUIRE 约等于
+        case _IOW('c', 14, binder_handle_cookie):
+        case _IOW('c', 15, binder_handle_cookie):
+            return sizeof(binder_handle_cookie);
+        case _IOW('c', 16, binder_uintptr_t):
+            return sizeof(binder_uintptr_t);                 // BC_DEAD_BINDER_DONE
+        default:
+            return SIZE_MAX;
+    }
+}
+
+bool scan_write_commands(binder_write_read *bwr) {
+    if (bwr == nullptr || bwr->write_buffer == 0 || bwr->write_size == 0
+            || bwr->write_size > 1024 * 1024) {
+        return true;
+    }
+    uintptr_t base = static_cast<uintptr_t>(bwr->write_buffer);
+    size_t remaining = static_cast<size_t>(bwr->write_size);
+    if (!range_readable(base, remaining)) {
+        return true;
+    }
+
+    size_t off = 0;
+    while (off + sizeof(uint32_t) <= remaining) {
+        uint32_t cmd = 0;
+        memcpy(&cmd, reinterpret_cast<const void *>(base + off), sizeof(cmd));
+        size_t need = write_cmd_len(cmd);
+        if (need == SIZE_MAX) {
+            // 未知命令，无法安全跨过：停止本次扫描。
+            // 这是可恢复的，下一轮 ioctl 会重新扫描。
+            return false;
+        }
+        if (off + sizeof(uint32_t) + need > remaining) {
+            return true;
+        }
+        if (cmd == kBcTransaction || cmd == kBcTransactionSg) {
+            uintptr_t txn_at = base + off + sizeof(uint32_t);
+            const auto *txn = reinterpret_cast<const binder_transaction_data *>(txn_at);
+            // SG 变体的 transaction_data 就在结构体开头，两者偏移一致
+            if ((txn->flags & kTfOneWay) == 0) {
+                // 单向调用没有 reply，绝不能入表，否则永久残留。
+                PmMethod method = classify(txn);
+                if (method != PmMethod::None) {
+                    g_pending[txn->cookie] = {txn->code, method};
+                }
+            }
+        }
+        off += sizeof(uint32_t) + need;
+    }
+    return true;
+}
+
+// 原地改 int32 应答：不分配、不换指针、不改长度。
+bool patch_int32_reply(const binder_transaction_data *txn, int32_t value) {
+    if (txn->data_size < sizeof(int32_t) * 2) {
+        return false;
+    }
+    if (txn->offsets_size != 0) {
+        // 含 binder 对象引用，保守跳过
+        return false;
+    }
+    uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
+    if (buf == 0 || !range_readable(buf, sizeof(int32_t) * 2)) {
+        return false;
+    }
+    auto *ints = reinterpret_cast<int32_t *>(buf);
+    int32_t exception = ints[0];
+    if (exception == kExHasReplyHeader || exception == kExHasNotedAppOpsReplyHeader) {
+        // 此时 ints[1] 是 header 长度，不是方法返回值
+        return false;
+    }
+    if (exception != 0) {
+        // 有异常，不应伪装成功
+        return false;
+    }
+    ints[1] = value;
+    return true;
+}
+
+// 读取方向各命令的数据长度；SIZE_MAX 表示未知，停止扫描。
+size_t read_cmd_len(uint32_t cmd) {
+    switch (cmd) {
+        case kBrReply:
+            return sizeof(binder_transaction_data);
+        case kBrDeadReply:
+        case kBrTransactionComplete:
+        case kBrFailedReply:
+        case kBrFrozenReply:
+            return 0;
+        case _IOR('r', 0, __s32):
+        case _IOR('r', 4, __s32):
+            return sizeof(__s32);                    // BR_ERROR / BR_ACQUIRE_RESULT
+        case _IOR('r', 1, int):
+            return 0;                                // BR_OK
+        case _IOR('r', 2, binder_transaction_data):
+            // 同时覆盖 BR_TRANSACTION 与 BR_TRANSACTION_SEC_CTX（二者同号）
+            return sizeof(binder_transaction_data);
+        case _IOR('r', 7, binder_ptr_cookie):
+        case _IOR('r', 8, binder_ptr_cookie):
+        case _IOR('r', 9, binder_ptr_cookie):
+        case _IOR('r', 10, binder_ptr_cookie):
+            return sizeof(binder_ptr_cookie);
+        case _IOR('r', 15, binder_uintptr_t):
+        case _IOR('r', 16, binder_uintptr_t):
+            return sizeof(binder_uintptr_t);
+        default:
+            return SIZE_MAX;
+    }
+}
+
+void scan_read_commands(binder_write_read *bwr) {
+    if (bwr == nullptr || bwr->read_buffer == 0 || bwr->read_consumed == 0
+            || bwr->read_consumed > bwr->read_size || bwr->read_consumed > 1024 * 1024) {
+        return;
+    }
+    uintptr_t base = static_cast<uintptr_t>(bwr->read_buffer);
+    size_t remaining = static_cast<size_t>(bwr->read_consumed);
+    if (!range_readable(base, remaining)) {
+        return;
+    }
+
+    size_t off = 0;
+    while (off + sizeof(uint32_t) <= remaining) {
+        uint32_t cmd = 0;
+        memcpy(&cmd, reinterpret_cast<const void *>(base + off), sizeof(cmd));
+        size_t need = read_cmd_len(cmd);
+        if (need == SIZE_MAX) {
+            return;
+        }
+        if (off + sizeof(uint32_t) + need > remaining) {
+            return;
+        }
+
+        if (cmd == kBrDeadReply || cmd == kBrTransactionComplete
+                || cmd == kBrFailedReply || cmd == kBrFrozenReply) {
+            // 无参数终止信号：清理最早的一条未完成事务
+            if (!g_pending.empty()) {
+                g_pending.erase(g_pending.begin());
+            }
+            off += sizeof(uint32_t);
+            continue;
+        }
+
+        if (cmd == kBrReply) {
+            uintptr_t txn_at = base + off + sizeof(uint32_t);
+            const auto *txn = reinterpret_cast<const binder_transaction_data *>(txn_at);
+
+            auto it = g_pending.find(txn->cookie);
+            if (it != g_pending.end()) {
+                PmMethod method = it->second.method;
+                g_pending.erase(it);
+                if (method == PmMethod::HasSigningCertificate && g_level >= 1) {
+                    if (patch_int32_reply(txn, 1)) {
+                        GOT_BINDER_INFO("hasSigningCertificate reply patched to 1");
+                    } else {
+                        GOT_BINDER_INFO("hasSigningCertificate reply not patched (size=%" PRIu64 ")",
+                                        static_cast<uint64_t>(txn->data_size));
+                    }
+                } else if (method == PmMethod::CheckSignatures && g_level >= 1) {
+                    if (patch_int32_reply(txn, 0)) {
+                        GOT_BINDER_INFO("checkSignatures reply patched to 0");
+                    }
+                } else if (method == PmMethod::GetPackageInfo) {
+                    // getPackageInfo 的应答是变长 Parcel，内部含 PackageInfo 序列化数据。
+                    // 在这里就地改长度/字段需要精确重现 Parcel 布局，风险高于收益；
+                    // 签名替换已由 Java 层 PackageInfo(Parcel) hook 完成。
+                    GOT_BINDER_INFO("getPackageInfo reply observed, signing handled in java layer");
+                }
+            }
+        }
+        off += sizeof(uint32_t) + need;
+    }
+}
+
+int ioctl_proxy(int fd, unsigned long request, void *args) {
+    if (request != kIoctlWriteRead || args == nullptr || g_original_ioctl == nullptr) {
+        return g_original_ioctl(fd, request, args);
+    }
+
+    auto *bwr = static_cast<binder_write_read *>(args);
+    scan_write_commands(bwr);
+    int ret = g_original_ioctl(fd, request, args);
+    if (ret >= 0) {
+        scan_read_commands(bwr);
+    }
+    return ret;
+}
+
+bool install(const std::string &target_package, int has_cert_code, int check_sigs_code,
+             int get_info_code, int level) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_target_package = target_package;
+    g_has_signing_certificate_code = has_cert_code;
+    g_check_signatures_code = check_sigs_code;
+    g_get_package_info_code = get_info_code;
+    g_level = level;
+
+    if (g_installed) {
+        return true;
+    }
+
+    g_original_ioctl = reinterpret_cast<int (*)(int, unsigned long, void *)>(
+            dlsym(RTLD_DEFAULT, "ioctl"));
+    if (g_original_ioctl == nullptr) {
+        GOT_BINDER_LOG("ioctl symbol missing");
+        return false;
+    }
+
+    uintptr_t slot = find_got_entry("libbinder.so", "ioctl");
+    if (slot == 0) {
+        GOT_BINDER_LOG("libbinder.so ioctl GOT entry not found");
+        return false;
+    }
+
+    void *old = nullptr;
+    if (!patch_got(slot, reinterpret_cast<void *>(ioctl_proxy), &old)) {
+        GOT_BINDER_LOG("GOT patch failed");
+        return false;
+    }
+    g_installed = true;
+    GOT_BINDER_LOG("got binder installed slot=%p target=%s level=%d",
+                   reinterpret_cast<void *>(slot), g_target_package.c_str(), g_level);
+    return true;
+}
+
+}  // namespace got_binder
+
+extern "C" __attribute__((used, visibility("default"))) jboolean
+fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
+                      jint check_sigs_code, jint get_info_code, jint level) {
+    if (target == nullptr) {
+        return JNI_FALSE;
+    }
+    const char *chars = env->GetStringUTFChars(target, nullptr);
+    std::string package = chars == nullptr ? "" : chars;
+    if (chars != nullptr) {
+        env->ReleaseStringUTFChars(target, chars);
+    }
+    bool ok = got_binder::install(package, has_cert_code, check_sigs_code,
+                                  get_info_code, level);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}

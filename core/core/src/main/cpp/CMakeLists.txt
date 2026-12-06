@@ -46,6 +46,7 @@ add_library(fpacore SHARED
         fpacore.cpp
         sign_bypass.cpp
         sign_bypass_binder.cpp
+        got_binder.cpp
         sign_bypass_mix.cpp
         bypass_state.cpp
         xp_plt_redirect.cpp

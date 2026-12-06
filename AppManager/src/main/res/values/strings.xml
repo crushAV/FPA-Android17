@@ -156,7 +156,10 @@
     <string name="patch_bypass_engine_fpa">FPA</string>
     <string name="patch_bypass_engine_npatch">NPatch</string>
     <string name="patch_bypass_engine_xpatch">XPatch</string>
+    <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
+    <string name="patch_bypass_gb_minimal">Binder 改写</string>
     <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">叠加 Java IO 重定向与 PM 层 hook，覆盖自读 APK 的校验</string>
+    <string name="patch_bypass_engine_gotbinder_hint">拦截 libbinder 的 ioctl，就地改写 PM 查询应答；不改缓冲指针，最坏情况只是不生效</string>
     <string name="patch_bypass_engine_xpatch_hint">以 libc hook 为主，另有 GOT/PLT 槽改写应对内联 svc 调用</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>

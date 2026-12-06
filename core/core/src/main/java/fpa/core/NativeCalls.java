@@ -21,9 +21,22 @@ public class NativeCalls {
      */
     public static native boolean enable_io_redirect_np(String source, String target);
     /**
-     * 联合档：binder 拦 transaction + seccomp/stat 重定向 + GOT/PLT 改写。
+     * Binder 层过签：拦截 libbinder 的 ioctl，原地改写 PM 查询应答。
+     *
+     * @param target          目标应用包名
+     * @param hasCertCode     IPackageManager.hasSigningCertificate 的 transaction code，未知传 -1
+     * @param checkSigsCode   checkSignatures 的 transaction code，未知传 -1
+     * @param getInfoCode     getPackageInfo 的 transaction code，未知传 -1
+     * @param level           档位
      */
-    public static native boolean enable_io_redirect_combined(String source, String target);
+    public static native boolean enable_got_binder(String target, int hasCertCode,
+                                                   int checkSigsCode, int getInfoCode,
+                                                   int level);
+    /**
+     * GOTBinder 引擎的 seccomp 重定向：与 mix 档同一套 syscall 拦截，
+     * 但不安装会替换 buffer 指针的旧 binder 实现。
+     */
+    public static native boolean enable_binder_engine(String source, String target);
     /**
      * 设置CookieTrusted相关状态。
      */

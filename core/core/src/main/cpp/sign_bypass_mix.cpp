@@ -1918,7 +1918,8 @@ bool mix_containsPrivilegedProcess() {
 }
 
 __attribute__((visibility("hidden")))
-jboolean do_io_redirect_mix(JNIEnv *env, jclass clazz, jstring source_, jstring target_) {
+static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring target_,
+                                     bool with_binder) {
 
 
     mix_source = env->GetStringUTFChars(source_, nullptr);
@@ -1944,7 +1945,11 @@ jboolean do_io_redirect_mix(JNIEnv *env, jclass clazz, jstring source_, jstring 
         return false;
     }
 
-    mix_binder_pm_redirect_register(env);
+    // binder GOT 改写与 seccomp 是两套独立机制。GOTBinder 引擎自带安全的 binder 实现，
+    // 这里的旧实现会换掉 data.ptr.buffer 指针，因此由调用方决定是否装。
+    if (with_binder) {
+        mix_binder_pm_redirect_register(env);
+    }
     mix_capture_status_baseline();
     mix_ensure_proc_fd_apk_fd();
     mix_io_redirect_register();
@@ -1956,4 +1961,18 @@ jboolean do_io_redirect_mix(JNIEnv *env, jclass clazz, jstring source_, jstring 
     pthread_create(&thread, NULL, mix_seccomp_notify_handler_thread, NULL);
     pthread_setname_np(thread, "FPA_MIX_SEC_MON");
     return true;
+}
+
+__attribute__((visibility("hidden")))
+jboolean do_io_redirect_mix(JNIEnv *env, jclass clazz, jstring source_, jstring target_) {
+    // mix 档保持原行为（含旧 binder 改写），避免改变 3.8 以来的既有路径。
+    return mix_io_redirect_impl(env, source_, target_, true);
+}
+
+__attribute__((visibility("hidden")))
+jboolean do_io_redirect_binder_engine(JNIEnv *env, jclass clazz, jstring source_,
+                                      jstring target_) {
+    // GOTBinder 引擎：同样的 seccomp 重定向，但不装会换指针的旧 binder 实现，
+    // binder 层由 got_binder.cpp 自己用原地改写接管。
+    return mix_io_redirect_impl(env, source_, target_, false);
 }

@@ -14,6 +14,8 @@ public class PatchConfig {
     public static final int BYPASS_ENGINE_FPA = 0;
     public static final int BYPASS_ENGINE_NPATCH = 1;
     public static final int BYPASS_ENGINE_XPATCH = 2;
+    /** Binder 层过签：拦截 libbinder ioctl，原地改写 PM 查询应答。 */
+    public static final int BYPASS_ENGINE_GOTBINDER = 3;
 
     public static final int BYPASS_SIGN_DISABLE = 0;
     public static final int BYPASS_SIGN_SECCOMP = 1;
@@ -68,7 +70,7 @@ public class PatchConfig {
     public static int normalizeBypassEngine(int bypassEngine) {
         return switch (bypassEngine) {
             case BYPASS_ENGINE_FPA, BYPASS_ENGINE_NPATCH,
-                 BYPASS_ENGINE_XPATCH -> bypassEngine;
+                 BYPASS_ENGINE_XPATCH, BYPASS_ENGINE_GOTBINDER -> bypassEngine;
             default -> BYPASS_ENGINE_FPA;
         };
     }
@@ -100,6 +102,8 @@ public class PatchConfig {
             // XPatch：1 seccomp / 2 dobby / 3 mix / 4 plt（没有 none 档）
             case BYPASS_ENGINE_XPATCH -> bypassSignType >= BYPASS_SIGN_SECCOMP
                     && bypassSignType <= BYPASS_SIGN_PLT;
+            // GOTBinder：mix 档的修复版，seccomp + 安全的 binder 改写，只有一个档位
+            case BYPASS_ENGINE_GOTBINDER -> bypassSignType == BYPASS_SIGN_SECCOMP;
             default -> false;
         };
     }

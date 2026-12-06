@@ -30,6 +30,8 @@ public class AppEnv {
     public static final int BYPASS_ENGINE_FPA = 0;
     public static final int BYPASS_ENGINE_NPATCH = 1;
     public static final int BYPASS_ENGINE_XPATCH = 2;
+    /** Binder 层过签：拦截 libbinder ioctl，原地改写 PM 查询应答。 */
+    public static final int BYPASS_ENGINE_GOTBINDER = 3;
 
     public static final int BYPASS_SIGN_DISABLE = 0;
     public static final int BYPASS_SIGN_SECCOMP = 1;

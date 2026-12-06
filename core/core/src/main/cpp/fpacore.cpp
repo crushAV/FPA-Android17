@@ -246,6 +246,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"enable_io_redirect_dobby", "(Ljava/lang/String;Ljava/lang/String;)V", reinterpret_cast<void*>(do_io_redirect_dobby)},
             {"enable_io_redirect_plt", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_enable_io_redirect_plt)},
             {"enable_io_redirect_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_np)},
+            {"enable_got_binder", "(Ljava/lang/String;IIII)Z", reinterpret_cast<void*>(fpa_got_binder_enable)},
+            {"enable_binder_engine", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_binder_engine)},
     };
     if (getuid() / 100000 != 0 || check_fpa_signature(env)){
         if (env->RegisterNatives(hooker_clz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {

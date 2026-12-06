@@ -18,7 +18,7 @@ public class SignBypass {
     public static int normalizeEngine(int bypassSignEngine) {
         return switch (bypassSignEngine) {
             case AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_ENGINE_NPATCH,
-                 AppEnv.BYPASS_ENGINE_XPATCH -> bypassSignEngine;
+                 AppEnv.BYPASS_ENGINE_XPATCH, AppEnv.BYPASS_ENGINE_GOTBINDER -> bypassSignEngine;
             default -> AppEnv.BYPASS_ENGINE_FPA;
         };
     }
@@ -37,6 +37,8 @@ public class SignBypass {
             case AppEnv.BYPASS_ENGINE_XPATCH ->
                     bypassSignType >= AppEnv.BYPASS_SIGN_SECCOMP
                             && bypassSignType <= AppEnv.BYPASS_SIGN_PLT;
+            // GOTBinder：mix 档的修复版，seccomp + 安全的 binder 改写，只有一个档位
+            case AppEnv.BYPASS_ENGINE_GOTBINDER -> bypassSignType == AppEnv.BYPASS_SIGN_SECCOMP;
             default -> false;
         };
     }
@@ -68,6 +70,7 @@ public class SignBypass {
         SignBypassLevel bypassLevel = switch (engine) {
             case AppEnv.BYPASS_ENGINE_NPATCH -> NpSignBypass.create(type);
             case AppEnv.BYPASS_ENGINE_XPATCH -> XpSignBypass.create(type);
+            case AppEnv.BYPASS_ENGINE_GOTBINDER -> new GotBinderSignBypass(type);
             default -> switch (type) {
                 case AppEnv.BYPASS_SIGN_SECCOMP -> new LevelOneSignBypass();
                 case AppEnv.BYPASS_SIGN_HOOK -> new LevelTwoSignBypass();

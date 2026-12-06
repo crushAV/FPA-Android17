@@ -165,6 +165,138 @@ static std::string mix_binder_target_package;
         } \
     } while (false)
 
+// 地址定位失败必须留下痕迹，否则“GOT hook 没生效”只能靠后续行为倒推。
+#define MIX_BINDER_WARN(...) \
+    do { \
+        __android_log_print(ANDROID_LOG_WARN, MIX_BINDER_LOG_TAG, __VA_ARGS__); \
+    } while (false)
+
+// ELF 解析必须落在真实映射内才能解引用：地址算错时直接读会 SIGSEGV，
+// 而不是像“匹配不到符号”那样安静地失败。
+struct MixMapRange {
+    uintptr_t start;
+    uintptr_t end;
+};
+
+struct MixModuleMaps {
+    uintptr_t start;
+    uintptr_t end;
+    std::vector<MixMapRange> ranges;
+};
+
+// 模块的映射起点不一定是 vaddr 意义上的基址：maps 里第一行可能是 r--p 段。
+// 取所有命中行的最小起始地址，并按行精确匹配文件名，避免 libbinder_ndk.so
+// 因为 strstr 子串命中而被当成 libbinder.so。
+static bool mix_read_module_maps(const char *libname, MixModuleMaps *out) {
+    if (out == nullptr) {
+        return false;
+    }
+    out->start = 0;
+    out->end = 0;
+    out->ranges.clear();
+
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (fp == nullptr) {
+        return false;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        char *path = strchr(line, '/');
+        if (path == nullptr) {
+            continue;
+        }
+        size_t path_len = strlen(path);
+        while (path_len > 0 && (path[path_len - 1] == '\n' || path[path_len - 1] == '\r')) {
+            path[--path_len] = '\0';
+        }
+        const char *leaf = strrchr(path, '/');
+        leaf = leaf == nullptr ? path : leaf + 1;
+        if (strcmp(leaf, libname) != 0) {
+            continue;
+        }
+
+        unsigned long start = 0;
+        unsigned long end = 0;
+        if (sscanf(line, "%lx-%lx", &start, &end) != 2 || end <= start) {
+            continue;
+        }
+        if (out->start == 0 || start < out->start) {
+            out->start = static_cast<uintptr_t>(start);
+        }
+        if (end > out->end) {
+            out->end = static_cast<uintptr_t>(end);
+        }
+        out->ranges.push_back({static_cast<uintptr_t>(start), static_cast<uintptr_t>(end)});
+    }
+    fclose(fp);
+    return !out->ranges.empty();
+}
+
+// [addr, addr+len) 必须完整落在模块的某一段映射内。
+static bool mix_module_ptr(const MixModuleMaps &maps, uintptr_t addr, size_t len) {
+    if (len == 0) {
+        return false;
+    }
+    uintptr_t end_addr = addr + len;
+    if (end_addr < addr) {
+        return false;
+    }
+    if (addr < maps.start || end_addr > maps.end) {
+        return false;
+    }
+    for (const MixMapRange &range : maps.ranges) {
+        if (addr >= range.start && end_addr <= range.end) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 动态段的 d_ptr 在加载后是绝对地址，但部分实现会写成相对基址的偏移。
+// 两种都尝试一次，最终仍要求落在映射内，否则视为定位失败。
+static uintptr_t mix_fix_elf_ptr(const MixModuleMaps &maps, uintptr_t value) {
+    if (value == 0) {
+        return 0;
+    }
+    if (mix_module_ptr(maps, value, 1)) {
+        return value;
+    }
+    uintptr_t candidate = maps.start + value;
+    if (mix_module_ptr(maps, candidate, 1)) {
+        return candidate;
+    }
+    return 0;
+}
+
+// 从 maps 里读出该地址所在段的权限位，供 mprotect 还原使用。
+static int mix_page_protection(uintptr_t addr) {
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (fp == nullptr) {
+        return -1;
+    }
+    char line[512];
+    int prot = -1;
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        unsigned long start = 0;
+        unsigned long end = 0;
+        char perms[8] = {};
+        if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) != 3) {
+            continue;
+        }
+        if (addr < static_cast<uintptr_t>(start) || addr >= static_cast<uintptr_t>(end)) {
+            continue;
+        }
+        prot = 0;
+        if (perms[0] == 'r') prot |= PROT_READ;
+        if (perms[1] == 'w') prot |= PROT_WRITE;
+        if (perms[2] == 'x') prot |= PROT_EXEC;
+        break;
+    }
+    fclose(fp);
+    return prot;
+}
+
 static bool mix_is_loaded_pm_code(int loaded_code, __u32 txn_code) {
     return loaded_code >= 0 && static_cast<__u32>(loaded_code) == txn_code;
 }
@@ -950,47 +1082,65 @@ static int mix_ioctl_proxy(int fd, unsigned long request, void *args) {
     return ret;
 }
 
-static uintptr_t mix_get_library_base(const char *libname) {
-    FILE *fp = fopen("/proc/self/maps", "r");
-    if (fp == nullptr) {
-        return 0;
-    }
-
-    char line[512];
-    uintptr_t base = 0;
-    while (fgets(line, sizeof(line), fp) != nullptr) {
-        char *path = strchr(line, '/');
-        if (path == nullptr || strstr(path, libname) == nullptr) {
-            continue;
-        }
-        char *dash = strchr(line, '-');
-        if (dash == nullptr) {
-            continue;
-        }
-        *dash = '\0';
-        base = strtoull(line, nullptr, 16);
-        break;
-    }
-    fclose(fp);
-    return base;
-}
-
-static const ElfW(Dyn) *mix_find_dynamic_segment(uintptr_t base) {
-    auto *ehdr = reinterpret_cast<const ElfW(Ehdr) *>(base);
-    if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) {
+// 从模块映射里定位动态段，同时回传真正的加载基址。
+// maps 的最小起点未必是 ELF 头：首个段可能不从 vaddr 0 开始，
+// 这时真实基址是「含 ELF 头的段起点 - 该段 p_vaddr」。
+static const ElfW(Dyn) *mix_find_dynamic_segment(const MixModuleMaps &maps, uintptr_t *base_out) {
+    if (base_out == nullptr) {
         return nullptr;
     }
-    auto *phdr = reinterpret_cast<const ElfW(Phdr) *>(base + ehdr->e_phoff);
-    for (int i = 0; i < ehdr->e_phnum; i++) {
-        if (phdr[i].p_type == PT_DYNAMIC) {
-            return reinterpret_cast<const ElfW(Dyn) *>(base + phdr[i].p_vaddr);
+    *base_out = 0;
+    for (const MixMapRange &range : maps.ranges) {
+        uintptr_t candidate = range.start;
+        if (!mix_module_ptr(maps, candidate, sizeof(ElfW(Ehdr)))) {
+            continue;
+        }
+        auto *ehdr = reinterpret_cast<const ElfW(Ehdr) *>(candidate);
+        if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) {
+            continue;
+        }
+        if (ehdr->e_phoff == 0 || ehdr->e_phnum == 0) {
+            continue;
+        }
+        uintptr_t phdr_addr = candidate + ehdr->e_phoff;
+        size_t phdr_size = static_cast<size_t>(ehdr->e_phnum) * sizeof(ElfW(Phdr));
+        if (!mix_module_ptr(maps, phdr_addr, phdr_size)) {
+            continue;
+        }
+        auto *phdr = reinterpret_cast<const ElfW(Phdr) *>(phdr_addr);
+        for (int i = 0; i < ehdr->e_phnum; i++) {
+            if (phdr[i].p_type != PT_DYNAMIC) {
+                continue;
+            }
+            // p_vaddr 是相对加载基址的偏移，而不是相对当前段起点。
+            uintptr_t base = candidate - phdr[i].p_vaddr;
+            if (base > candidate) {
+                base = candidate;
+            }
+            uintptr_t dyn_addr = base + phdr[i].p_vaddr;
+            if (!mix_module_ptr(maps, dyn_addr, sizeof(ElfW(Dyn)))) {
+                continue;
+            }
+            *base_out = base;
+            return reinterpret_cast<const ElfW(Dyn) *>(dyn_addr);
         }
     }
     return nullptr;
 }
 
-static uintptr_t mix_dynamic_value(const ElfW(Dyn) *dyn, int64_t tag) {
-    for (const ElfW(Dyn) *entry = dyn; entry->d_tag != DT_NULL; entry++) {
+// DT_NULL 之前最多这么多项；超出就说明动态段不可信，不再继续读。
+static constexpr int kMixMaxDynamicEntries = 512;
+
+static uintptr_t mix_dynamic_value(const ElfW(Dyn) *dyn, const MixModuleMaps &maps, int64_t tag) {
+    for (int i = 0; i < kMixMaxDynamicEntries; i++) {
+        uintptr_t addr = reinterpret_cast<uintptr_t>(dyn) + static_cast<size_t>(i) * sizeof(ElfW(Dyn));
+        if (!mix_module_ptr(maps, addr, sizeof(ElfW(Dyn)))) {
+            return 0;
+        }
+        const ElfW(Dyn) *entry = dyn + i;
+        if (entry->d_tag == DT_NULL) {
+            return 0;
+        }
         if (entry->d_tag == tag) {
             return static_cast<uintptr_t>(entry->d_un.d_ptr);
         }
@@ -998,26 +1148,33 @@ static uintptr_t mix_dynamic_value(const ElfW(Dyn) *dyn, int64_t tag) {
     return 0;
 }
 
+// 定位 GOT 槽位。任何一步越出模块映射范围都直接失败并留日志，
+// 不允许把算出来的野地址当成正常结果返回——那会让后续改写落到无关内存上。
 static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
-    uintptr_t base = mix_get_library_base(libname);
-    if (base == 0) {
+    MixModuleMaps maps;
+    if (!mix_read_module_maps(libname, &maps)) {
+        MIX_BINDER_WARN("mix got lookup: %s not mapped", libname);
         return 0;
     }
-    const ElfW(Dyn) *dyn = mix_find_dynamic_segment(base);
+    uintptr_t base = 0;
+    const ElfW(Dyn) *dyn = mix_find_dynamic_segment(maps, &base);
     if (dyn == nullptr) {
+        MIX_BINDER_WARN("mix got lookup: %s dynamic segment not found (start=%p)",
+                        libname, reinterpret_cast<void *>(maps.start));
         return 0;
     }
 
-    uintptr_t symtab = mix_dynamic_value(dyn, DT_SYMTAB);
-    uintptr_t strtab = mix_dynamic_value(dyn, DT_STRTAB);
-    uintptr_t jmprel = mix_dynamic_value(dyn, DT_JMPREL);
-    size_t pltrelsz = mix_dynamic_value(dyn, DT_PLTRELSZ);
-    uintptr_t rel = mix_dynamic_value(dyn, DT_REL);
-    size_t relsz = mix_dynamic_value(dyn, DT_RELSZ);
-    uintptr_t rela = mix_dynamic_value(dyn, DT_RELA);
-    size_t relasz = mix_dynamic_value(dyn, DT_RELASZ);
-    int plt_type = static_cast<int>(mix_dynamic_value(dyn, DT_PLTREL));
+    uintptr_t symtab = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_SYMTAB));
+    uintptr_t strtab = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_STRTAB));
+    uintptr_t jmprel = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_JMPREL));
+    size_t pltrelsz = mix_dynamic_value(dyn, maps, DT_PLTRELSZ);
+    uintptr_t rel = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_REL));
+    size_t relsz = mix_dynamic_value(dyn, maps, DT_RELSZ);
+    uintptr_t rela = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_RELA));
+    size_t relasz = mix_dynamic_value(dyn, maps, DT_RELASZ);
+    int plt_type = static_cast<int>(mix_dynamic_value(dyn, maps, DT_PLTREL));
     if (symtab == 0 || strtab == 0) {
+        MIX_BINDER_WARN("mix got lookup: %s symtab/strtab outside mapping", libname);
         return 0;
     }
 
@@ -1025,15 +1182,33 @@ static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
         if (table == 0 || size == 0) {
             return 0;
         }
-        auto *entries = reinterpret_cast<const ElfW(Rela) *>(base + table);
+        if (!mix_module_ptr(maps, table, size)) {
+            MIX_BINDER_WARN("mix got lookup: rela table outside mapping (%p, %zu)",
+                            reinterpret_cast<void *>(table), size);
+            return 0;
+        }
         size_t count = size / sizeof(ElfW(Rela));
-        auto *syms = reinterpret_cast<const ElfW(Sym) *>(base + symtab);
-        auto *strings = reinterpret_cast<const char *>(base + strtab);
+        auto *entries = reinterpret_cast<const ElfW(Rela) *>(table);
+        auto *syms = reinterpret_cast<const ElfW(Sym) *>(symtab);
+        auto *strings = reinterpret_cast<const char *>(strtab);
         for (size_t i = 0; i < count; i++) {
             uint32_t idx = ELF64_R_SYM(entries[i].r_info);
+            size_t sym_off = static_cast<size_t>(idx) * sizeof(ElfW(Sym));
+            if (!mix_module_ptr(maps, symtab + sym_off, sizeof(ElfW(Sym)))) {
+                continue;
+            }
             const char *name = strings + syms[idx].st_name;
+            if (!mix_module_ptr(maps, reinterpret_cast<uintptr_t>(name), strlen(symbol) + 1)) {
+                continue;
+            }
             if (strcmp(name, symbol) == 0) {
-                return base + entries[i].r_offset;
+                uintptr_t slot = base + entries[i].r_offset;
+                if (!mix_module_ptr(maps, slot, sizeof(void *))) {
+                    MIX_BINDER_WARN("mix got lookup: slot for %s outside mapping (%p)",
+                                    symbol, reinterpret_cast<void *>(slot));
+                    return 0;
+                }
+                return slot;
             }
         }
         return 0;
@@ -1043,15 +1218,33 @@ static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
         if (table == 0 || size == 0) {
             return 0;
         }
-        auto *entries = reinterpret_cast<const ElfW(Rel) *>(base + table);
+        if (!mix_module_ptr(maps, table, size)) {
+            MIX_BINDER_WARN("mix got lookup: rel table outside mapping (%p, %zu)",
+                            reinterpret_cast<void *>(table), size);
+            return 0;
+        }
         size_t count = size / sizeof(ElfW(Rel));
-        auto *syms = reinterpret_cast<const ElfW(Sym) *>(base + symtab);
-        auto *strings = reinterpret_cast<const char *>(base + strtab);
+        auto *entries = reinterpret_cast<const ElfW(Rel) *>(table);
+        auto *syms = reinterpret_cast<const ElfW(Sym) *>(symtab);
+        auto *strings = reinterpret_cast<const char *>(strtab);
         for (size_t i = 0; i < count; i++) {
             uint32_t idx = ELF64_R_SYM(entries[i].r_info);
+            size_t sym_off = static_cast<size_t>(idx) * sizeof(ElfW(Sym));
+            if (!mix_module_ptr(maps, symtab + sym_off, sizeof(ElfW(Sym)))) {
+                continue;
+            }
             const char *name = strings + syms[idx].st_name;
+            if (!mix_module_ptr(maps, reinterpret_cast<uintptr_t>(name), strlen(symbol) + 1)) {
+                continue;
+            }
             if (strcmp(name, symbol) == 0) {
-                return base + entries[i].r_offset;
+                uintptr_t slot = base + entries[i].r_offset;
+                if (!mix_module_ptr(maps, slot, sizeof(void *))) {
+                    MIX_BINDER_WARN("mix got lookup: slot for %s outside mapping (%p)",
+                                    symbol, reinterpret_cast<void *>(slot));
+                    return 0;
+                }
+                return slot;
             }
         }
         return 0;
@@ -1063,35 +1256,50 @@ static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
     } else if (plt_type == DT_REL) {
         got = find_in_rel(jmprel, pltrelsz);
     }
-    if (got != 0) {
-        return got;
+    if (got == 0) {
+        got = find_in_rela(rela, relasz);
     }
-    got = find_in_rela(rela, relasz);
-    if (got != 0) {
-        return got;
+    if (got == 0) {
+        got = find_in_rel(rel, relsz);
     }
-    return find_in_rel(rel, relsz);
+    if (got == 0) {
+        // 表都读到了却没命中，说明重定位表里确实没有这个符号。
+        MIX_BINDER_WARN("mix got lookup: %s symbol %s not present in relocation tables",
+                        libname, symbol);
+    }
+    return got;
 }
 
+// 改写 GOT 槽位。还原页权限时要用原来的权限位，
+// 统一改回 PROT_READ 会把可执行页降级成不可执行。
 static bool mix_patch_got(uintptr_t got_addr, void *replace, void **origin) {
     if (got_addr == 0) {
         return false;
     }
-    auto **slot = reinterpret_cast<void **>(got_addr);
-    void *old = *slot;
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) {
         return false;
     }
     uintptr_t page = got_addr & ~(static_cast<uintptr_t>(page_size) - 1);
-    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size),
-                 PROT_READ | PROT_WRITE) != 0) {
+    int saved_prot = mix_page_protection(page);
+    if (saved_prot < 0) {
+        MIX_BINDER_WARN("mix got patch: page %p not found in maps",
+                        reinterpret_cast<void *>(page));
         return false;
     }
+    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size),
+                 saved_prot | PROT_WRITE) != 0) {
+        MIX_BINDER_WARN("mix got patch: mprotect rw failed: %s", strerror(errno));
+        return false;
+    }
+    auto **slot = reinterpret_cast<void **>(got_addr);
+    void *old = *slot;
     *slot = replace;
     __builtin___clear_cache(reinterpret_cast<char *>(page),
                             reinterpret_cast<char *>(page + static_cast<uintptr_t>(page_size)));
-    mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), PROT_READ);
+    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved_prot) != 0) {
+        MIX_BINDER_WARN("mix got patch: restore prot failed: %s", strerror(errno));
+    }
     if (origin != nullptr) {
         *origin = old;
     }
@@ -1228,16 +1436,17 @@ void mix_binder_pm_redirect_register(JNIEnv *env) {
 
     uintptr_t got = mix_find_got_entry("libbinder.so", "ioctl");
     if (got == 0) {
-        MIX_BINDER_LOG(ANDROID_LOG_ERROR, "mix binder ioctl GOT entry not found");
+        MIX_BINDER_WARN("mix binder ioctl GOT entry not found, binder redirect skipped");
         return;
     }
     if (!mix_patch_got(got, reinterpret_cast<void *>(mix_ioctl_proxy),
                        reinterpret_cast<void **>(&mix_original_ioctl))) {
-        MIX_BINDER_LOG(ANDROID_LOG_ERROR,
-                       "mix binder ioctl GOT hook failed: %s", strerror(errno));
+        MIX_BINDER_WARN("mix binder ioctl GOT hook failed: %s, binder redirect skipped",
+                        strerror(errno));
         return;
     }
 
     mix_binder_hook_installed = true;
-    MIX_BINDER_LOG(ANDROID_LOG_INFO, "mix binder pm redirect registered");
+    MIX_BINDER_WARN("mix binder pm redirect registered at %p",
+                    reinterpret_cast<void *>(got));
 }

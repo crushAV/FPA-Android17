@@ -156,8 +156,11 @@
     <string name="patch_bypass_engine_fpa">FPA</string>
     <string name="patch_bypass_engine_npatch">NPatch</string>
     <string name="patch_bypass_engine_xpatch">XPatch</string>
+    <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
+    <string name="patch_bypass_gb_minimal">Binder rewrite</string>
     <string name="patch_bypass_engine_fpa_hint">FPA built-in seccomp / inline hook / mix redirections</string>
     <string name="patch_bypass_engine_npatch_hint">Adds Java IO redirection and PM hooks for self-read APK checks</string>
+    <string name="patch_bypass_engine_gotbinder_hint">Intercepts libbinder ioctl and rewrites PM replies in place; never swaps the buffer pointer</string>
     <string name="patch_bypass_engine_xpatch_hint">libc hooks plus GOT/PLT slot patching for inline svc calls</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>

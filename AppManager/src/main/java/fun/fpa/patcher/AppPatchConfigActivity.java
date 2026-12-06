@@ -158,6 +158,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         contentBinding.rbEngineFpa.setChecked(patchConfig.bypass_sign_engine == PatchConfig.BYPASS_ENGINE_FPA);
         contentBinding.rbEngineNpatch.setChecked(patchConfig.bypass_sign_engine == PatchConfig.BYPASS_ENGINE_NPATCH);
         contentBinding.rbEngineXpatch.setChecked(patchConfig.bypass_sign_engine == PatchConfig.BYPASS_ENGINE_XPATCH);
+        contentBinding.rbEngineGotbinder.setChecked(patchConfig.bypass_sign_engine == PatchConfig.BYPASS_ENGINE_GOTBINDER);
         rebuildBypassChips(patchConfig.bypass_sign_type);
         contentBinding.cbExtraInjectFileProvider.setChecked(patchConfig.inject_file_provider);
         contentBinding.cbExtraDynamicLoad.setChecked(patchConfig.useDynamicLoader);
@@ -217,6 +218,9 @@ public class AppPatchConfigActivity extends AppCompatActivity {
                     {PatchConfig.BYPASS_SIGN_MIX, R.string.patch_bypass_mix},
                     {PatchConfig.BYPASS_SIGN_PLT, R.string.patch_bypass_plt},
             };
+            case PatchConfig.BYPASS_ENGINE_GOTBINDER -> new int[][]{
+                    {PatchConfig.BYPASS_SIGN_SECCOMP, R.string.patch_bypass_gb_minimal},
+            };
             default -> new int[][]{
                     {PatchConfig.BYPASS_SIGN_DISABLE, R.string.patch_bypass_none},
                     {PatchConfig.BYPASS_SIGN_SECCOMP, R.string.patch_bypass_seccomp},
@@ -230,6 +234,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         return switch (engine) {
             case PatchConfig.BYPASS_ENGINE_NPATCH -> R.string.patch_bypass_engine_npatch_hint;
             case PatchConfig.BYPASS_ENGINE_XPATCH -> R.string.patch_bypass_engine_xpatch_hint;
+            case PatchConfig.BYPASS_ENGINE_GOTBINDER -> R.string.patch_bypass_engine_gotbinder_hint;
             default -> R.string.patch_bypass_engine_fpa_hint;
         };
     }
@@ -248,6 +253,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
             int checked = checkedIds.get(0);
             int engine = checked == R.id.rb_engine_npatch ? PatchConfig.BYPASS_ENGINE_NPATCH
                     : checked == R.id.rb_engine_xpatch ? PatchConfig.BYPASS_ENGINE_XPATCH
+                    : checked == R.id.rb_engine_gotbinder ? PatchConfig.BYPASS_ENGINE_GOTBINDER
                     : PatchConfig.BYPASS_ENGINE_FPA;
             if (engine == patchConfig.bypass_sign_engine) {
                 return;
@@ -366,11 +372,15 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         return switch (engine) {
             case PatchConfig.BYPASS_ENGINE_NPATCH -> R.string.patch_bypass_engine_npatch;
             case PatchConfig.BYPASS_ENGINE_XPATCH -> R.string.patch_bypass_engine_xpatch;
+            case PatchConfig.BYPASS_ENGINE_GOTBINDER -> R.string.patch_bypass_engine_gotbinder;
             default -> R.string.patch_bypass_engine_fpa;
         };
     }
 
     private int bypassLevelNameRes(int engine, int type) {
+        if (engine == PatchConfig.BYPASS_ENGINE_GOTBINDER) {
+            return R.string.patch_bypass_gb_minimal;
+        }
         if (engine == PatchConfig.BYPASS_ENGINE_NPATCH) {
             return switch (type) {
                 case PatchConfig.BYPASS_SIGN_DISABLE -> R.string.patch_bypass_none;
