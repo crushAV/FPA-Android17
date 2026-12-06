@@ -2,6 +2,16 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.8] - 2026-12-06
+
+修复独立模式仍在 native 层强制校验 FPA 管理器签名，导致补丁应用启动即被 seccomp 杀进程、反复黑屏重启的问题。
+
+### 根因修复
+
+- `core.so` 的 `JNI_OnLoad()` 会查询 `fun.fpa` 签名，失败时调用 `crashWithSignatureVerifyCode()`；该校验发生在日志中的三次 `deopt` 之后，因此运行日志只停在 `deopt`
+- 独立模式现在直接跳过管理器签名校验并正常注册 native 方法；非独立模式仍保留原校验
+- 启动链补充配置、Hook Core、pre-deopt、`core.so` 加载阶段日志，后续能直接看出中断位置
+
 ## [4.7] - 2026-12-06
 
 修独立模式仍然依赖 FPA 管理器、换机黑屏进不去的问题。
