@@ -109,6 +109,9 @@ public class FPAInit {
 
 
             ModuleLoader.preloadWrapperDexes();
+            // 必须在 loadNativeBypass 之前：重定向开启后 selfApk 路径读到的是原包，
+            // 里面的 fpa/modules.json 和模块 apk 都取不到，内置模块会静默变 0 个。
+            EmbeddedModuleProvider.preload();
             loadNativeBypass();
             verifySelfApkRedirect();
             refreshScopeModulePaths();
