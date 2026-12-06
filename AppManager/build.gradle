@@ -16,8 +16,8 @@ android {
         applicationId rootProject.ext.fpaAppId
         minSdk 32
         targetSdk 37
-        versionCode 46
-        versionName "4.6"
+        versionCode 47
+        versionName "4.7"
         buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
         buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
         buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
