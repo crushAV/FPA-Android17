@@ -77,7 +77,7 @@ public class ModuleLoader {
      */
     public static void loadModule(String apkPath, String packageName, int requestedApiLevel){
         try {
-            int apiLevel = requestedApiLevel > 0 ? requestedApiLevel : resolveApiLevel(apkPath, packageName);
+            int apiLevel = resolveApiLevel(apkPath, packageName, requestedApiLevel);
             WrapperLoadPlan wrapperLoadPlan = createWrapperLoadPlan(apiLevel);
             FPAHook.log0(TAG, "Loading module from " + apkPath + (TextUtils.isEmpty(packageName) ? "" : ", package=" + packageName) + ", apiLevel=" + apiLevel + ", wrappers=" + Arrays.toString(wrapperLoadPlan.wrapperNames));
             ClassLoader moduleClassLoader = createModuleClassLoader(apkPath, wrapperLoadPlan.wrapperNames);
@@ -118,11 +118,28 @@ public class ModuleLoader {
         for (int i = 0; i < wrapperNames.length; i++) {
             wrapperBuffers[i] = ByteBuffer.wrap(getWrapperDexBytes(wrapperNames[i]));
         }
+        // 内置模块解包后的 apk 不在安装目录，也没有 lib/<abi> 实际目录，
+        // 只能按设备支持的 ABI 逐个拼 "apk!/lib/<abi>/" 让 findLibrary 去 zip 里取。
+        String libraryPath = buildLibrarySearchPath(apkPath);
         // wrapper 不能放进模块加载器自己的 dexElements：它含有与模块同名的入口类，
         // 谁先定义谁生效；放在父加载器里才能保证模块类由模块 APK 定义。
         InMemoryDexClassLoader wrapperLoader = new InMemoryDexClassLoader(
-                wrapperBuffers, apkPath + "!/lib/arm64-v8a/", ModuleLoader.class.getClassLoader());
-        return new ModuleClassLoader(apkPath, apkPath + "!/lib/arm64-v8a/", wrapperLoader, apkPath);
+                wrapperBuffers, libraryPath, ModuleLoader.class.getClassLoader());
+        return new ModuleClassLoader(apkPath, libraryPath, wrapperLoader, apkPath);
+    }
+
+    /**
+     * 按设备支持的 ABI 生成 apk 内原生库的搜索路径。
+     */
+    private static String buildLibrarySearchPath(String apkPath) {
+        StringBuilder builder = new StringBuilder();
+        for (String abi : android.os.Build.SUPPORTED_ABIS) {
+            if (builder.length() > 0) {
+                builder.append(java.io.File.pathSeparator);
+            }
+            builder.append(apkPath).append("!/lib/").append(abi).append('/');
+        }
+        return builder.toString();
     }
 
     /**
@@ -143,15 +160,38 @@ public class ModuleLoader {
     /**
      * 处理resolveApiLevel相关逻辑。
      */
-    private static int resolveApiLevel(String apkPath, String packageName) {
+    private static int resolveApiLevel(String apkPath, String packageName, int requestedApiLevel) {
         ModuleApiInfo info = inspectModuleApiInfo(apkPath, packageName);
+
+        // 打包时记录的 apiLevel 来自打包那台设备，内置模块会随补丁跑到别人机器上，
+        // 记录值可能和 APK 实际形态不符（老模块记成 100、新模块记成 89 都会直接加载失败）。
+        // 这里以 APK 自身的入口文件为准，记录值只在形态不明时兜底。
+        if (info.hasJavaInit) {
+            if (requestedApiLevel >= 100
+                    && (info.apiLevels.isEmpty() || info.apiLevels.contains(requestedApiLevel))) {
+                return requestedApiLevel;
+            }
+            int modern = info.pickModernApiLevel();
+            if (!info.apiLevels.isEmpty() && !info.apiLevels.contains(modern)) {
+                // 模块声明的等级没有对应 wrapper，退到当前能提供的最高等级
+                modern = info.apiLevels.get(info.apiLevels.size() - 1);
+            }
+            if (requestedApiLevel > 0 && requestedApiLevel != modern) {
+                FPAHook.log0(TAG, "apiLevel " + requestedApiLevel + " ignored: " + apkPath
+                        + " is a modern module, use " + modern);
+            }
+            return modern;
+        }
+        if (info.legacyModule) {
+            return requestedApiLevel > 0 && requestedApiLevel < 100 ? requestedApiLevel : 89;
+        }
+        if (requestedApiLevel > 0) {
+            return requestedApiLevel;
+        }
         if (!info.apiLevels.isEmpty()) {
             return info.apiLevels.get(info.apiLevels.size() - 1);
         }
-        if (info.modernModule) {
-            return 100;
-        }
-        return 89;
+        return info.modernModule ? 100 : 89;
     }
 
     /**
@@ -176,6 +216,8 @@ public class ModuleLoader {
     private static ModuleApiInfo inspectModuleApiInfo(String apkPath, String packageName) {
         ModuleApiInfo info = new ModuleApiInfo();
         try (ZipFile zipFile = new ZipFile(apkPath)) {
+            // 新式模块（libxposed API 100+）的入口清单，加载器会优先读它
+            info.hasJavaInit = zipFile.getEntry("META-INF/xposed/java_init.list") != null;
             ZipEntry modulePropEntry = zipFile.getEntry("META-INF/xposed/module.prop");
             if (modulePropEntry != null) {
                 info.modernModule = true;
@@ -271,9 +313,24 @@ public class ModuleLoader {
         private final List<Integer> apiLevels = new ArrayList<>();
         private boolean modernModule;
         private boolean legacyModule;
+        /** 是否存在 META-INF/xposed/java_init.list，只有新式模块才有。 */
+        private boolean hasJavaInit;
         private int legacyApiLevel;
         private int modernMinApiLevel;
         private int modernTargetApiLevel;
+
+        /**
+         * 新式模块应使用的 API 等级：优先 targetApiVersion，其次 minApiVersion，都没有时按 100。
+         */
+        private int pickModernApiLevel() {
+            if (modernTargetApiLevel >= 100) {
+                return modernTargetApiLevel;
+            }
+            if (modernMinApiLevel >= 100) {
+                return modernMinApiLevel;
+            }
+            return 100;
+        }
 
         /**
          * 处理buildAvailableApiLevels相关逻辑。
