@@ -130,10 +130,12 @@ jobs:
         run: |
           VERSION=$(grep -m1 'versionName' AppManager/build.gradle | sed -E 's/.*versionName[[:space:]]+"?([0-9.]+)"?.*/\1/')
           APK="release/FPA-${VERSION}-android17.apk"
+          # GITHUB_ENV 只对后续 step 生效，本 step 必须用本地变量
+          APK_SHA="${APK}.sha256"
           mv "release/~FPAApp.Apk" "$APK"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "APK_NAME=$APK" >> "$GITHUB_ENV"
-          echo "APK_SHA=$APK.sha256" >> "$GITHUB_ENV"
+          echo "APK_SHA=$APK_SHA" >> "$GITHUB_ENV"
           echo "RELEASE_TITLE=FPA ${VERSION} · Android 17" >> "$GITHUB_ENV"
           test -f "$APK" || { echo "没有产出签名包"; exit 1; }
           ls -lh "$APK"
