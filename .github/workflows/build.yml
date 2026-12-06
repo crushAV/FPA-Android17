@@ -120,8 +120,12 @@ jobs:
             -PfpaApksigner="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/apksigner.jar"
 
       - name: Verify APK
+        # 把打包脚本的固定产物名 ~FPAApp.Apk 改成按版本号命名，Release/artifact 都用这个名字
         run: |
-          APK="release/~FPAApp.Apk"
+          VERSION=$(grep -m1 'versionName' AppManager/build.gradle | sed -E 's/.*versionName[[:space:]]+"?([0-9.]+)"?.*/\1/')
+          APK="release/FPA-${VERSION}-android17.apk"
+          mv "release/~FPAApp.Apk" "$APK"
+          echo "APK_NAME=$APK" >> "$GITHUB_ENV"
           test -f "$APK" || { echo "没有产出签名包"; exit 1; }
           ls -lh "$APK"
           "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
@@ -134,7 +138,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FPA-release-signed-apk
-          path: release/~FPAApp.Apk
+          name: FPA-release-apk
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 14
