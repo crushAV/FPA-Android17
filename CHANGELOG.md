@@ -2,6 +2,24 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.4] - 2026-12-06
+
+把内置签名换成官方材料，并让 APK 用官方证书签名。
+
+### 内置签名
+
+- `gradle/builtin-signatures/` 新增两个随包分发的签名（`.gitignore` 已显式放行 `*.jks` 的例外）：
+  - `fpa_app.jks` — alias `app` / 口令 `12345678`，证书 `CN=FPA, O=FunProject, C=GL`，SHA-256 `cbb0937ec5aea626ece338e40ea14c0c64e3cda3fab97cf9fc5d9e7376ec5ebd`
+  - `lspatch_app.jks` — alias `key0` / 口令 `123456`，LSPatch 默认签名
+- `SignatureProvider` 由单内置签名改为内置签名表 `BUILTIN_SIGNATURES`，首次启动逐个解包到 `files/custom_jks/` 并登记；旧的 `builtin_fpa` 条目会被清理
+- 两个接口都按 BKS keystore 读取（`AppPatchHandler` 原本就有 JKS→PKCS12→BKS 的降级链），无需转换格式
+- 签名列表排序改为按内置表顺序，FPA 官方签名固定第一位，自定义签名排后面
+
+### APK 签名
+
+- 构建密钥换成官方 FPA 私钥（BKS→PKCS12 转换，alias 仍为 `fpa`，口令 `12345678`），产出的 APK 证书回到官方 `cbb0937e…`，可覆盖安装官方版本
+- 注意：`gradle/fpa_default.p12` 不入库，CI 仍然现场 `keytool` 生成，所以 **CI 产物与本地签名不同**；需要 CI 也一致时得把该 keystore 放进仓库 Secret
+
 ## [4.3] - 2026-12-06
 
 修复「Patch 配置已失效，请重新选择应用」导致打补丁页直接退出、无法执行 Patch 的问题。

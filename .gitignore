@@ -33,6 +33,8 @@ AppManager/release/
 
 # Signing material
 *.jks
+# 内置签名需要随 APK 分发，显式放行
+!gradle/builtin-signatures/*.jks
 *.keystore
 !gradle/fpa_debug.keystore
 *.p12
