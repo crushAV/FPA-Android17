@@ -8,6 +8,7 @@
 
 ### 内置模块
 
+- **根因**：签名绕过的 IO 重定向开启后，按 `selfApk` 路径打开读到的是原始 APK，`fpa/modules.json` 和模块 APK 都取不到，内置模块静默变成 0 个。改为在 `loadNativeBypass()` 之前预解包到 `files/fpa_modules/` 并缓存结果，运行期只认缓存
 - 运行时以模块 APK 自身形态决定用哪套 wrapper：存在 `META-INF/xposed/java_init.list` 就按新式模块处理，只有 `assets/xposed_init` 才走 API 89；打包时记录的 `useApiLevel` 只在形态无法判断时兜底
 - 修模块声明的 API 等级没有对应 wrapper 时直接加载失败的问题，退到当前可用的最高等级
 - 模块 classloader 的原生库搜索路径按 `Build.SUPPORTED_ABIS` 生成，不再写死 `arm64-v8a`
