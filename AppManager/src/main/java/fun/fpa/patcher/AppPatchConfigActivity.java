@@ -59,6 +59,8 @@ public class AppPatchConfigActivity extends AppCompatActivity {
     private boolean pendingSignatureReload;
     /** 当前选中的内置模块（点“确定”前只是草稿）。 */
     private final List<PatchConfig.EmbeddedModule> embeddedModules = new ArrayList<>();
+    /** 上一次扫描模块是否因为权限/服务异常失败，用来区分「没装模块」和「读不到」。 */
+    private boolean scanFailed;
     /** 设备上扫到的可内置模块，选择框直接用，避免在 UI 线程里反复读 APK。 */
     private final List<AppHelper.ModuleAppInfo> installedModules = new ArrayList<>();
     private final List<String> installedModuleLabels = new ArrayList<>();
@@ -227,8 +229,17 @@ public class AppPatchConfigActivity extends AppCompatActivity {
      */
     private void bindPatchShape() {
         contentBinding.cbStandalone.setChecked(patchConfig.standalone);
-        contentBinding.cbStandalone.setOnCheckedChangeListener((buttonView, isChecked) ->
-                patchConfig.standalone = isChecked);
+        contentBinding.cbStandalone.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            patchConfig.standalone = isChecked;
+            // 内置模块只在独立模式下才有意义，关掉开关就清空选择并禁用按钮。
+            contentBinding.btnEmbedModules.setEnabled(isChecked);
+            if (!isChecked && !embeddedModules.isEmpty()) {
+                embeddedModules.clear();
+                syncEmbeddedModules();
+                updateEmbedModulesText();
+            }
+        });
+        contentBinding.btnEmbedModules.setEnabled(patchConfig.standalone);
         contentBinding.btnEmbedModules.setOnClickListener(v -> showModulePicker());
         updateEmbedModulesText();
     }
@@ -237,6 +248,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
      * 选择内置模块：后台扫一遍已安装的 Xposed 模块，再弹多选。
      */
     private void showModulePicker() {
+        scanFailed = false;
         new Thread(() -> {
             List<AppHelper.ModuleAppInfo> modules = new ArrayList<>();
             List<String> labels = new ArrayList<>();
@@ -249,7 +261,9 @@ public class AppPatchConfigActivity extends AppCompatActivity {
                         labels.add(appInfo.name + " (" + appInfo.packageName + ")");
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable throwable) {
+                android.util.Log.w("FPA", "scan modules failed: " + throwable);
+                scanFailed = true;
             }
             runOnUiThread(() -> {
                 installedModules.clear();
@@ -266,7 +280,10 @@ public class AppPatchConfigActivity extends AppCompatActivity {
             return;
         }
         if (installedModules.isEmpty()) {
-            Toast.makeText(this, R.string.patch_embed_modules_none_installed, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, scanFailed
+                            ? R.string.patch_embed_modules_scan_failed
+                            : R.string.patch_embed_modules_none_installed,
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         int size = installedModules.size();

@@ -558,31 +558,33 @@ public class AppPatchHandler {
         config.old_appComponentName = applicationElement.getAttribute("android:appComponentFactory");
         applicationElement.setAttribute("android:appComponentFactory", "fpa.AppEntry");
 
-        NodeList queriesList = root.getElementsByTagName("queries");
-        Element queriesElement;
-        if (queriesList.getLength() > 0) {
-            queriesElement = (Element) queriesList.item(0);
-        } else {
-            queriesElement = doc.createElement("queries");
-            root.appendChild(queriesElement);
-        }
-        // 重复声明同一个 package 会让部分系统的包解析器报错，先查重。
-        boolean alreadyDeclared = false;
-        NodeList declared = queriesElement.getElementsByTagName("package");
-        for (int i = 0; i < declared.getLength(); i++) {
-            Element p = (Element) declared.item(i);
-            if (BuildConfig.APPLICATION_ID.equals(p.getAttribute("android:name"))) {
-                alreadyDeclared = true;
-                break;
+        // 独立模式不声明 fun.fpa 的可见性：补丁包要能装在没有管理器的设备上，
+        // 也不必让系统/Q 过滤逻辑知道它和框架有关系。
+        if (!config.standalone) {
+            NodeList queriesList = root.getElementsByTagName("queries");
+            Element queriesElement;
+            if (queriesList.getLength() > 0) {
+                queriesElement = (Element) queriesList.item(0);
+            } else {
+                queriesElement = doc.createElement("queries");
+                root.appendChild(queriesElement);
+            }
+            // 重复声明同一个 package 会让部分系统的包解析器报错，先查重。
+            boolean alreadyDeclared = false;
+            NodeList declared = queriesElement.getElementsByTagName("package");
+            for (int i = 0; i < declared.getLength(); i++) {
+                Element p = (Element) declared.item(i);
+                if (BuildConfig.APPLICATION_ID.equals(p.getAttribute("android:name"))) {
+                    alreadyDeclared = true;
+                    break;
+                }
+            }
+            if (!alreadyDeclared) {
+                Element packageElement = doc.createElement("package");
+                packageElement.setAttribute("android:name", BuildConfig.APPLICATION_ID);
+                queriesElement.appendChild(packageElement);
             }
         }
-        if (!alreadyDeclared) {
-            Element packageElement = doc.createElement("package");
-            packageElement.setAttribute("android:name", BuildConfig.APPLICATION_ID);
-            queriesElement.appendChild(packageElement);
-        }
-
-
 
         //注入文件提供器需要的XML数据
         if (config.inject_file_provider){
@@ -682,7 +684,8 @@ public class AppPatchHandler {
      */
     private void addEmbeddedModules(ZFile target) throws Exception {
         List<PatchConfig.EmbeddedModule> modules = config.embeddedModules;
-        if (modules == null || modules.isEmpty()) {
+        // 内置模块只对独立模式有意义：管理器模式下模块由管理器下发，写进来纯属让包变大。
+        if (!config.standalone || modules == null || modules.isEmpty()) {
             return;
         }
         JSONArray manifest = new JSONArray();
