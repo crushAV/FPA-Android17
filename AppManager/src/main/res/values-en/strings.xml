@@ -282,6 +282,17 @@ Alias: %2$s</string>
     <string name="log_viewer_clear_confirm_message">All log files under \"%1$s\" will be deleted. This cannot be undone.</string>
     <string name="log_viewer_cleared">Logs cleared</string>
     <string name="log_viewer_clear_failed">Failed to clear logs</string>
+    <string name="patch_standalone_section">Patch shape</string>
+    <string name="patch_standalone_title">Standalone mode (no FPA manager required)</string>
+    <string name="patch_standalone_hint">The patched app runs on its own: you can skip modules and produce a module-free patch</string>
+    <string name="patch_embed_modules_title">Embed modules</string>
+    <string name="patch_embed_modules_hint">Turn on to bundle installed modules into the patched app</string>
+    <string name="patch_embed_modules_row_label">Embedded modules</string>
+    <string name="patch_embed_modules_empty">No module selected</string>
+    <string name="patch_embed_modules_pick_title">Select modules to embed</string>
+    <string name="patch_embed_modules_none_installed">No installed Xposed module found</string>
+    <string name="patch_embed_modules_count_format">%1$d selected: %2$s</string>
+    <string name="patch_embed_modules_summary_join">, </string>
 </resources>
 
 
