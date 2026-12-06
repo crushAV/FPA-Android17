@@ -290,6 +290,7 @@ Alias: %2$s</string>
     <string name="patch_embed_modules_row_label">Embedded modules</string>
     <string name="patch_embed_modules_empty">No module selected</string>
     <string name="patch_embed_modules_pick_title">Select modules to embed</string>
+    <string name="patch_embed_modules_scan_failed">Failed to read installed modules. Check the app-list permission.</string>
     <string name="patch_embed_modules_none_installed">No installed Xposed module found</string>
     <string name="patch_embed_modules_count_format">%1$d selected: %2$s</string>
     <string name="patch_embed_modules_summary_join">, </string>
