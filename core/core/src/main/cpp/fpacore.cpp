@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <android/log.h>
 #include "string"
 
 
@@ -87,8 +88,24 @@ bool check_fpa_signature(JNIEnv *env) {
     }
     jclass appEnvClass = env->FindClass("fpa/hook/AppEnv");
     if (appEnvClass == nullptr) {
+        env->ExceptionClear();
         return false;
     }
+
+    // 独立模式的授权边界就是补丁包本身，运行设备上不要求安装管理器。
+    // 原逻辑在这里查询 fun.fpa 的签名，查不到就返回 false，随后 JNI_OnLoad
+    // 安装“杀掉所有系统调用”的 seccomp 过滤器，表现为启动黑屏/进程反复重启。
+    jfieldID standaloneField = env->GetStaticFieldID(appEnvClass, "standalone", "Z");
+    if (standaloneField != nullptr && env->GetStaticBooleanField(appEnvClass, standaloneField)) {
+        __android_log_print(ANDROID_LOG_INFO, "FPA",
+                            "standalone build: skip manager signature check");
+        return true;
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+
     jfieldID contextField = env->GetStaticFieldID(
             appEnvClass, "appContext", "Landroid/content/Context;");
     if (contextField == nullptr) {
