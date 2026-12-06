@@ -1,0 +1,26 @@
+名称: Android CI
+
+关于:
+  推:
+    分支: [ “主” ]
+  pull_request:
+    分支: [ “主” ]
+
+就业:
+  建造:
+
+    继续: ubuntu-latest
+
+    步骤:
+    - 用途: 操作/checkout@v4
+    - 名称: 设置JDK 11
+      用途: 操作/设置java@v4
+      与:
+        Java 版本: '11'
+        分布: “特穆林”
+        缓存: 格拉德勒
+
+    - 名称: 授予 gradlew 执行权限
+      跑: chmod +x 渐变
+    - 名称: 使用 Gradle 构建
+      跑: ./gradlew build
