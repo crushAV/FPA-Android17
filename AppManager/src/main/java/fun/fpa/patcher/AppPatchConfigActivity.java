@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import fun.fpa.MainActivity;
 import fun.fpa.R;
+import fun.fpa.SignatureEditDialog;
 import fun.fpa.databinding.ActivityAppPatchConfigBinding;
 import fun.fpa.databinding.AppPatchConfigRootBinding;
 import fun.fpa.provider.SignatureProvider;
@@ -52,6 +53,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
     private AtomicInteger selectedSignatureIndex;
     private PackageInfo packageInfo;
     private ApplicationInfo applicationInfo;
+    private boolean pendingSignatureReload;
 
     /**
      * 创建Intent相关内容。
@@ -106,8 +108,9 @@ public class AppPatchConfigActivity extends AppCompatActivity {
 
         signConfigs = SignatureProvider.getSignatures();
         if (signConfigs.isEmpty()) {
-            Toast.makeText(this, R.string.patch_config_missing, Toast.LENGTH_SHORT).show();
-            finish();
+            // 以前这里复用「配置已失效」文案直接 finish()，用户既不知道原因，也没有补救入口。
+            // 现在明确提示缺签名，并给出「去添加签名」的通道。
+            showMissingSignatureDialog();
             return;
         }
 
@@ -117,6 +120,49 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         bindHeader();
         bindContent();
         bindActions();
+    }
+
+    /**
+     * 签名列表为空时的兜底提示：说明原因并提供去签名管理的入口，不再直接退出。
+     */
+    private void showMissingSignatureDialog() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.patch_signature_missing_title)
+                .setMessage(R.string.patch_signature_missing_message)
+                .setPositiveButton(R.string.patch_signature_missing_action, (dialog, which) -> {
+                    SignatureEditDialog.createDialog(this);
+                    pendingSignatureReload = true;
+                    waitForSignatureThenReload();
+                })
+                .setNegativeButton(R.string.patch_signature_missing_retry, (dialog, which) -> recreate())
+                .setCancelable(false)
+                .show();
+    }
+
+    /**
+     * 用户补充签名后重新进入本页；签名弹窗还开着时先等着，等它关掉再重建页面。
+     */
+    private void waitForSignatureThenReload() {
+        final android.os.Handler handler = new android.os.Handler(getMainLooper());
+        final long deadline = System.currentTimeMillis() + 180_000L;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || !pendingSignatureReload) {
+                    return;
+                }
+                boolean hasSignature = !SignatureProvider.getSignatures().isEmpty();
+                boolean dialogClosed = getWindow() != null && getWindow().getDecorView().hasWindowFocus();
+                if (hasSignature && dialogClosed) {
+                    pendingSignatureReload = false;
+                    recreate();
+                    return;
+                }
+                if (System.currentTimeMillis() < deadline) {
+                    handler.postDelayed(this, 800L);
+                }
+            }
+        }, 800L);
     }
 
     /**
