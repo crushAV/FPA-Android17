@@ -36,6 +36,7 @@ import java.io.PrintWriter;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Collections;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -379,6 +380,8 @@ public class AppPatchHandler {
         target.add("fpa/pkg", ins);
         ins.close();
 
+        addEmbeddedModules(target);
+
         log_print.println("正在写出目标apk...");
         target.add("AndroidManifest.xml", new ByteArrayInputStream(config.patched_axml));
 
@@ -484,6 +487,8 @@ public class AppPatchHandler {
         ins = new ByteArrayInputStream(config.packageName.getBytes());
         target.add("fpa/pkg", ins);
         ins.close();
+
+        addEmbeddedModules(target);
 
         if (!TextUtils.isEmpty(config.extra_app_apk_path)){
             ins = new FileInputStream(config.extra_app_apk_path);
@@ -671,6 +676,44 @@ public class AppPatchHandler {
     /**
      * 处理generateConfigJson相关逻辑。
      */
+    /**
+     * 把选中的模块打进补丁包：模块 APK 放 fpa/modules/，清单写 fpa/modules.json。
+     * 运行时由 EmbeddedModuleProvider 解包后加载，不再依赖管理器的外部文件。
+     */
+    private void addEmbeddedModules(ZFile target) throws Exception {
+        List<PatchConfig.EmbeddedModule> modules = config.embeddedModules;
+        if (modules == null || modules.isEmpty()) {
+            return;
+        }
+        JSONArray manifest = new JSONArray();
+        for (PatchConfig.EmbeddedModule module : modules) {
+            if (module == null || TextUtils.isEmpty(module.packageName) || TextUtils.isEmpty(module.apkPath)) {
+                continue;
+            }
+            File moduleApk = new File(module.apkPath);
+            if (!moduleApk.isFile()) {
+                // 模块被卸载或路径变了就跳过，不让整次更新失败
+                log_print.println("内置模块不存在，已跳过: " + module.packageName);
+                continue;
+            }
+            String entryName = "fpa/modules/" + module.packageName + ".apk";
+            try (InputStream moduleIn = new FileInputStream(moduleApk)) {
+                target.add(entryName, moduleIn);
+            }
+            JSONObject item = new JSONObject();
+            item.put("packageName", module.packageName);
+            item.put("entry", entryName);
+            item.put("useApiLevel", module.apiLevel);
+            item.put("versionName", "");
+            manifest.put(item);
+            log_print.println("内置模块: " + module.packageName);
+        }
+        if (manifest.length() > 0) {
+            target.add("fpa/modules.json", new ByteArrayInputStream(manifest.toString().getBytes()));
+            log_print.println("已内置模块 " + manifest.length() + " 个");
+        }
+    }
+
     private String generateConfigJson(){
         try {
             JSONObject configJson = new JSONObject();
@@ -685,6 +728,7 @@ public class AppPatchHandler {
             configJson.put("dynamic_mode", config.useDynamicLoader);
             configJson.put("fp", config.inject_file_provider);
             configJson.put("real_version_code", config.real_version_code);
+            configJson.put("standalone", config.standalone);
             return configJson.toString();
         }catch (Exception ignored){ }
         throw new IllegalStateException("不应该执行到这里");

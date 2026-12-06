@@ -39,6 +39,27 @@ public class PatchConfig {
 
     public boolean inject_file_provider;
 
+    /** 独立模式：补丁包不依赖 FPA 管理器运行，可以不选任何模块。 */
+    public boolean standalone;
+
+    /** 内置模块：随补丁包一起分发、运行时从包内加载。 */
+    public final List<EmbeddedModule> embeddedModules = new java.util.ArrayList<>();
+
+    /**
+     * 一个要内置进补丁包的模块。
+     */
+    public static class EmbeddedModule {
+        public String packageName;
+        public String apkPath;
+        public int apiLevel;
+
+        public EmbeddedModule(String packageName, String apkPath, int apiLevel) {
+            this.packageName = packageName;
+            this.apkPath = apkPath;
+            this.apiLevel = apiLevel;
+        }
+    }
+
     protected byte[] patched_axml;
     protected String old_appComponentName;
     protected String old_sign;

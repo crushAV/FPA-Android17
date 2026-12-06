@@ -23,11 +23,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import fun.fpa.FPAApp;
 import fun.fpa.MainActivity;
 import fun.fpa.R;
 import fun.fpa.SignatureEditDialog;
 import fun.fpa.databinding.ActivityAppPatchConfigBinding;
 import fun.fpa.databinding.AppPatchConfigRootBinding;
+import fun.fpa.helper.AppHelper;
+import fun.fpa.provider.IAppInfoProvider;
 import fun.fpa.provider.SignatureProvider;
 import fun.fpa.utils.ConfigUtils;
 import fun.fpa.utils.DataUtils;
@@ -54,6 +57,11 @@ public class AppPatchConfigActivity extends AppCompatActivity {
     private PackageInfo packageInfo;
     private ApplicationInfo applicationInfo;
     private boolean pendingSignatureReload;
+    /** 当前选中的内置模块（点“确定”前只是草稿）。 */
+    private final List<PatchConfig.EmbeddedModule> embeddedModules = new ArrayList<>();
+    /** 设备上扫到的可内置模块，选择框直接用，避免在 UI 线程里反复读 APK。 */
+    private final List<AppHelper.ModuleAppInfo> installedModules = new ArrayList<>();
+    private final List<String> installedModuleLabels = new ArrayList<>();
 
     /**
      * 创建Intent相关内容。
@@ -211,6 +219,112 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         contentBinding.edExtraChangeVersionCode.setText(String.valueOf(packageInfo.getLongVersionCode()));
         updateSignatureText();
         updateExtraSignText();
+        bindPatchShape();
+    }
+
+    /**
+     * 绑定「独立模式 / 内置模块」：开关只管是否脱离管理器，模块用按钮单独选。
+     */
+    private void bindPatchShape() {
+        contentBinding.cbStandalone.setChecked(patchConfig.standalone);
+        contentBinding.cbStandalone.setOnCheckedChangeListener((buttonView, isChecked) ->
+                patchConfig.standalone = isChecked);
+        contentBinding.btnEmbedModules.setOnClickListener(v -> showModulePicker());
+        updateEmbedModulesText();
+    }
+
+    /**
+     * 选择内置模块：后台扫一遍已安装的 Xposed 模块，再弹多选。
+     */
+    private void showModulePicker() {
+        new Thread(() -> {
+            List<AppHelper.ModuleAppInfo> modules = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            try {
+                IAppInfoProvider provider = IAppInfoProvider.checkAndGetProvider(FPAApp.appContext);
+                for (IAppInfoProvider.AppInfo appInfo : provider.queryAllAppInfo()) {
+                    AppHelper.ModuleAppInfo moduleInfo = AppHelper.checkIsXposedModule(appInfo);
+                    if (moduleInfo != null && !TextUtils.isEmpty(moduleInfo.apkPath)) {
+                        modules.add(moduleInfo);
+                        labels.add(appInfo.name + " (" + appInfo.packageName + ")");
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            runOnUiThread(() -> {
+                installedModules.clear();
+                installedModules.addAll(modules);
+                installedModuleLabels.clear();
+                installedModuleLabels.addAll(labels);
+                showModulePickerDialog();
+            });
+        }).start();
+    }
+
+    private void showModulePickerDialog() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (installedModules.isEmpty()) {
+            Toast.makeText(this, R.string.patch_embed_modules_none_installed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int size = installedModules.size();
+        String[] names = installedModuleLabels.toArray(new String[0]);
+        boolean[] checked = new boolean[size];
+        for (int i = 0; i < size; i++) {
+            String packageName = installedModules.get(i).packageName;
+            for (PatchConfig.EmbeddedModule module : embeddedModules) {
+                if (module.packageName.equals(packageName)) {
+                    checked[i] = true;
+                    break;
+                }
+            }
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.patch_embed_modules_pick_title)
+                .setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> applyModuleSelection(checked))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 把勾选结果写进 patchConfig，顺带刷新摘要文案。
+     */
+    private void applyModuleSelection(boolean[] checked) {
+        embeddedModules.clear();
+        for (int i = 0; i < checked.length && i < installedModules.size(); i++) {
+            if (!checked[i]) {
+                continue;
+            }
+            AppHelper.ModuleAppInfo moduleInfo = installedModules.get(i);
+            embeddedModules.add(new PatchConfig.EmbeddedModule(
+                    moduleInfo.packageName, moduleInfo.apkPath, moduleInfo.getDefaultUseApiLevel()));
+        }
+        syncEmbeddedModules();
+        updateEmbedModulesText();
+    }
+
+    private void syncEmbeddedModules() {
+        patchConfig.embeddedModules.clear();
+        patchConfig.embeddedModules.addAll(embeddedModules);
+    }
+
+    private void updateEmbedModulesText() {
+        if (embeddedModules.isEmpty()) {
+            contentBinding.tvEmbedModules.setText(R.string.patch_embed_modules_empty);
+            return;
+        }
+        StringBuilder names = new StringBuilder();
+        for (PatchConfig.EmbeddedModule module : embeddedModules) {
+            if (names.length() > 0) {
+                names.append(getString(R.string.patch_embed_modules_summary_join));
+            }
+            names.append(module.packageName);
+        }
+        contentBinding.tvEmbedModules.setText(getString(
+                R.string.patch_embed_modules_count_format, embeddedModules.size(), names.toString()));
     }
 
     /**
@@ -469,6 +583,8 @@ public class AppPatchConfigActivity extends AppCompatActivity {
             patchConfig.signaturePath = signConfigs.get(selectedSignatureIndex.get());
             patchConfig.inject_file_provider = contentBinding.cbExtraInjectFileProvider.isChecked();
             patchConfig.useDynamicLoader = contentBinding.cbExtraDynamicLoad.isChecked();
+            patchConfig.standalone = contentBinding.cbStandalone.isChecked();
+            syncEmbeddedModules();
             patchConfig.real_version_code = packageInfo.getLongVersionCode();
             patchConfig.patch_version_code = Long.parseLong(versionCodeValue);
 
