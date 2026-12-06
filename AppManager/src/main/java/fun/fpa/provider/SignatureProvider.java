@@ -18,28 +18,53 @@ import fun.fpa.utils.FileUtils;
  * SignatureProvider 提供器，负责封装数据访问或能力分发逻辑。
  */
 public class SignatureProvider {
-    private static final String BUILTIN_ID = "builtin_fpa";
-    private static final String BUILTIN_ASSET = "assets/fpa_default.p12";
-    private static final String BUILTIN_NAME = "FPA 默认签名";
-    private static final String BUILTIN_PASSWORD = "12345678";
-    private static final String BUILTIN_ALIAS = "fpa";
+    /**
+     * 内置签名表：{id, assets 文件名, 显示名, storepassword, alias, keypassword}。
+     * 这两个签名随 APK 分发，不允许删除，用来保证首次安装即可直接打补丁。
+     */
+    private static final String[][] BUILTIN_SIGNATURES = {
+            {"builtin_fpa_app", "fpa_app.jks", "FPA 官方签名", "12345678", "app", "12345678"},
+            {"builtin_lspatch_app", "lspatch_app.jks", "LSPatch 默认签名", "123456", "key0", "123456"},
+    };
 
     /**
-     * 是否为内置的 FPA 默认签名；它随 APK 分发，不允许编辑或删除。
+     * 内置签名在表中的位置；非内置签名返回表长度（排在最后）。
      */
-    public static boolean isBuiltin(String p_custom_id) {
-        return BUILTIN_ID.equals(p_custom_id);
+    private static int builtinIndex(String p_custom_id) {
+        if (p_custom_id != null) {
+            for (int i = 0; i < BUILTIN_SIGNATURES.length; i++) {
+                if (BUILTIN_SIGNATURES[i][0].equals(p_custom_id)) {
+                    return i;
+                }
+            }
+        }
+        return BUILTIN_SIGNATURES.length;
     }
 
     /**
-     * 首次启动时把内置的 FPA 默认签名释放到私有目录并登记到 config.json，
+     * 是否为内置签名；内置签名随 APK 分发，不允许编辑或删除。
+     */
+    public static boolean isBuiltin(String p_custom_id) {
+        if (p_custom_id == null) {
+            return false;
+        }
+        for (String[] builtin : BUILTIN_SIGNATURES) {
+            if (builtin[0].equals(p_custom_id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 首次启动时把内置签名释放到私有目录并登记到 config.json，
      * 否则用户不导入 jks 时签名列表为空，打补丁页会直接退出。
      */
     public static void ensureBuiltinSignature() {
         try {
             String dir = FPAApp.appContext.getFilesDir() + "/custom_jks/";
-            String keyPath = dir + BUILTIN_ID + ".p12";
             String localConfigPath = dir + "config.json";
+            new java.io.File(dir).mkdirs();
 
             JSONObject json;
             try {
@@ -47,30 +72,54 @@ public class SignatureProvider {
             } catch (Exception e) {
                 json = new JSONObject();
             }
-            if (json.has(BUILTIN_ID) && new java.io.File(json.getJSONObject(BUILTIN_ID).optString("path")).isFile()) {
-                return;
-            }
 
-            java.io.File keyFile = new java.io.File(keyPath);
-            if (!keyFile.isFile()) {
-                try (InputStream in = FPAApp.class.getClassLoader().getResourceAsStream(BUILTIN_ASSET)) {
-                    if (in == null) {
-                        return;
-                    }
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    DataUtils.copyStream(in, out);
-                    FileUtils.write(keyPath, out.toByteArray());
+            // 旧的单签名字段已经废弃，清理掉避免出现一个指向不存在文件的条目
+            if (json.has("builtin_fpa")) {
+                json.remove("builtin_fpa");
+                java.io.File legacy = new java.io.File(dir + "builtin_fpa.p12");
+                if (legacy.isFile()) {
+                    legacy.delete();
                 }
             }
 
-            JSONObject item = new JSONObject();
-            item.put("path", keyPath);
-            item.put("name", BUILTIN_NAME);
-            item.put("key", BUILTIN_PASSWORD);
-            item.put("alias", BUILTIN_ALIAS);
-            item.put("aliaskey", BUILTIN_PASSWORD);
-            json.put(BUILTIN_ID, item);
-            FileUtils.write(localConfigPath, json.toString());
+            boolean changed = false;
+            for (String[] builtin : BUILTIN_SIGNATURES) {
+                String id = builtin[0];
+                String assetName = builtin[1];
+                String keyPath = dir + id + ".jks";
+
+                boolean registered = json.has(id)
+                        && new java.io.File(json.getJSONObject(id).optString("path", "")).isFile();
+                if (registered) {
+                    continue;
+                }
+
+                java.io.File keyFile = new java.io.File(keyPath);
+                if (!keyFile.isFile()) {
+                    try (InputStream in = FPAApp.class.getClassLoader().getResourceAsStream("assets/" + assetName)) {
+                        if (in == null) {
+                            // 安装包里没带这个 assets，跳过，不影响其它签名
+                            continue;
+                        }
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        DataUtils.copyStream(in, out);
+                        FileUtils.write(keyPath, out.toByteArray());
+                    }
+                }
+
+                JSONObject item = new JSONObject();
+                item.put("path", keyPath);
+                item.put("name", builtin[2]);
+                item.put("key", builtin[3]);
+                item.put("alias", builtin[4]);
+                item.put("aliaskey", builtin[5]);
+                json.put(id, item);
+                changed = true;
+            }
+
+            if (changed) {
+                FileUtils.write(localConfigPath, json.toString());
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -107,11 +156,14 @@ public class SignatureProvider {
             e.printStackTrace();
         }
 
-        // 内置默认签名固定排在最前，保证默认选择不需要额外导入 jks。
+        // 内置签名按内置表顺序排在最前（FPA 官方优先），自定义签名排在后面。
         signatures.sort((a, b) -> {
-            boolean ab = BUILTIN_ID.equals(a.p_custom_id);
-            boolean bb = BUILTIN_ID.equals(b.p_custom_id);
-            return ab == bb ? 0 : (ab ? -1 : 1);
+            int ai = builtinIndex(a.p_custom_id);
+            int bi = builtinIndex(b.p_custom_id);
+            if (ai != bi) {
+                return ai - bi;
+            }
+            return 0;
         });
 
         return signatures;
