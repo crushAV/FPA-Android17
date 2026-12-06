@@ -34,10 +34,38 @@ public class EmbeddedModuleProvider implements IModuleProvider {
     private final android.content.Context context;
 
     /**
+     * 补丁包的 IO 重定向一旦开启，再按 selfApk 路径打开读到的是原始包，
+     * 里面没有 fpa/modules.json，模块就会静默变成 0 个。
+     * 所以必须在重定向开启之前把模块解包出来并缓存，运行期只认缓存。
+     */
+    private static volatile List<RemoteModule> preloaded;
+    private static volatile boolean preloadDone;
+
+    /**
      * 初始化EmbeddedModuleProvider实例。
      */
     public EmbeddedModuleProvider(android.content.Context context) {
         this.context = context;
+    }
+
+    /**
+     * 在签名绕过的 IO 重定向开启前预解包内置模块。
+     */
+    public static void preload() {
+        if (preloadDone) {
+            return;
+        }
+        preloadDone = true;
+        List<RemoteModule> modules = new EmbeddedModuleProvider(AppEnv.appContext).readModules();
+        preloaded = modules;
+        FPAHook.log0(TAG, "preload embedded modules: " + modules.size());
+    }
+
+    /**
+     * 预加载结果；没预加载过时返回 null，交给调用方现场读。
+     */
+    public static List<RemoteModule> getPreloaded() {
+        return preloaded;
     }
 
     /**
@@ -56,9 +84,19 @@ public class EmbeddedModuleProvider implements IModuleProvider {
 
     @Override
     public List<RemoteModule> getModules() {
+        List<RemoteModule> cached = preloaded;
+        if (cached != null) {
+            return new ArrayList<>(cached);
+        }
+        return readModules();
+    }
+
+    /**
+     * 现场从补丁包里读模块清单并解包；重定向开启后调用会读不到 manifest。
+     */
+    private List<RemoteModule> readModules() {
         List<RemoteModule> modules = new ArrayList<>();
-        android.content.Context ctx = context != null ? context : AppEnv.appContext;
-        if (TextUtils.isEmpty(AppEnv.selfApk) || ctx == null) {
+        if (TextUtils.isEmpty(AppEnv.selfApk)) {
             return modules;
         }
         try (ZipFile zipFile = new ZipFile(AppEnv.selfApk)) {
@@ -100,6 +138,19 @@ public class EmbeddedModuleProvider implements IModuleProvider {
     /** 记录已解包文件的 CRC，避免每次都算一遍整个 APK。 */
     private static final java.util.Map<String, Long> CRC_CACHE = new java.util.HashMap<>();
 
+    /**
+     * 内置模块解包目录：优先用 Context，早期没有 Context 时直接走 baseApp.dataDir。
+     */
+    private static File resolveModuleDir(android.content.Context ctx) {
+        File filesDir = null;
+        if (ctx != null) {
+            filesDir = ctx.getFilesDir();
+        } else if (AppEnv.baseApp != null && !TextUtils.isEmpty(AppEnv.baseApp.dataDir)) {
+            filesDir = new File(AppEnv.baseApp.dataDir, "files");
+        }
+        return filesDir == null ? null : new File(filesDir, MODULE_DIR);
+    }
+
     private static long cachedCrc(File file) {
         String key = file.getAbsolutePath() + "@" + file.length() + "@" + file.lastModified();
         Long cached = CRC_CACHE.get(key);
@@ -133,10 +184,10 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                 return null;
             }
             android.content.Context ctx = context != null ? context : AppEnv.appContext;
-            if (ctx == null) {
+            File dir = resolveModuleDir(ctx);
+            if (dir == null) {
                 return null;
             }
-            File dir = new File(ctx.getFilesDir(), MODULE_DIR);
             if (!dir.exists() && !dir.mkdirs()) {
                 FPAHook.log0(TAG, "无法创建内置模块目录 " + dir);
                 return null;
