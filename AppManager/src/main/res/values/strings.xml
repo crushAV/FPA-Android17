@@ -288,4 +288,15 @@ QQ群：766234575</string>
     <string name="log_viewer_clear_confirm_message">将删除「%1$s」下的全部日志文件，且无法恢复。</string>
     <string name="log_viewer_cleared">日志已清空</string>
     <string name="log_viewer_clear_failed">清空失败</string>
+    <string name="patch_standalone_section">补丁形态</string>
+    <string name="patch_standalone_title">独立模式（不依赖 FPA 管理器）</string>
+    <string name="patch_standalone_hint">开启后补丁应用可独立运行：可不选择模块，直接生成无模块补丁</string>
+    <string name="patch_embed_modules_title">选择内置模块</string>
+    <string name="patch_embed_modules_hint">打开开关即可将已安装的模块内置进修补后的应用</string>
+    <string name="patch_embed_modules_row_label">内置模块</string>
+    <string name="patch_embed_modules_empty">未选择内置模块</string>
+    <string name="patch_embed_modules_pick_title">选择要内置的模块</string>
+    <string name="patch_embed_modules_none_installed">未发现已安装的 Xposed 模块</string>
+    <string name="patch_embed_modules_count_format">已选 %1$d 个：%2$s</string>
+    <string name="patch_embed_modules_summary_join">、</string>
 </resources>
