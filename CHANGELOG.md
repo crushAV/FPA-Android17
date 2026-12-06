@@ -2,13 +2,22 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.10] - 2026-12-06
+
+独立模式内置模块的完整修复，改由 CI 构建并发版（打 tag 即出包，不再本地构建）。
+
+- **根因**：签名绕过的 IO 重定向开启后，按 `selfApk` 路径打开读到的是原始 APK，`fpa/modules.json` 和模块 APK 都取不到，内置模块静默变成 0 个。改为在 `loadNativeBypass()` 之前预解包到 `files/fpa_modules/` 并缓存结果，运行期只认缓存
+- 运行时以模块 APK 自身形态决定用哪套 wrapper：存在 `META-INF/xposed/java_init.list` 就按新式模块处理，只有 `assets/xposed_init` 才走 API 89
+- 模块声明的 API 等级没有对应 wrapper 时退到当前可用的最高等级，不再直接加载失败
+- 模块 classloader 的原生库搜索路径按 `Build.SUPPORTED_ABIS` 生成，不再写死 `arm64-v8a`
+- 「选择内置模块」列表能识别只有 `java_init.list`、没有 `module.prop` 的新式模块
+
 ## [4.9] - 2026-12-06
 
 修独立模式下内置模块不生效，以及 CI 打包步骤报错退出。
 
 ### 内置模块
 
-- **根因**：签名绕过的 IO 重定向开启后，按 `selfApk` 路径打开读到的是原始 APK，`fpa/modules.json` 和模块 APK 都取不到，内置模块静默变成 0 个。改为在 `loadNativeBypass()` 之前预解包到 `files/fpa_modules/` 并缓存结果，运行期只认缓存
 - 运行时以模块 APK 自身形态决定用哪套 wrapper：存在 `META-INF/xposed/java_init.list` 就按新式模块处理，只有 `assets/xposed_init` 才走 API 89；打包时记录的 `useApiLevel` 只在形态无法判断时兜底
 - 修模块声明的 API 等级没有对应 wrapper 时直接加载失败的问题，退到当前可用的最高等级
 - 模块 classloader 的原生库搜索路径按 `Build.SUPPORTED_ABIS` 生成，不再写死 `arm64-v8a`
