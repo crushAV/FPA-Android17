@@ -296,6 +296,7 @@ QQ群：766234575</string>
     <string name="patch_embed_modules_row_label">内置模块</string>
     <string name="patch_embed_modules_empty">未选择内置模块</string>
     <string name="patch_embed_modules_pick_title">选择要内置的模块</string>
+    <string name="patch_embed_modules_scan_failed">读取已安装模块失败，请确认已授予应用列表权限</string>
     <string name="patch_embed_modules_none_installed">未发现已安装的 Xposed 模块</string>
     <string name="patch_embed_modules_count_format">已选 %1$d 个：%2$s</string>
     <string name="patch_embed_modules_summary_join">、</string>
