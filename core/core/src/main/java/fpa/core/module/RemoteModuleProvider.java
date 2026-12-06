@@ -34,8 +34,9 @@ public class RemoteModuleProvider implements IModuleProvider{
         try {
             return localProvider.getModules();
         }catch (Exception e){
+            // 兜底只记日志：再次调用同一个可能抛异常的方法会直接把异常抛给上层
             FPAHook.log0("RemoteService", Log.getStackTraceString(e));
-            return localProvider.getModules();
+            return new ArrayList<>();
         }
     }
 
