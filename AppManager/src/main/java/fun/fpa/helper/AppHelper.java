@@ -152,11 +152,16 @@ public class AppHelper {
         // 同样改为 try-with-resources，异常路径也不留悬挂句柄
         try (ZipFile zf = new ZipFile(appInfo.apkPath)) {
             ModuleAppInfo info = null;
+            // 只有 java_init.list 没有 module.prop 的新式模块也要能识别出来，
+            // 否则独立模式「选择内置模块」列表里根本看不到它
+            boolean hasJavaInit = zf.getEntry("META-INF/xposed/java_init.list") != null;
             ZipEntry ze = zf.getEntry("META-INF/xposed/module.prop");
-            if (ze != null){
+            if (ze != null || hasJavaInit){
                 Properties properties = new Properties();
-                try (InputStream is = zf.getInputStream(ze)) {
-                    properties.load(is);
+                if (ze != null) {
+                    try (InputStream is = zf.getInputStream(ze)) {
+                        properties.load(is);
+                    }
                 }
                 info = new ModuleAppInfo();
                 info.modern_min_api_ver = parseInt(properties.getProperty("minApiVersion"));
@@ -165,7 +170,11 @@ public class AppHelper {
                         (info.modern_min_api_ver < 100 || info.modern_min_api_ver > info.modern_target_api_ver)) {
                     info.modern_min_api_ver = info.modern_target_api_ver;
                 }
-                info.is_modern_module = true;
+                // 有 java_init.list 就是新式模块，即使 module.prop 没写版本号也不能当老式模块处理
+                if (hasJavaInit && info.modern_min_api_ver < 100) {
+                    info.modern_min_api_ver = 100;
+                }
+                info.is_modern_module = info.modern_min_api_ver >= 100;
                 info.api_ver = info.modern_min_api_ver;
                 info.desc = appInfo.desc;
                 info.apkPath = appInfo.apkPath;
@@ -180,7 +189,7 @@ public class AppHelper {
                 if (info == null) {
                     info = new ModuleAppInfo();
                 }
-                info.is_modern_module = info.modern_min_api_ver > 0;
+                info.is_modern_module = info.modern_min_api_ver >= 100;
                 info.desc = applicationInfo.metaData.getString("xposeddescription");
                 info.apkPath = appInfo.apkPath;
                 info.api_ver = minApiVersion;
