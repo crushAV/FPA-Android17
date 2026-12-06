@@ -7,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -26,6 +27,8 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -66,6 +69,8 @@ import rikka.shizuku.Shizuku;
 public class MainActivity extends AppCompatActivity {
     private ActivityMainBinding binding;
     private PatchedAppAdapter appAdapter;
+    private ProgressDialog loadingDialog;
+    private volatile boolean reloadingApps;
     TextView tv_shizuku_status;
 
     private final ServiceConnection shizukuServiceConnection = new ServiceConnection() {
@@ -137,6 +142,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         binding.appList.setLayoutManager(new LinearLayoutManager(this));
+        binding.appList.setHasFixedSize(true);
         binding.appList.setAdapter(appAdapter);
         updateShizukuStatus(false);
         tv_shizuku_status.setOnClickListener(v -> onShizukuStatusBadgeClick());
@@ -146,14 +152,17 @@ public class MainActivity extends AppCompatActivity {
         binding.headPanel.setOnClickListener(v -> callOnAppListChanged());
 
 
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        );
+        // Android 15（targetSdk 35）起系统强制边到边，setStatusBarColor / setNavigationBarColor
+        // 与 setSystemUiVisibility 全部失效，本机 targetSdk 37 更是如此。
+        // 这里改为监听 WindowInsets，用状态栏 / 导航栏 / 刘海的实际高度给根布局补 padding，
+        // 否则内容会钻到状态栏和手势条下面。
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(binding.getRoot());
 
         binding.btnAdd.setOnClickListener(v -> {
             new MaterialAlertDialogBuilder(this)
@@ -166,12 +175,14 @@ public class MainActivity extends AppCompatActivity {
                                 try {
                                     String cachePath = getCacheDir().getAbsolutePath() + "/cached_.apk";
                                     FileUtils.delete(new File(cachePath));
-                                    try (InputStream ins = getContentResolver().openInputStream(file.getUri());
+                                    InputStream selected = getContentResolver().openInputStream(file.getUri());
+                                    if (selected == null) {
+                                        Toast.makeText(this, "无法读取所选文件", Toast.LENGTH_SHORT).show();
+                                        return;
+                                    }
+                                    try (InputStream ins = selected;
                                          OutputStream out = new FileOutputStream(cachePath)) {
-                                        if (ins == null) {
-                                            return;
-                                        }
-                                    DataUtils.copyStream(ins, out);
+                                        DataUtils.copyStream(ins, out);
                                     }
 
                                     Patcher_PrePatch.doProcess(this, cachePath, null, false);
@@ -501,11 +512,17 @@ public class MainActivity extends AppCompatActivity {
      * 重新扫描并渲染已处理应用列表，同时补齐作用域与长按操作入口。
      */
     private void reloadPatchedAppList(){
+        // 频繁点击头部/返回前台时会并发触发多次全量扫描，这里做单次执行保护
+        if (reloadingApps || isFinishing() || isDestroyed()) {
+            return;
+        }
+        reloadingApps = true;
         ProgressDialog pd = new ProgressDialog(this);
         pd.setMessage(getString(R.string.main_loading_app_list));
         pd.setTitle(getString(R.string.dialog_please_wait));
         pd.setCancelable(false);
         pd.show();
+        loadingDialog = pd;
 
         new Thread(()->{
             var provider = IAppInfoProvider.checkAndGetProvider(this);
@@ -531,13 +548,44 @@ public class MainActivity extends AppCompatActivity {
             }
 
             runOnUiThread(()->{
-                appAdapter.submit(items);
-                boolean empty = items.isEmpty();
-                binding.emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
-                binding.appList.setVisibility(empty ? View.GONE : View.VISIBLE);
-                pd.dismiss();
+                try {
+                    // Activity 已销毁时直接丢弃结果，避免 BadTokenException / WindowLeaked
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    appAdapter.submit(items);
+                    boolean empty = items.isEmpty();
+                    binding.emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
+                    binding.appList.setVisibility(empty ? View.GONE : View.VISIBLE);
+                } finally {
+                    reloadingApps = false;
+                    if (pd.isShowing()) {
+                        pd.dismiss();
+                    }
+                    if (loadingDialog == pd) {
+                        loadingDialog = null;
+                    }
+                }
             });
-        }).start();
+        }, "fpa-app-list").start();
+    }
+
+    /**
+     * 页面销毁时收尾：关闭可能残留的加载弹窗，并断开静态回调对 Activity 的引用。
+     */
+    @Override
+    protected void onDestroy() {
+        if (loadingDialog != null) {
+            if (loadingDialog.isShowing()) {
+                loadingDialog.dismiss();
+            }
+            loadingDialog = null;
+        }
+        reloadingApps = false;
+        if (onAppListChanged != null) {
+            onAppListChanged = null;
+        }
+        super.onDestroy();
     }
 
     /**

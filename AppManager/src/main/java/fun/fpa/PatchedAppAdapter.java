@@ -61,6 +61,9 @@ final class PatchedAppAdapter extends RecyclerView.Adapter<PatchedAppAdapter.Ite
 
     PatchedAppAdapter(Listener listener) {
         this.listener = listener;
+        // 用包名做稳定 ID：列表刷新时 RecyclerView 能认出「还是原来那一条」，
+        // 减少整表重建引起的闪烁和重复绑定
+        setHasStableIds(true);
     }
 
     /**
@@ -79,34 +82,51 @@ final class PatchedAppAdapter extends RecyclerView.Adapter<PatchedAppAdapter.Ite
         return items.size();
     }
 
+    @Override
+    public long getItemId(int position) {
+        return items.get(position).packageName.hashCode();
+    }
+
     @NonNull
     @Override
     public ItemViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         ApplistItemBinding binding = ApplistItemBinding.inflate(
                 LayoutInflater.from(parent.getContext()), parent, false);
-        return new ItemViewHolder(binding);
+        return new ItemViewHolder(binding, listener);
     }
 
     @Override
     public void onBindViewHolder(@NonNull ItemViewHolder holder, int position) {
-        holder.bind(items.get(position), listener);
+        holder.bind(items.get(position));
     }
 
     static final class ItemViewHolder extends RecyclerView.ViewHolder {
         private final ApplistItemBinding binding;
+        private Item boundItem;
 
-        ItemViewHolder(ApplistItemBinding binding) {
+        // 点击回调只注册一次，绑定阶段不再重复创建 lambda
+        ItemViewHolder(ApplistItemBinding binding, Listener listener) {
             super(binding.getRoot());
             this.binding = binding;
+            binding.getRoot().setOnClickListener(v -> {
+                if (boundItem != null) {
+                    listener.onItemClick(boundItem);
+                }
+            });
+            binding.getRoot().setOnLongClickListener(v -> {
+                if (boundItem != null) {
+                    return listener.onItemLongClick(boundItem);
+                }
+                return false;
+            });
         }
 
-        void bind(Item item, Listener listener) {
+        void bind(Item item) {
+            boundItem = item;
             binding.appitemIcon.setImageDrawable(item.icon);
             binding.appitemName.setText(item.title);
             binding.appitemVersion.setText(item.version);
             binding.appitemPkgname.setText(item.packageName);
-            binding.getRoot().setOnClickListener(v -> listener.onItemClick(item));
-            binding.getRoot().setOnLongClickListener(v -> listener.onItemLongClick(item));
         }
     }
 }
