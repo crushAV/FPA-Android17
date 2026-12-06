@@ -70,8 +70,13 @@ public class FPAInit {
             new File(AppEnv.baseApp.dataDir + "/cache/android_id/").mkdirs();
 
             performFPAConfig();
+            FPAHook.log0(TAG, "config ready, standalone=" + AppEnv.standalone
+                    + ", engine=" + AppEnv.sign_bypass_engine
+                    + ", type=" + AppEnv.sign_bypass_type);
             initHookCore();
+            FPAHook.log0(TAG, "hook core ready");
             preDeopt();
+            FPAHook.log0(TAG, "pre-deopt done");
 
             if (AppEnv.dynamicMode && AppEnv.packageName.equals(AppEnv.processName)){
                 try {
@@ -350,10 +355,12 @@ public class FPAInit {
      * 提取并加载核心 native 库，同时将相关 ClassLoader 标记为可信。
      */
     private static void loadFPALib() throws Exception {
+        FPAHook.log0(TAG, "loading core.so, standalone=" + AppEnv.standalone);
         String path = FPAHelper.extractSo("core.so");
 
         System.load(path);
         new File(path).delete();
+        FPAHook.log0(TAG, "core.so loaded");
 
         FPAHelper.setClassLoaderTrusted(FPAInit.class.getClassLoader());
         FPAHelper.setClassLoaderTrusted(AppEnv.hook_core_cl);
