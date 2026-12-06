@@ -26,6 +26,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -35,6 +36,7 @@ import dalvik.system.BaseDexClassLoader;
 import dalvik.system.InMemoryDexClassLoader;
 import fpa.core.module.ModuleLoader;
 import fpa.core.module.RemoteModule;
+import fpa.core.module.EmbeddedModuleProvider;
 import fpa.core.module.RemoteModuleProvider;
 import fpa.core.remote.RemoteAccessBridge;
 import fpa.core.signbypass.SignBypass;
@@ -412,6 +414,7 @@ public class FPAInit {
             AppEnv.read_version_code = json.optLong("real_version_code", -1);
             AppEnv.fp = json.optBoolean("fp");
             AppEnv.sign_bypass_enhance = json.optBoolean("bypass_sign_enhance", false);
+            AppEnv.standalone = json.optBoolean("standalone", false);
             AppEnv.buildNonce = json.optString("build_nonce", "");
 
             if (AppEnv.sign_bypass_type > 0){
@@ -533,7 +536,15 @@ public class FPAInit {
      */
     @SuppressLint("BlockedPrivateApi")
     private static void initModules() throws Exception {
-        AppEnv.modules = new RemoteModuleProvider(AppEnv.appContext).getModules();
+        // 内置模块优先；独立模式下不再回落到管理器的外部作用域文件。
+        List<RemoteModule> embeddedModules = new EmbeddedModuleProvider(AppEnv.appContext).getModules();
+        if (!embeddedModules.isEmpty()) {
+            AppEnv.modules = embeddedModules;
+        } else if (AppEnv.standalone) {
+            AppEnv.modules = new ArrayList<>();
+        } else {
+            AppEnv.modules = new RemoteModuleProvider(AppEnv.appContext).getModules();
+        }
         boolean moduleChange = false;
         for (RemoteModule remoteModule : AppEnv.modules) {
             if (new File(remoteModule.apkPath).exists()){
