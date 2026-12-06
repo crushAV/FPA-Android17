@@ -36,26 +36,25 @@ public class AppHelper {
      * 检查 APK 是否包含 FPA 补丁配置，并返回解析后的补丁信息。
      */
     public static PatchAppInfo checkApkIsPatched(String apkPath){
-        try {
-            ZipFile zf = new ZipFile(apkPath);
+        // try-with-resources：原来手动 close，解析中途抛异常时 ZipFile 不会被关闭，
+        // 每次刷新列表都会泄漏一个文件描述符，装的应用多了迟早 EMFILE
+        try (ZipFile zf = new ZipFile(apkPath)) {
             ZipEntry ze = zf.getEntry("fpa/config.json");
             if (ze == null){
-                zf.close();
                 return null;
             }
-            InputStream is = zf.getInputStream(ze);
-            String s = new String(DataUtils.readAllBytes(is));
-            is.close();
-            zf.close();
+            byte[] raw;
+            try (InputStream is = zf.getInputStream(ze)) {
+                raw = DataUtils.readAllBytes(is);
+            }
             PatchAppInfo info = new PatchAppInfo();
-            JSONObject json = new JSONObject(s);
+            JSONObject json = new JSONObject(new String(raw));
             info.core_type = json.getInt("hook_core");
             info.vercode = json.getLong("ver");
             return info;
         }catch (Exception e){
             return null;
         }
-
     }
 
 
@@ -150,15 +149,15 @@ public class AppHelper {
      * 解析应用 APK 与元数据，判断其是否为可识别的 Xposed 模块。
      */
     public static ModuleAppInfo checkIsXposedModule(IAppInfoProvider.AppInfo appInfo){
-        try {
+        // 同样改为 try-with-resources，异常路径也不留悬挂句柄
+        try (ZipFile zf = new ZipFile(appInfo.apkPath)) {
             ModuleAppInfo info = null;
-            ZipFile zf = new ZipFile(appInfo.apkPath);
             ZipEntry ze = zf.getEntry("META-INF/xposed/module.prop");
             if (ze != null){
-                InputStream is = zf.getInputStream(ze);
-
                 Properties properties = new Properties();
-                properties.load(is);
+                try (InputStream is = zf.getInputStream(ze)) {
+                    properties.load(is);
+                }
                 info = new ModuleAppInfo();
                 info.modern_min_api_ver = parseInt(properties.getProperty("minApiVersion"));
                 info.modern_target_api_ver = parseInt(properties.getProperty("targetApiVersion"));
@@ -171,11 +170,7 @@ public class AppHelper {
                 info.desc = appInfo.desc;
                 info.apkPath = appInfo.apkPath;
                 info.packageName = appInfo.packageName;
-
-                is.close();
             }
-            zf.close();
-
 
             PackageManager pm = FPAApp.appContext.getPackageManager();
             var applicationInfo = pm.getApplicationInfo(appInfo.packageName, PackageManager.GET_META_DATA);
