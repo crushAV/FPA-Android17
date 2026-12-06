@@ -21,6 +21,20 @@ public class PMAppProvider extends IAppInfoProvider{
     private static final String TAG = "PMAppProvider";
 
     /**
+     * 应用图标缓存。
+     *
+     * loadIcon() 每次都会重新解析资源、生成新的 Drawable，主列表和选择对话框里
+     * 逐项调用时开销不小；这里按包名缓存最近用到的图标，命中就直接复用。
+     */
+    private static final android.util.LruCache<String, Drawable> ICON_CACHE =
+            new android.util.LruCache<String, Drawable>(64) {
+                @Override
+                protected int sizeOf(String key, Drawable value) {
+                    return 1;
+                }
+            };
+
+    /**
      * 查询AllAppInfo相关信息。
      */
     @Override
@@ -137,12 +151,20 @@ public class PMAppProvider extends IAppInfoProvider{
      */
     @Override
     public Drawable getAppIconByPackageName(String packageName) {
+        Drawable cached = ICON_CACHE.get(packageName);
+        if (cached != null) {
+            return cached;
+        }
         try {
             PackageManager manager = mContext.getPackageManager();
             PackageInfo info = manager.getPackageInfo(packageName, 0);
-            return info.applicationInfo.loadIcon(manager);
+            Drawable icon = info.applicationInfo.loadIcon(manager);
+            if (icon != null) {
+                ICON_CACHE.put(packageName, icon);
+            }
+            return icon;
         }catch (Exception e){
-            e.printStackTrace();
+            Log.w(TAG, "load icon failed: " + packageName, e);
         }
         return null;
     }

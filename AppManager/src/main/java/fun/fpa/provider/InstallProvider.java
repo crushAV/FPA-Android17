@@ -30,9 +30,19 @@ public class InstallProvider  extends Service {
 
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -123);
         if (status == -1){
-            Intent confirmationIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-            Context context = mContext != null ? mContext : getApplicationContext();
-            context.startActivity(confirmationIntent);
+            // Android 13 起无类型的 getParcelableExtra 已废弃，且类型不匹配时返回 null；
+            // 这里按 API 分流取 Intent，并对 null 做保护，避免 startActivity(null) 直接崩
+            Intent confirmationIntent;
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                confirmationIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+            } else {
+                confirmationIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            }
+            if (confirmationIntent != null) {
+                Context context = mContext != null ? mContext : getApplicationContext();
+                confirmationIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(confirmationIntent);
+            }
         }else if (status == 0){
             FPAApp.toast("安装成功");
         }else if (status == 1){
