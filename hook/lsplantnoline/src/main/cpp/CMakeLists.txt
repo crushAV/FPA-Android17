@@ -4,6 +4,10 @@ find_program(CCACHE ccache)
 
 set(CMAKE_CXX_STANDARD 23)
 
+if (NOT DEFINED DEBUG_SYMBOLS_PATH)
+    set(DEBUG_SYMBOLS_PATH ${CMAKE_BINARY_DIR}/symbols)
+endif()
+
 macro(SET_OPTION option value)
     set(${option} ${value} CACHE INTERNAL "" FORCE)
 endmacro()
@@ -72,9 +76,6 @@ if (DEFINED FPA_ART_HOOK_MAX_SDK)
     target_compile_definitions(${PROJECT_NAME}_static PRIVATE FPA_ART_HOOK_MAX_SDK=${FPA_ART_HOOK_MAX_SDK})
 endif()
 
-if (NOT DEFINED DEBUG_SYMBOLS_PATH)
-    set(DEBUG_SYMBOLS_PATH ${CMAKE_BINARY_DIR}/symbols)
-endif()
 
 target_link_libraries(${PROJECT_NAME}_static PRIVATE dex_builder_static)
 target_link_libraries(${PROJECT_NAME}_static PUBLIC log xz_static)
