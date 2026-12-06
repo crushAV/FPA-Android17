@@ -2,6 +2,28 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.6] - 2026-12-06
+
+Patch 配置新增「独立模式」与「内置模块」。
+
+### 独立模式（不依赖 FPA 管理器）
+
+- 补丁页新增开关：开启后补丁应用不再读取管理器的外部作用域文件（`/sdcard/Android/media/<包名>/*.scope`），运行期直接用包内配置
+- 不选任何模块也能生成补丁，生成的就是「无模块、可独立运行」的补丁包
+- `fpa/config.json` 新增 `standalone` 字段，运行期由 `AppEnv.standalone` 承载
+
+### 内置模块
+
+- 新增「选择内置模块」按钮 + 摘要行（默认文案「未选择内置模块」），多选列出设备上已安装的 Xposed 模块
+- 选中的模块在补丁时写进产物：`fpa/modules/<包名>.apk` + 清单 `fpa/modules.json`
+- 运行期新增 `EmbeddedModuleProvider`：从补丁包自身解包模块到 `files/fpa_modules/` 再交给 `ModuleLoader`，dex 不从 zip 里直接加载
+- 模块加载优先级：包内内置模块 → 管理器作用域（独立模式下不回落到管理器）
+
+### 顺带修的 bug
+
+- `RemoteModuleProvider.getModules()` 的 catch 分支会再次调用同一个可能抛异常的方法，异常会直穿到上层；改为记日志后返回空列表
+- 模块选择改成后台线程一次性扫描，避免在 UI 线程反复打开 APK 解析 `module.prop`
+
 ## [4.5] - 2026-12-06
 
 修复 CI 产物不可安装的问题，并把构建流程提速。
