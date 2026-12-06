@@ -1,6 +1,8 @@
 name: Build APK
 
-# 推送到 main 或手动触发：产出唯一一个可安装的 release APK（release/~FPAApp-unsigned.Apk）
+# 推送到 main 或手动触发：产出一个可直接安装的已签名 release APK
+# 签名用仓库内的官方 FPA 证书（gradle/builtin-signatures/fpa_app_signing.p12，alias=fpa），
+# 与官方 FPA 同证书，可直接覆盖安装。
 on:
   workflow_dispatch:
   push:
@@ -19,6 +21,9 @@ env:
   NDK_VERSION: "28.2.13676358"
   CMAKE_VERSION: "4.1.2"
   API_PLATFORM: "android-37.0"
+  KEYSTORE: gradle/builtin-signatures/fpa_app_signing.p12
+  KEY_ALIAS: fpa
+  KEY_PASSWORD: "12345678"
 
 jobs:
   build:
@@ -93,21 +98,22 @@ jobs:
           restore-keys: |
             cxx-${{ runner.os }}-
 
-      - name: Create default keystore
-        # gradle/fpa_default.p12 被 .gitignore 的 *.p12 忽略，干净克隆里不存在，
-        # 但 fpa-packaging.gradle 会硬编码读取它（alias=fpa / pass=12345678）。
+      - name: Prepare keystore
+        # 打包脚本默认会读 gradle/fpa_default.p12；这里用仓库内官方证书垫一份，
+        # 保证任何走默认路径的读取都不会因文件缺失而失败。
         run: |
-          keytool -genkeypair -storetype PKCS12 \
-            -keystore gradle/fpa_default.p12 \
-            -storepass 12345678 -keypass 12345678 \
-            -alias fpa -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=FPA, OU=debug, O=FunProject, L=Guangzhou, C=CN"
+          test -f "$KEYSTORE" || { echo "缺少签名文件 $KEYSTORE"; exit 1; }
+          cp "$KEYSTORE" gradle/fpa_default.p12
+          keytool -list -keystore "$KEYSTORE" -storepass "$KEY_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
 
-      - name: Build release APK
+      - name: Build signed release APK
         run: |
           ./gradlew --no-daemon --build-cache --parallel \
-            packageFpaReleaseUnsigned \
+            packageFpaRelease \
             -x lint -x lintVitalRelease -x test \
+            -PfpaKeystore="$KEYSTORE" \
+            -PfpaKeyAlias="$KEY_ALIAS" \
+            -PfpaKeyPassword="$KEY_PASSWORD" \
             -PfpaD8="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/d8.jar" \
             -PfpaAndroidJar="$ANDROID_SDK_ROOT/platforms/$API_PLATFORM/android.jar" \
             -PfpaZipalign="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/zipalign" \
@@ -115,15 +121,20 @@ jobs:
 
       - name: Verify APK
         run: |
-          APK="release/~FPAApp-unsigned.Apk"
+          APK="release/~FPAApp.Apk"
+          test -f "$APK" || { echo "没有产出签名包"; exit 1; }
           ls -lh "$APK"
           "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
+          java -jar "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/apksigner.jar" verify --verbose "$APK"
+          java -jar "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/apksigner.jar" verify --print-certs "$APK" \
+            | tee /tmp/certs.txt
+          grep -q "cbb0937e" /tmp/certs.txt || { echo "签名证书与官方 FPA 不一致"; exit 1; }
           unzip -l "$APK" | grep -E 'assets/(fpa_app|lspatch_app)\.jks'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FPA-release-apk
-          path: release/~FPAApp-unsigned.Apk
+          name: FPA-release-signed-apk
+          path: release/~FPAApp.Apk
           if-no-files-found: error
           retention-days: 14
