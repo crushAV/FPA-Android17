@@ -2,6 +2,18 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.5] - 2026-12-06
+
+修复 CI 产物不可安装的问题，并把构建流程提速。
+
+### 构建与发布
+
+- `build.yml` 由 `packageFpaReleaseUnsigned` 改为 `packageFpaRelease`：此前只产出未签名 APK，下载后安装会报「解析失败 / 未签名」，现在直接用仓库内官方证书签名，产物可安装、可覆盖官方版本
+- 新增 `gradle/builtin-signatures/fpa_app_signing.p12`（PKCS12，alias `fpa` / 口令 `12345678`，证书 `cbb0937e…`），`.gitignore` 增加 `!gradle/builtin-signatures/*.p12`
+- `Verify APK` 改为硬校验：16KB 对齐、`apksigner verify`、证书指纹必须为 `cbb0937e…`、assets 内两个内置签名齐全
+- 只产一个 release 包（去掉 debug 变体），artifact 名 `FPA-release-signed-apk`
+- 加速：`org.gradle.parallel` / `org.gradle.caching` 开启，CI 增加 Gradle、Android SDK、CMake 三层缓存与并发取消同分支旧构建；单次构建由 5m09s 降到 3m20s
+
 ## [4.4] - 2026-12-06
 
 把内置签名换成官方材料，并让 APK 用官方证书签名。
