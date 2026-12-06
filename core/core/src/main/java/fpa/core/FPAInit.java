@@ -88,7 +88,9 @@ public class FPAInit {
                 loadFPALib();
             }
 
-            if (AppEnv.appContext != null) {
+            // 独立模式：补丁包脱离管理器运行，启动期完全不碰 fun.fpa 的 ContentProvider，
+            // 避免设备上没装管理器时在这里卡住或抛异常。
+            if (AppEnv.appContext != null && !AppEnv.standalone) {
                 RemoteAccessBridge.initialize(AppEnv.appContext);
             }
 
@@ -489,7 +491,8 @@ public class FPAInit {
      * 刷新模块作用域缓存文件，确保后续模块加载使用最新路径。
      */
     private static void refreshScopeModulePaths() {
-        if (AppEnv.appContext == null) {
+        if (AppEnv.appContext == null || AppEnv.standalone) {
+            // 独立模式只认包内模块，外部作用域文件既读不到也不该读
             return;
         }
         try {
@@ -536,26 +539,39 @@ public class FPAInit {
      */
     @SuppressLint("BlockedPrivateApi")
     private static void initModules() throws Exception {
-        // 内置模块优先；独立模式下不再回落到管理器的外部作用域文件。
-        List<RemoteModule> embeddedModules = new EmbeddedModuleProvider(AppEnv.appContext).getModules();
-        if (!embeddedModules.isEmpty()) {
-            AppEnv.modules = embeddedModules;
-        } else if (AppEnv.standalone) {
-            AppEnv.modules = new ArrayList<>();
+        List<RemoteModule> embedded = new EmbeddedModuleProvider(AppEnv.appContext).getModules();
+        if (AppEnv.standalone) {
+            // 独立模式：只认补丁包里带的模块，读不到就当作无模块启动。
+            AppEnv.modules = embedded;
         } else {
-            AppEnv.modules = new RemoteModuleProvider(AppEnv.appContext).getModules();
+            // 管理器模式：管理器里勾的模块优先，一个都没有才回落到包内自带的。
+            List<RemoteModule> managed = new RemoteModuleProvider(AppEnv.appContext).getModules();
+            AppEnv.modules = managed.isEmpty() ? embedded : managed;
         }
-        boolean moduleChange = false;
+        boolean missing = false;
         for (RemoteModule remoteModule : AppEnv.modules) {
-            if (new File(remoteModule.apkPath).exists()){
+            if (!new File(remoteModule.apkPath).exists()) {
+                missing = true;
+                continue;
+            }
+            try {
                 ModuleLoader.loadModule(remoteModule);
-            }else {
-                moduleChange = true;
+            } catch (Throwable throwable) {
+                // 单个模块加载失败不能连坐：它坏了别的模块还要用，应用也得能起来。
+                FPAHook.log0(TAG, "load module failed: " + remoteModule.packageName + "\n"
+                        + Log.getStackTraceString(throwable));
             }
         }
-        if (moduleChange){
+        if (missing) {
+            final boolean standalone = AppEnv.standalone;
             new Handler(Looper.getMainLooper()).post(() -> {
-                Toast.makeText(AppEnv.appContext, "部分模块apk路径已变更,请保持FPA后台以更新模块apk路径", Toast.LENGTH_LONG).show();
+                if (AppEnv.appContext == null) {
+                    return;
+                }
+                Toast.makeText(AppEnv.appContext, standalone
+                                ? "内置模块文件缺失，请重新 Patch"
+                                : "部分模块apk路径已变更,请保持FPA后台以更新模块apk路径",
+                        Toast.LENGTH_LONG).show();
             });
         }
 
