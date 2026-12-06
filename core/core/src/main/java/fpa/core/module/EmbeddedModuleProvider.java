@@ -97,8 +97,33 @@ public class EmbeddedModuleProvider implements IModuleProvider {
         return modules;
     }
 
+    /** 记录已解包文件的 CRC，避免每次都算一遍整个 APK。 */
+    private static final java.util.Map<String, Long> CRC_CACHE = new java.util.HashMap<>();
+
+    private static long cachedCrc(File file) {
+        String key = file.getAbsolutePath() + "@" + file.length() + "@" + file.lastModified();
+        Long cached = CRC_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        long crc = -1;
+        java.util.zip.CRC32 crc32 = new java.util.zip.CRC32();
+        byte[] buffer = new byte[8192];
+        try (InputStream inputStream = new java.io.FileInputStream(file)) {
+            int read;
+            while ((read = inputStream.read(buffer)) > 0) {
+                crc32.update(buffer, 0, read);
+            }
+            crc = crc32.getValue();
+            CRC_CACHE.put(key, crc);
+        } catch (Throwable throwable) {
+            return -1;
+        }
+        return crc;
+    }
+
     /**
-     * 把模块解包到应用私有目录；大小没变就复用上次解出来的文件。
+     * 把模块解包到应用私有目录；大小和 CRC 都没变就复用上次解出来的文件。
      */
     private File extractModule(ZipFile zipFile, String entryName, String packageName) {
         try {
@@ -117,7 +142,9 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                 return null;
             }
             File target = new File(dir, packageName + ".apk");
-            if (target.isFile() && entry.getSize() >= 0 && target.length() == entry.getSize()) {
+            // 只看大小会复用同名旧模块（模块换版本但体积恰好相同），大小 + CRC 一起校验。
+            if (target.isFile() && entry.getSize() >= 0 && target.length() == entry.getSize()
+                    && cachedCrc(target) == entry.getCrc()) {
                 return target;
             }
             File tmp = new File(dir, packageName + ".apk.tmp");
