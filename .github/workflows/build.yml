@@ -1,0 +1,10 @@
+名称: 构建APK
+关于:
+推:
+分支: [ 主要内容 ]
+workflow_dispatch:  # 支持手动触发
+就业:
+建造:
+继续: ubuntu-latest
+步骤:
+- 用途: 操作/checkout@v4
