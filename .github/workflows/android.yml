@@ -1,9 +1,9 @@
 name: Android CI
 
 # 提交/PR 时做一次全模块编译体检（不打包、不签名）
+# 只在 PR 上做全模块编译体检；main 的 push 已由 build.yml 完整构建并打包，
+# 两边都跑等于每次提交白烧一份 4 分钟的 runner
 on:
-  push:
-    branches: [ main ]
   pull_request:
     branches: [ main ]
 
