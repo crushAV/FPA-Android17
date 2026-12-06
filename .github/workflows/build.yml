@@ -1,6 +1,6 @@
 name: Build APK
 
-# 手动触发或推送到 main 时，产出可安装的 FPA APK（release/*.Apk）
+# 推送到 main 或手动触发：产出唯一一个可安装的 release APK（release/~FPAApp-unsigned.Apk）
 on:
   workflow_dispatch:
   push:
@@ -8,10 +8,22 @@ on:
     paths-ignore:
       - '**.md'
 
+# 同一分支新提交直接取消上一次构建，避免排队白跑
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  BUILD_TOOLS: "36.0.0"
+  NDK_VERSION: "28.2.13676358"
+  CMAKE_VERSION: "4.1.2"
+  API_PLATFORM: "android-37.0"
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -22,30 +34,68 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
 
-      # runner 自带 Android SDK，直接调 cmdline-tools 里的 sdkmanager，
-      # 不用 android-actions/setup-android（Node20 被强制跑在 Node24 上会崩）
+      # 缓存 ~/.gradle（依赖 + wrapper + 本地构建缓存），热点命中可省 2-3 分钟
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.gradle/notifications
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'build-logic/**') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # 缓存 NDK / CMake / platform / build-tools，避免每次现下 1GB+
+      - name: Cache Android SDK components
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.NDK_VERSION }}
+            ${{ env.ANDROID_SDK_ROOT }}/cmake/${{ env.CMAKE_VERSION }}
+            ${{ env.ANDROID_SDK_ROOT }}/platforms/${{ env.API_PLATFORM }}
+            ${{ env.ANDROID_SDK_ROOT }}/build-tools/${{ env.BUILD_TOOLS }}
+          key: android-sdk-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ env.CMAKE_VERSION }}-${{ env.API_PLATFORM }}
+
+      # runner 自带 SDK，直接调 sdkmanager；已装过的组件跳过，不重复下载
       - name: Install SDK components
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install \
-            "platforms;android-37.0" \
-            "build-tools;36.0.0" \
-            "ndk;28.2.13676358" \
-            "cmake;4.1.2"
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          WANT=()
+          [ -d "$ANDROID_SDK_ROOT/platforms/$API_PLATFORM" ] || WANT+=("platforms;$API_PLATFORM")
+          [ -d "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS" ] || WANT+=("build-tools;$BUILD_TOOLS")
+          [ -d "$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" ] || WANT+=("ndk;$NDK_VERSION")
+          [ -d "$ANDROID_SDK_ROOT/cmake/$CMAKE_VERSION" ] || WANT+=("cmake;$CMAKE_VERSION")
+          if [ ${#WANT[@]} -gt 0 ]; then
+            echo "需要安装: ${WANT[*]}"
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" --install "${WANT[@]}"
+          else
+            echo "SDK 组件已全部就绪，跳过安装"
+          fi
 
       - name: Point Gradle at the SDK
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Create default debug keystore
-        # gradle/fpa_default.p12 被 .gitignore 的 *.p12 忽略，干净克隆里并不存在，
+      # 缓存 CMake/ninja 中间产物：C++ 源码没变时直接跳过 dobby/lsplant 重编
+      - name: Restore native build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            hook/lsplant/.cxx
+            hook/lsplantnoline/.cxx
+            hook/pine/.cxx
+          key: cxx-${{ runner.os }}-${{ hashFiles('hook/**/*.cpp', 'hook/**/*.cc', 'hook/**/*.h', 'hook/**/*.hpp', 'hook/**/CMakeLists.txt') }}
+          restore-keys: |
+            cxx-${{ runner.os }}-
+
+      - name: Create default keystore
+        # gradle/fpa_default.p12 被 .gitignore 的 *.p12 忽略，干净克隆里不存在，
         # 但 fpa-packaging.gradle 会硬编码读取它（alias=fpa / pass=12345678）。
-        # 这里按同样的参数现场生成一份，避免配置阶段直接失败。
         run: |
           keytool -genkeypair -storetype PKCS12 \
             -keystore gradle/fpa_default.p12 \
@@ -53,32 +103,27 @@ jobs:
             -alias fpa -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=FPA, OU=debug, O=FunProject, L=Guangzhou, C=CN"
 
-      - name: Build unsigned APK
+      - name: Build release APK
         run: |
-          ./gradlew --no-daemon packageFpaReleaseUnsigned \
-            -PfpaD8="$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" \
-            -PfpaAndroidJar="$ANDROID_HOME/platforms/android-37.0/android.jar" \
-            -PfpaZipalign="$ANDROID_HOME/build-tools/36.0.0/zipalign" \
-            -PfpaApksigner="$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar"
+          ./gradlew --no-daemon --build-cache --parallel \
+            packageFpaReleaseUnsigned \
+            -x lint -x lintVitalRelease -x test \
+            -PfpaD8="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/d8.jar" \
+            -PfpaAndroidJar="$ANDROID_SDK_ROOT/platforms/$API_PLATFORM/android.jar" \
+            -PfpaZipalign="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/zipalign" \
+            -PfpaApksigner="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/lib/apksigner.jar"
 
-      # 需要签名版时打开这一段，并在仓库 Secrets 里配置
-      # FPA_KEYSTORE_B64 / FPA_KEY_ALIAS / FPA_KEY_PASSWORD
-      # - name: Build signed APK
-      #   run: |
-      #     echo "${{ secrets.FPA_KEYSTORE_B64 }}" | base64 -d > fpa.jks
-      #     ./gradlew --no-daemon packageFpaRelease \
-      #       -PfpaKeystore=fpa.jks \
-      #       -PfpaKeyAlias="${{ secrets.FPA_KEY_ALIAS }}" \
-      #       -PfpaKeyPassword="${{ secrets.FPA_KEY_PASSWORD }}" \
-      #       -PfpaD8="$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" \
-      #       -PfpaAndroidJar="$ANDROID_HOME/platforms/android-37.0/android.jar" \
-      #       -PfpaZipalign="$ANDROID_HOME/build-tools/36.0.0/zipalign" \
-      #       -PfpaApksigner="$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar"
+      - name: Verify APK
+        run: |
+          APK="release/~FPAApp-unsigned.Apk"
+          ls -lh "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
+          unzip -l "$APK" | grep -E 'assets/(fpa_app|lspatch_app)\.jks'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FPA-unsigned-apk
-          path: release/*.Apk
+          name: FPA-release-apk
+          path: release/~FPAApp-unsigned.Apk
           if-no-files-found: error
           retention-days: 14
