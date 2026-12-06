@@ -2,6 +2,20 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.7] - 2026-12-06
+
+修独立模式仍然依赖 FPA 管理器、换机黑屏进不去的问题。
+
+### 独立模式真正脱离管理器
+
+- 运行期启动不再尝试连接 `fun.fpa` 的 `FrameworkBridge` ContentProvider（`RemoteAccessBridge.initialize` 在独立模式下直接跳过）
+- 不再读取管理器写的外部作用域文件（`refreshScopeModulePaths` 在独立模式下跳过）
+- 补丁时独立模式不再往目标清单塞 `<queries><package name="fun.fpa"/>`，产物不会暴露框架关系
+
+### 黑屏兜底
+
+- `AppStubLoader.load()` 失败原本抛 `ExceptionInInitializerError`，会把 Application 创建直接打死 → 黑屏；改为记日志后降级启动，补丁不生效但应用能正常打开，日志写到 `/sdcard/Android/media/<包名>/.logs/_framework/logs.log`
+
 ## [4.6] - 2026-12-06
 
 Patch 配置新增「独立模式」与「内置模块」。
