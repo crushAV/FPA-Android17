@@ -1,7 +1,19 @@
 # FPA
+
+[![Latest Release](https://img.shields.io/github/v/release/crushAV/FPA-Android17?label=release&color=2ea44f)](https://github.com/crushAV/FPA-Android17/releases/latest)
+[![Download APK](https://img.shields.io/badge/download-APK-2ea44f)](https://github.com/crushAV/FPA-Android17/releases/latest)
+[![Android](https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?logo=android&logoColor=white)](#)
+[![Build APK](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml/badge.svg)](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml)
+
  FPA 免root xposed框架
 开源仅供参考,BUG反馈请移步FunBox群组
  https://t.me/QToolC
+
+## 下载
+
+最新版在 [Releases](https://github.com/crushAV/FPA-Android17/releases/latest) 页面，直接下载 `FPA-<版本>-android17-fixed.apk` 即可安装。
+
+> 仅支持 arm64-v8a（minSdk 32 / targetSdk 37）。签名证书与官方旧版不同，覆盖安装前请先卸载旧版。变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 详细编译与打包说明见 [BUILD.md](./BUILD.md)。
 
