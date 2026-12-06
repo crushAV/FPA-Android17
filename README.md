@@ -18,13 +18,20 @@
 - `BaseDexClassLoader` 内存构造器已被移除，`FPAClassLoader` 改为组合 `InMemoryDexClassLoader`
 - 符号缺失时降级而非让 `JNI_OnLoad` 返回 `JNI_ERR`
 
-**三套过签引擎**（引擎间互斥，每次只启用一个）
+**四套过签引擎**（引擎间互斥，每次只启用一个）
 
 | 引擎 | 档位 | native 实现 |
 | --- | --- | --- |
 | FPA（默认） | 0 none / 1 seccomp / 2 hook / 3 mix | 沿用原版 `sign_bypass.cpp`、`sign_bypass_mix.cpp` |
 | NPatch | 0 关闭 / 1 basic / 2 high / 3 extreme / 4 seccomp | `np_io_redirect.cpp`：libc open/openat/fopen + stat 系列大小伪装 |
 | XPatch | 1 seccomp / 2 dobby / 3 mix / 4 plt | `xp_plt_redirect.cpp`：ELF 动态段 GOT/PLT 槽改写 |
+| GOTBinder | 单档位 | `got_binder.cpp`：mix 档的修复版，seccomp + 安全的 binder 原位改写 |
+
+GOTBinder 与 FPA mix 档能力一致，区别只在 binder 应答的改写方式。mix 档替换
+`data.ptr.buffer` 指针，而该地址属于应用自己的 binder mmap 区，框架与驱动都按
+它归还 buffer，换掉后 `BC_FREE_BUFFER` 会让驱动找不到对应 buffer 而崩溃。
+GOTBinder 改为只写缓冲区内容、不动指针与长度，最坏情况是不生效，不会崩。
+详见 [docs/GOTBinder.md](./docs/GOTBinder.md)。
 
 各引擎的档位编号含义独立，由产物内 `fpa/config.json` 的 `bypass_sign_engine` 与 `bypass_sign_type` 两个字段决定。旧产物缺少 `bypass_sign_engine` 时按 0（FPA）处理。
 
