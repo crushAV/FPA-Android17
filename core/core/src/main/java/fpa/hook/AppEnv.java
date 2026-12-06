@@ -46,6 +46,8 @@ public class AppEnv {
     public static List<RemoteModule> modules; // <packageName, apkPath>
     public static int core_ver = 1;
     public static boolean dynamicMode;
+    /** 独立模式：补丁包不依赖 FPA 管理器，模块只从包内读取。 */
+    public static boolean standalone;
     public static boolean fp;
     /**
      * 过签增强层：把应用自算的签名指纹也统一成官方值。
