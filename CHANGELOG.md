@@ -2,6 +2,25 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.3] - 2026-12-06
+
+修复「Patch 配置已失效，请重新选择应用」导致打补丁页直接退出、无法执行 Patch 的问题。
+
+### 根因
+
+`SignatureProvider.ensureBuiltinSignature()` 依赖 APK 里的 `assets/fpa_default.p12`，但仓库从未提交这个文件，构建脚本也没有把它塞进 assets。全新安装后签名列表为空，`AppPatchConfigActivity` 在拿到空列表时复用了「配置已失效」的文案并直接 `finish()`——用户既看不到真实原因，也没有任何补救入口。
+
+### 修复
+
+- `AppManager/build.gradle` 新增 `syncBuiltinSignatureAsset` 任务：构建时把 `gradle/fpa_default.p12` 复制到 `build/generated/builtinSignatureAssets/fpa_default.p12`，并通过 `sourceSets.main.assets.srcDirs` 并入 assets；文件不存在时清掉旧产物并给出告警，避免误打包
+- `AppPatchConfigActivity` 遇到空签名列表时改为弹出说明对话框，提供「去添加签名」（打开签名管理，补完自动重建页面）与「重试」两个出口，不再静默退出
+- 新增 `patch_signature_missing_title` / `patch_signature_missing_message` / `patch_signature_missing_action` / `patch_signature_missing_retry` 文案，与「配置已失效」区分开
+
+### 注意
+
+- 本版 APK 的签名证书为 `SHA-256 0774e218d1d6a95242dfccaa001b7739a7c915835bf27841c631a2444594db9c`，与 4.2 不同，升级前需先卸载旧版
+- CI 每次运行都用 `keytool` 现场生成 keystore，因此每个 CI 产物的签名都不一样；若要长期可升级，应改为固定 keystore（仓库 Secret 注入）
+
 ## [4.2] - 2026-12-06
 
 Android 17（API 37）适配修复版，对应 tag [`v4.2-android17`](https://github.com/crushAV/FPA-Android17/releases/tag/v4.2-android17)。
