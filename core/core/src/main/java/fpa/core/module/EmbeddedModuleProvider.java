@@ -174,6 +174,20 @@ public class EmbeddedModuleProvider implements IModuleProvider {
     }
 
     /**
+     * 把解包出来的模块置为只读。
+     *
+     * <p>Android 14 起 {@code DexFile} 拒绝加载当前 uid 可写的 dex，
+     * 报 {@code Writable dex file '...' is not allowed}。取出 dexPath 之前必须先去掉写位。
+     */
+    private static void makeReadOnly(File file) {
+        try {
+            android.system.Os.chmod(file.getAbsolutePath(), 0444);
+        } catch (Throwable throwable) {
+            FPAHook.log0(TAG, "无法设置模块只读 " + file + "\n" + Log.getStackTraceString(throwable));
+        }
+    }
+
+    /**
      * 把模块解包到应用私有目录；大小和 CRC 都没变就复用上次解出来的文件。
      */
     private File extractModule(ZipFile zipFile, String entryName, String packageName) {
@@ -196,6 +210,7 @@ public class EmbeddedModuleProvider implements IModuleProvider {
             // 只看大小会复用同名旧模块（模块换版本但体积恰好相同），大小 + CRC 一起校验。
             if (target.isFile() && entry.getSize() >= 0 && target.length() == entry.getSize()
                     && cachedCrc(target) == entry.getCrc()) {
+                makeReadOnly(target);
                 return target;
             }
             File tmp = new File(dir, packageName + ".apk.tmp");
@@ -210,6 +225,7 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                 FPAHook.log0(TAG, "无法重命名内置模块 " + tmp);
                 return null;
             }
+            makeReadOnly(target);
             return target;
         } catch (Throwable throwable) {
             FPAHook.log0(TAG, "解包内置模块失败 " + entryName + "\n" + Log.getStackTraceString(throwable));
