@@ -1,10 +1,83 @@
-名称: 构建APK
-关于:
-推:
-分支: [ 主要内容 ]
-workflow_dispatch:  # 支持手动触发
-就业:
-建造:
-继续: ubuntu-latest
-步骤:
-- 用途: 操作/checkout@v4
+name: Build APK
+
+# 手动触发或推送到 main 时，产出可安装的 FPA APK（release/*.Apk）
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components
+        run: |
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;4.1.2"
+
+      - name: Point Gradle at the SDK
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Create default debug keystore
+        # gradle/fpa_default.p12 被 .gitignore 的 *.p12 忽略，干净克隆里并不存在，
+        # 但 fpa-packaging.gradle 会硬编码读取它（alias=fpa / pass=12345678）。
+        # 这里按同样的参数现场生成一份，避免配置阶段直接失败。
+        run: |
+          keytool -genkeypair -storetype PKCS12 \
+            -keystore gradle/fpa_default.p12 \
+            -storepass 12345678 -keypass 12345678 \
+            -alias fpa -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=FPA, OU=debug, O=FunProject, L=Guangzhou, C=CN"
+
+      - name: Build unsigned APK
+        run: |
+          ./gradlew --no-daemon packageFpaReleaseUnsigned \
+            -PfpaD8="$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" \
+            -PfpaAndroidJar="$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            -PfpaZipalign="$ANDROID_HOME/build-tools/36.0.0/zipalign" \
+            -PfpaApksigner="$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar"
+
+      # 需要签名版时打开这一段，并在仓库 Secrets 里配置
+      # FPA_KEYSTORE_B64 / FPA_KEY_ALIAS / FPA_KEY_PASSWORD
+      # - name: Build signed APK
+      #   run: |
+      #     echo "${{ secrets.FPA_KEYSTORE_B64 }}" | base64 -d > fpa.jks
+      #     ./gradlew --no-daemon packageFpaRelease \
+      #       -PfpaKeystore=fpa.jks \
+      #       -PfpaKeyAlias="${{ secrets.FPA_KEY_ALIAS }}" \
+      #       -PfpaKeyPassword="${{ secrets.FPA_KEY_PASSWORD }}" \
+      #       -PfpaD8="$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" \
+      #       -PfpaAndroidJar="$ANDROID_HOME/platforms/android-37.0/android.jar" \
+      #       -PfpaZipalign="$ANDROID_HOME/build-tools/36.0.0/zipalign" \
+      #       -PfpaApksigner="$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FPA-unsigned-apk
+          path: release/*.Apk
+          if-no-files-found: error
+          retention-days: 14
