@@ -38,6 +38,7 @@ AppManager/release/
 *.keystore
 !gradle/fpa_debug.keystore
 *.p12
+!gradle/builtin-signatures/*.p12
 *.pfx
 *.pem
 *.key
