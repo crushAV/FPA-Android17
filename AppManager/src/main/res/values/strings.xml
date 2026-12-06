@@ -190,6 +190,10 @@
     <string name="patch_config_page_subtitle_format">包名：%1$s</string>
     <string name="patch_start_button">开始 Patch</string>
     <string name="patch_config_missing">Patch 配置已失效，请重新选择应用</string>
+    <string name="patch_signature_missing_title">缺少可用签名</string>
+    <string name="patch_signature_missing_message">当前没有可用于重打包的签名，无法执行 Patch。\n\n默认签名随安装包内置，如果这里为空，通常是安装包缺少 assets/fpa_default.p12，或者它被删除过。可以直接去「签名管理」添加自己的 jks，也可以重新安装本应用恢复默认签名。</string>
+    <string name="patch_signature_missing_action">去添加签名</string>
+    <string name="patch_signature_missing_retry">重试</string>
     <string name="patch_core_section_hint">选择适合当前应用的 Hook 核心</string>
     <string name="patch_bypass_section_hint">选择签名绕过方式</string>
     <string name="patch_signature_button_label">选择重打包签名</string>
