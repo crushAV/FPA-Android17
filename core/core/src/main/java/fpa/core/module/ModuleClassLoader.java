@@ -17,6 +17,10 @@ import sun.misc.CompoundEnumeration;
 /**
  * 模块自身的类来自模块 APK（PathClassLoader），wrapper 由父加载器提供；
  * 模块资源与 APK 内 STORED 的原生库从这个 APK 读取。
+ *
+ * <p>Android 14 起不允许以「当前 uid 可写」的 dex 文件作为 dexPath
+ * （{@code SecurityException: Writable dex file ... is not allowed}），
+ * 所以解包出来的模块 APK 必须先 chmod 0444，见 EmbeddedModuleProvider。
  */
 public class ModuleClassLoader extends PathClassLoader {
 
