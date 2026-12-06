@@ -2,6 +2,27 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.0] - 2026-12-06
+
+修 Android 14+ 禁止从可写目录加载 dex，导致独立模式内置模块 `load module failed`。
+
+### 根因
+
+```
+java.lang.SecurityException: Writable dex file
+'/data/user/0/<pkg>/files/fpa_modules/<module>.apk' is not allowed.
+    at dalvik.system.DexPathList.loadDexFile
+    at dalvik.system.PathClassLoader.<init>
+```
+
+内置模块解包在应用私有 `files/` 目录，属可写路径，Android 14 起 `PathClassLoader` 不再允许直接以它为 dexPath；4.9 及以前一直在这里抛异常，表现为模块「加载了但没生效」。
+
+### 修复
+
+- `ModuleClassLoader` 改为继承 `InMemoryDexClassLoader`，模块 `classes*.dex` 直接读成字节走内存加载，彻底绕开路径可写性校验
+- 资源与 `lib/<abi>/` 原生库仍从模块 APK 读取（`getResourceAsStream` / `findLibrary` 保留）
+- wrapper dex 依旧放在父加载器，避免与模块同名入口类抢占
+
 ## [4.10] - 2026-12-06
 
 独立模式内置模块的完整修复，改由 CI 构建并发版（打 tag 即出包，不再本地构建）。
