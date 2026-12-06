@@ -29,6 +29,8 @@ public class AppStubLoader {
      * 重复执行会再次装 seccomp 过滤器，导致系统调用被拦两次、应用卡死。
      */
     private static volatile boolean loaded;
+    /** 失败重试次数上限：早期时机不对导致的偶发失败允许再试一次，但不能无限重来。 */
+    private static int attempts;
 
     /**
      * 处理load相关逻辑。
@@ -37,7 +39,10 @@ public class AppStubLoader {
         if (loaded) {
             return;
         }
-        loaded = true;
+        if (attempts >= 2) {
+            return;
+        }
+        attempts++;
         try {
             getSelfApplicationInfo();
 
@@ -53,6 +58,13 @@ public class AppStubLoader {
             Log.d("FPA", "Load from " + appInfo.sourceDir);
             ZipFile zf = new ZipFile(appInfo.sourceDir);
             ZipEntry ze = zf.getEntry("fpa/core.dex");
+            if (ze == null) {
+                // 不是 FPA 补丁包（或被二次打包抹掉了），直接走原版逻辑
+                zf.close();
+                loaded = true;
+                bootstrapLog("AppStubLoader", "no fpa/core.dex, run as stock");
+                return;
+            }
             byte[] dex = readAllBytes(zf.getInputStream(ze));
             zf.close();
 
@@ -60,9 +72,14 @@ public class AppStubLoader {
             Method core_init = core_loader.loadClass("fpa.core.CoreEntry").getMethod("loadAppInPack", ClassLoader.class, ApplicationInfo.class);
             core_init.invoke(null, AppEntry.class.getClassLoader(), appInfo);
 
+            loaded = true;
             bootstrapLog("AppStubLoader", "bootstrap done, factory=" + originalComponentFactory);
         }catch (Throwable t){
-            throw new ExceptionInInitializerError("FPA初始化失败!!!\n" + t);
+            // 独立模式下设备上可能根本没有管理器、或某个 hook 步骤与机型不兼容。
+            // 这里再抛 ExceptionInInitializerError 会让 Application 创建直接失败，
+            // 表现就是点开黑屏进不去；改成只记日志降级启动：补丁不生效，但应用能用。
+            Log.e("FPA", "FPA初始化失败，降级启动", t);
+            bootstrapLog("AppStubLoader", "bootstrap failed, degrade to stock: " + Log.getStackTraceString(t));
         }
     }
 
