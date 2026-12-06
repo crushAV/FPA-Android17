@@ -2,6 +2,21 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [4.9] - 2026-12-06
+
+修独立模式下内置模块不生效，以及 CI 打包步骤报错退出。
+
+### 内置模块
+
+- 运行时以模块 APK 自身形态决定用哪套 wrapper：存在 `META-INF/xposed/java_init.list` 就按新式模块处理，只有 `assets/xposed_init` 才走 API 89；打包时记录的 `useApiLevel` 只在形态无法判断时兜底
+- 修模块声明的 API 等级没有对应 wrapper 时直接加载失败的问题，退到当前可用的最高等级
+- 模块 classloader 的原生库搜索路径按 `Build.SUPPORTED_ABIS` 生成，不再写死 `arm64-v8a`
+- 「选择内置模块」列表能识别只有 `java_init.list`、没有 `module.prop` 的新式模块
+
+### 构建
+
+- CI `Verify APK` 步骤改用 step 内局部变量 `APK_SHA`，修 `sha256sum | tee ""` 报 `No such file or directory` 导致构建失败
+
 ## [4.8] - 2026-12-06
 
 修复独立模式仍在 native 层强制校验 FPA 管理器签名，导致补丁应用启动即被 seccomp 杀进程、反复黑屏重启的问题。
