@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import dagger.hilt.android.qualifiers.ApplicationContext
 import fun.fpa.helper.AppHelper
 import fun.fpa.patcher.PatchConfig
 import fun.fpa.provider.IAppInfoProvider
@@ -14,8 +13,6 @@ import fun.fpa.ui.model.AppItem
 import fun.fpa.ui.model.AppListResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * 已 Patch 应用仓库。
@@ -23,10 +20,9 @@ import javax.inject.Singleton
  * 只做「取数据 + 转成 UI 模型」，不持有界面状态；扫描走 IO 线程，
  * 图标在这里一次性转成 [ImageBitmap]，UI 层不再碰 Drawable/PackageManager。
  */
-@Singleton
-class AppRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
-) {
+class AppRepository(context: Context) {
+
+    private val appContext: Context = context.applicationContext
 
     /**
      * 扫描设备上所有带 FPA 补丁的应用。
@@ -35,7 +31,7 @@ class AppRepository @Inject constructor(
      */
     suspend fun loadPatchedApps(): AppListResult = withContext(Dispatchers.IO) {
         val provider = try {
-            IAppInfoProvider.checkAndGetProvider(context)
+            IAppInfoProvider.checkAndGetProvider(appContext)
         } catch (throwable: Throwable) {
             null
         } ?: return@withContext AppListResult.Failure(
