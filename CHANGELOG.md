@@ -2,6 +2,15 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [6.1] - 2026-12-13
+
+主页细节完善，并修掉首次进入时的重复扫描。
+
+- **修复**：`AppListViewModel.refresh()` 原来只在「加载中且已有数据」时短路，首次进入 `init` 与 `onResume` 会并发触发两次全量扫描；改为按 `loading` 直接合并，避免 IO 翻倍与列表闪烁
+- 顶部标题补版本号：`v6.1 · Android 17 · N 个应用`
+- Shizuku 已安装但未授权时，搜索框下方显示提示条，说明扫描失败的原因
+- 抽出 `HintBanner` 组件，后续提示类 UI 复用
+
 ## [6.0] - 2026-12-12
 
 管理器主界面改用 Kotlin + Jetpack Compose + Material 3 + Hilt + MVVM 重写，并适配 Android 17。
