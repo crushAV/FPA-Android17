@@ -1,4 +1,4 @@
-package fun.fpa.ui.data
+package `fun`.fpa.ui.data
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -6,11 +6,11 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import fun.fpa.helper.AppHelper
-import fun.fpa.patcher.PatchConfig
-import fun.fpa.provider.IAppInfoProvider
-import fun.fpa.ui.model.AppItem
-import fun.fpa.ui.model.AppListResult
+import `fun`.fpa.helper.AppHelper
+import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.provider.IAppInfoProvider
+import `fun`.fpa.ui.model.AppItem
+import `fun`.fpa.ui.model.AppListResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
