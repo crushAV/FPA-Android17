@@ -23,8 +23,11 @@ internal val LightScheme = androidx.compose.material3.lightColorScheme(
     surfaceVariant = Color(0xFFDCE5E2),
 )
 
+/** 暗色主色：比亮色略亮一档，深底上更通透。 */
+internal val DarkPrimary = Color(0xFF5CDBC8)
+
 internal val DarkScheme = androidx.compose.material3.darkColorScheme(
-    primary = DateNightGreen,
+    primary = DarkPrimary,
     onPrimary = Color(0xFF00382F),
     primaryContainer = Color(0xFF005046),
     onPrimaryContainer = Color(0xFFB2F2E8),
@@ -37,5 +40,3 @@ internal val DarkScheme = androidx.compose.material3.darkColorScheme(
     surface = Color(0xFF0E1513),
     surfaceVariant = Color(0xFF3F4946),
 )
-
-private val DateNightGreen = Color(0xFF5CDBC8)
