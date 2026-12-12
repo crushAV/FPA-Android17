@@ -1,7 +1,7 @@
-package fun.fpa.ui
+package `fun`.fpa.ui
 
 import android.content.Context
-import fun.fpa.FPAApp
+import `fun`.fpa.FPAApp
 
 /**
  * 应用入口。
