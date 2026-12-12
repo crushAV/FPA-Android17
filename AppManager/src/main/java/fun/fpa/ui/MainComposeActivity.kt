@@ -1,4 +1,4 @@
-package fun.fpa.ui
+package `fun`.fpa.ui
 
 import android.content.Intent
 import android.os.Bundle
@@ -32,26 +32,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fun.fpa.BuildConfig
-import fun.fpa.FPAApp
-import fun.fpa.SignatureEditDialog
-import fun.fpa.helper.ShizukuHelper
-import fun.fpa.log.LogViewerActivity
-import fun.fpa.patcher.AppSelectDialog
-import fun.fpa.patcher.Patcher_PrePatch
-import fun.fpa.repo.RepoAct
-import fun.fpa.scope.ModuleScopeDialog
-import fun.fpa.ui.components.AddAppSheet
-import fun.fpa.ui.model.AppItem
-import fun.fpa.ui.screen.ActionSheetItem
-import fun.fpa.ui.screen.AppListScreen
-import fun.fpa.ui.theme.FpaTheme
-import fun.fpa.ui.vm.AppListViewModel
-import fun.fpa.ui.vm.AppListViewModelFactory
-import fun.fpa.user.UserManagementActivity
-import fun.fpa.utils.FileUtils
-import fun.fpa.utils.SystemFileSelector
-import fun.fpa.utils.async.Async
+import `fun`.fpa.BuildConfig
+import `fun`.fpa.FPAApp
+import `fun`.fpa.SignatureEditDialog
+import `fun`.fpa.helper.ShizukuHelper
+import `fun`.fpa.log.LogViewerActivity
+import `fun`.fpa.patcher.AppSelectDialog
+import `fun`.fpa.patcher.Patcher_PrePatch
+import `fun`.fpa.repo.RepoAct
+import `fun`.fpa.scope.ModuleScopeDialog
+import `fun`.fpa.ui.components.AddAppSheet
+import `fun`.fpa.ui.model.AppItem
+import `fun`.fpa.ui.screen.ActionSheetItem
+import `fun`.fpa.ui.screen.AppListScreen
+import `fun`.fpa.ui.theme.FpaTheme
+import `fun`.fpa.ui.vm.AppListViewModel
+import `fun`.fpa.ui.vm.AppListViewModelFactory
+import `fun`.fpa.user.UserManagementActivity
+import `fun`.fpa.utils.FileUtils
+import `fun`.fpa.utils.SystemFileSelector
+import `fun`.fpa.utils.async.Async
 import java.io.File
 import java.io.FileOutputStream
 
@@ -131,7 +131,7 @@ class MainComposeActivity : ComponentActivity() {
     /** 选择本地 APK 后复制到缓存目录，再交给预处理流程。 */
     private fun pickApkFile() {
         SystemFileSelector.selectFiles(
-            getString(fun.fpa.R.string.main_select_apk_file_title),
+            getString(`fun`.fpa.R.string.main_select_apk_file_title),
             "*/*",
         ) { file -> handleSelectedApk(file) }
     }
@@ -157,14 +157,14 @@ class MainComposeActivity : ComponentActivity() {
     /** 通过 Shizuku 用户服务触发一次 dexopt。 */
     private fun dexOpt(item: AppItem) {
         if (!ShizukuHelper.hasPermission() || FPAApp.service == null) {
-            Toast.makeText(this, fun.fpa.R.string.shizuku_disabled, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, `fun`.fpa.R.string.shizuku_disabled, Toast.LENGTH_SHORT).show()
             return
         }
         Async.runLoading(this) { operator ->
-            operator.setText(getString(fun.fpa.R.string.main_dexopt_running))
+            operator.setText(getString(`fun`.fpa.R.string.main_dexopt_running))
             FPAApp.service.doDexOpt(item.packageName)
             runOnUiThread {
-                Toast.makeText(this, getString(fun.fpa.R.string.main_dexopt_complete), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(`fun`.fpa.R.string.main_dexopt_complete), Toast.LENGTH_SHORT).show()
             }
         }
     }
