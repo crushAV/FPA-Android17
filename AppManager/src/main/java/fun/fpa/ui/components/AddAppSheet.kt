@@ -1,4 +1,4 @@
-package fun.fpa.ui.components
+package `fun`.fpa.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
