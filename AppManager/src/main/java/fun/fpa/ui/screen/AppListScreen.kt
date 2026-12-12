@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import `fun`.fpa.ui.components.AddAppSheet
 import `fun`.fpa.ui.model.AppItem
 import `fun`.fpa.ui.model.HomeUiState
 
