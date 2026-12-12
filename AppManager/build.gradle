@@ -4,6 +4,9 @@ import java.util.function.Function
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt.android)
     id("org.lsposed.lsparanoid")
 }
 
@@ -16,8 +19,8 @@ android {
         applicationId rootProject.ext.fpaAppId
         minSdk 32
         targetSdk 37
-        versionCode 51
-        versionName "5.0"
+        versionCode 52
+        versionName "6.0"
         buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
         buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
         buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
@@ -50,6 +53,7 @@ android {
         aidl true
         buildConfig true
         viewBinding true
+        compose true
     }
 
     sourceSets {
@@ -122,6 +126,21 @@ dependencies {
     testImplementation libs.junit
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.espresso.core
+
+    // Compose + Material 3
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.ui
+    implementation libs.compose.ui.graphics
+    implementation libs.compose.ui.tooling.preview
+    implementation libs.compose.material3
+    implementation libs.compose.material.icons.extended
+    implementation libs.activity.compose
+    implementation libs.lifecycle.viewmodel.compose
+    implementation libs.lifecycle.runtime.compose
+
+    // Hilt 依赖注入
+    implementation libs.hilt.android
+    ksp libs.hilt.compiler
 
     implementation libs.shizuku.api
     implementation libs.shizuku.provider
