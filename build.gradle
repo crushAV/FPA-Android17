@@ -1,27 +1,162 @@
-// Top-level build file where you can add configuration options common to all sub-projects/modules.
-buildscript {
-    repositories {
-        mavenCentral()
-        mavenLocal()
-        maven { url 'https://jitpack.io' }
-    }
-    dependencies {
-        classpath 'com.github.aasitnikov:fat-aar-android:1.4.1'
-    }
-}
+import kotlin.jvm.functions.Function1
+
+import java.util.function.Function
 
 plugins {
-alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.compiler)
+    id("org.lsposed.lsparanoid")
 }
 
-ext.fpaBuildNonce = java.util.UUID.randomUUID().toString().replace("-", "")
+android {
+    namespace 'fun.fpa'
+    compileSdk 37
+    ndkVersion '28.2.13676358'
 
-// 管理器包名。诊断版等衍生构建可用 -PfpaAppId=... 覆盖，需与 AppManager 的 applicationId 保持一致，
-// core 层用它校验管理器自身签名。
-ext.fpaAppId = {
-    def override = project.findProperty('fpaAppId')?.toString()?.trim()
-    return (override ? override : 'fun.fpa')
-}()
+    defaultConfig {
+        applicationId rootProject.ext.fpaAppId
+        minSdk 32
+        targetSdk 37
+        versionCode 53
+        versionName "6.1"
+        buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
+        buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
+        buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
 
-apply from: rootProject.file('gradle/fpa-packaging.gradle')
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_ALLOW_UNDEFINED_SYMBOLS=true'
+            }
+        }
+
+        ndk {
+            //noinspection ChromeOsAbiSupport
+            abiFilters "arm64-v8a"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        aidl true
+        buildConfig true
+        viewBinding true
+        compose true
+    }
+
+    sourceSets {
+        main {
+            // 内置签名 p12 由 syncBuiltinSignatureAsset 生成到 build 目录，再并入 assets，
+            // 避免把二进制签名文件提交进仓库
+            assets.srcDirs += file("$projectDir/build/generated/builtinSignatureAssets")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '4.1.2'
+        }
+    }
+}
+
+// 内置签名：把 gradle/builtin-signatures/*.jks 释放成 assets，
+// SignatureProvider.ensureBuiltinSignature() 首次启动会从 assets 解包到私有目录。
+// fpa_app.jks 为 FPA 官方签名（alias=app），lspatch_app.jks 为 LSPatch 默认签名（alias=key0）。
+def builtinSignatureDir = rootProject.file('gradle/builtin-signatures')
+def builtinSignatureOutputDir = file("$projectDir/build/generated/builtinSignatureAssets")
+
+tasks.register('syncBuiltinSignatureAsset') {
+    description = '把内置签名 jks 复制为 assets'
+    inputs.dir(builtinSignatureDir).optional()
+    outputs.dir(builtinSignatureOutputDir)
+    doLast {
+        def target = builtinSignatureOutputDir as File
+        target.mkdirs()
+        // 先清掉上一次的产物，避免删掉某个签名后残留旧文件
+        target.listFiles()?.each { if (it.isFile()) it.delete() }
+        if (!builtinSignatureDir.isDirectory()) {
+            logger.warn('[FPA] 未找到 gradle/builtin-signatures，构建不会包含内置签名')
+            return
+        }
+        builtinSignatureDir.listFiles()?.each { file ->
+            if (file.isFile() && file.name.endsWith('.jks')) {
+                new File(target, file.name).bytes = file.bytes
+                logger.lifecycle("[FPA] 内置签名已写入 assets: ${file.name} (${file.length()} B)")
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    dependsOn 'syncBuiltinSignatureAsset'
+}
+
+class SerializableClassFilter implements Function1<String,Boolean>, Serializable {
+    @Override
+    Boolean invoke(String o) {
+        return true
+    }
+}
+
+lsparanoid {
+    seed = 233333
+    classFilter = new SerializableClassFilter()
+    includeDependencies = true
+    variantFilter = { true }
+}
+
+dependencies {
+
+    implementation libs.appcompat
+    implementation libs.material
+    implementation libs.activity
+    testImplementation libs.junit
+    androidTestImplementation libs.ext.junit
+    androidTestImplementation libs.espresso.core
+
+    // Compose + Material 3
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.ui
+    implementation libs.compose.ui.graphics
+    implementation libs.compose.ui.tooling.preview
+    implementation libs.compose.material3
+    implementation libs.compose.material.icons.extended
+    implementation libs.activity.compose
+    implementation libs.lifecycle.viewmodel.compose
+    implementation libs.lifecycle.runtime.compose
+
+    implementation libs.shizuku.api
+    implementation libs.shizuku.provider
+
+    implementation("com.google.guava:guava:31.0.1-jre")
+
+
+    compileOnlyApi("com.google.auto.value:auto-value-annotations:1.10.1")
+    annotationProcessor("com.google.auto.value:auto-value:1.10.1")
+
+    implementation "androidx.documentfile:documentfile:1.0.1"
+    implementation 'com.github.zhumj:RadioGridLayout:1.0.1'
+
+    compileOnly project(":stub:android_stub")
+
+    implementation 'com.squareup.okhttp3:okhttp:5.1.0'
+
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+
+    implementation "io.noties.markwon:core:4.6.2"
+    implementation 'io.noties.markwon:html:4.6.2'          // HTML 支持
+    implementation 'io.noties.markwon:ext-tables:4.6.2'    // 表格支持
+    implementation 'io.noties.markwon:ext-strikethrough:4.6.2' // 删除线支持
+    implementation 'io.noties.markwon:ext-tasklist:4.6.2'  // 任务列表支持
+}
