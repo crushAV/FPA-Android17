@@ -136,8 +136,6 @@ dependencies {
     implementation libs.lifecycle.viewmodel.compose
     implementation libs.lifecycle.runtime.compose
 
-    // Hilt 依赖注入
-
     implementation libs.shizuku.api
     implementation libs.shizuku.provider
 
