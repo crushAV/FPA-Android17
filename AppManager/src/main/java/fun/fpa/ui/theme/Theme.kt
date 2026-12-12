@@ -1,4 +1,4 @@
-package fun.fpa.ui.theme
+package `fun`.fpa.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
