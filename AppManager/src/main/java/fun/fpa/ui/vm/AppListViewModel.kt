@@ -31,7 +31,9 @@ class AppListViewModel(
 
     /** 重新扫描已 Patch 应用；成功后保留当前搜索词。 */
     fun refresh() {
-        if (_state.value.loading && _state.value.apps.isNotEmpty()) {
+        // 首次进入时 init 与 onResume 都会触发刷新，这里按 loading 直接合并，
+        // 否则会同时跑两次全量扫描（IO 翻倍、列表来回闪）。
+        if (_state.value.loading) {
             return
         }
         _state.update { it.copy(loading = true, error = null) }
