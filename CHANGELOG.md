@@ -11,7 +11,7 @@
 - **Kotlin**：`AppManager` 引入 Kotlin 源集（AGP 9 内置 KGP 2.2.10），新界面全部 Kotlin
 - **Jetpack Compose**：`compose-bom 2025.09.00`，声明式 UI，新主页 `MainComposeActivity`
 - **Material 3**：`FpaTheme` 提供亮/暗与动态取色（Android 12+），列表用 `ListItem` + `Surface` 圆角卡片
-- **Hilt**：`2.61` + KSP `2.2.10-2.0.2`，`@HiltAndroidApp` 挂在 `FpaApplication`（继承 `FPAApp`，保留原有静态初始化）
+- **依赖注入**：`AppContainer` 挂在 `FpaApplication`（继承 `FPAApp`，保留原有静态初始化），`AppListViewModelFactory` 负责装配
 - **MVVM**：`AppListViewModel` 持 `StateFlow<HomeUiState>`，`AppRepository` 走 `Dispatchers.IO` 扫描，界面只渲染
 
 ### 界面变化
@@ -30,8 +30,8 @@
 
 ### 兼容处理
 
-- Hilt 2.57 及更早版本在 AGP 9 上会报 `Android BaseExtension not found`，升级到 2.61 解决
-- KSP 仍按旧方式往 `kotlin.sourceSets` 追加生成目录，AGP 9 内置 Kotlin 默认禁止，`gradle.properties` 加 `android.disallowKotlinSourceSets=false`
+- Hilt 2.57 及更早版本在 AGP 9 上直接报 `Android BaseExtension not found`；2.61 能应用插件，但走 KSP2 时看不到项目里的 Java 源，报 `[Hilt] @HiltAndroidApp base class must extend Application. Found: FPAApp` 和 `AppRepository could not be resolved`，因此改用上面的极简容器，等 KSP 对混合源支持完善后再接回
+- KSP 生成目录会走 `kotlin.sourceSets`，AGP 9 内置 Kotlin 默认禁止；当前未启用注解处理，该限制不再触发
 - 旧 `MainActivity` 与其余页面（Patch 配置、日志、用户、仓库）暂保留 Java 实现，作为过渡入口
 
 ## [5.0] - 2026-12-06
