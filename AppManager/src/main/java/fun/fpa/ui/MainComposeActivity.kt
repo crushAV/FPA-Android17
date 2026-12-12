@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dagger.hilt.android.AndroidEntryPoint
 import fun.fpa.BuildConfig
 import fun.fpa.FPAApp
 import fun.fpa.SignatureEditDialog
@@ -48,6 +47,7 @@ import fun.fpa.ui.screen.ActionSheetItem
 import fun.fpa.ui.screen.AppListScreen
 import fun.fpa.ui.theme.FpaTheme
 import fun.fpa.ui.vm.AppListViewModel
+import fun.fpa.ui.vm.AppListViewModelFactory
 import fun.fpa.user.UserManagementActivity
 import fun.fpa.utils.FileUtils
 import fun.fpa.utils.SystemFileSelector
@@ -61,10 +61,11 @@ import java.io.FileOutputStream
  * 状态由 [AppListViewModel] 提供，页面只负责渲染与转发操作；
  * 需要复用旧实现的入口（选择应用、签名、用户管理、模块仓库）继续调用原类。
  */
-@AndroidEntryPoint
 class MainComposeActivity : ComponentActivity() {
 
-    private val viewModel: AppListViewModel by viewModels()
+    private val viewModel: AppListViewModel by viewModels {
+        AppListViewModelFactory(FpaApplication.of(this@MainComposeActivity).container.appRepository)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
