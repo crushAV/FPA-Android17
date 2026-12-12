@@ -1,4 +1,4 @@
-package fun.fpa.ui.screen
+package `fun`.fpa.ui.screen
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -64,8 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import fun.fpa.ui.model.AppItem
-import fun.fpa.ui.model.HomeUiState
+import `fun`.fpa.ui.model.AppItem
+import `fun`.fpa.ui.model.HomeUiState
 
 /**
  * 首页：已 Patch 应用列表 + 搜索 + 快捷入口。
