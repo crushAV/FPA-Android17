@@ -77,6 +77,7 @@ class MainComposeActivity : ComponentActivity() {
 
                 AppListScreen(
                     state = state,
+                    versionName = BuildConfig.VERSION_NAME,
                     onRefresh = viewModel::refresh,
                     onQueryChange = viewModel::onQueryChange,
                     onAppClick = { item ->
