@@ -1,7 +1,7 @@
-package fun.fpa.ui
+package `fun`.fpa.ui
 
 import android.content.Context
-import fun.fpa.ui.data.AppRepository
+import `fun`.fpa.ui.data.AppRepository
 
 /**
  * 进程级依赖容器。
