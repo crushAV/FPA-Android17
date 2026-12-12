@@ -1,8 +1,8 @@
 package fun.fpa.ui.vm
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import dagger.hilt.android.lifecycle.HiltViewModel
 import fun.fpa.helper.ShizukuHelper
 import fun.fpa.ui.data.AppRepository
 import fun.fpa.ui.model.AppListResult
@@ -12,15 +12,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * 首页 ViewModel：持有扫描状态与搜索词，界面只做渲染。
  *
  * 扫描中重复调用 [refresh] 会被合并，避免下拉/返回前台时并发扫多遍。
  */
-@HiltViewModel
-class AppListViewModel @Inject constructor(
+class AppListViewModel(
     private val repository: AppRepository,
 ) : ViewModel() {
 
@@ -61,5 +59,19 @@ class AppListViewModel @Inject constructor(
 
     fun onQueryChange(query: String) {
         _state.update { it.copy(query = query) }
+    }
+}
+
+/** 首页 ViewModel 工厂，从 [AppRepository] 构造实例。 */
+class AppListViewModelFactory(
+    private val repository: AppRepository,
+) : ViewModelProvider.Factory {
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(AppListViewModel::class.java)) {
+            "未知的 ViewModel：${modelClass.name}"
+        }
+        return AppListViewModel(repository) as T
     }
 }
