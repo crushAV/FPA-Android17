@@ -1,12 +1,12 @@
-package fun.fpa.ui.vm
+package `fun`.fpa.ui.vm
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import fun.fpa.helper.ShizukuHelper
-import fun.fpa.ui.data.AppRepository
-import fun.fpa.ui.model.AppListResult
-import fun.fpa.ui.model.HomeUiState
+import `fun`.fpa.helper.ShizukuHelper
+import `fun`.fpa.ui.data.AppRepository
+import `fun`.fpa.ui.model.AppListResult
+import `fun`.fpa.ui.model.HomeUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
