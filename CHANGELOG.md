@@ -2,6 +2,38 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [6.0] - 2026-12-12
+
+管理器主界面改用 Kotlin + Jetpack Compose + Material 3 + Hilt + MVVM 重写，并适配 Android 17。
+
+### 技术栈
+
+- **Kotlin**：`AppManager` 引入 Kotlin 源集（AGP 9 内置 KGP 2.2.10），新界面全部 Kotlin
+- **Jetpack Compose**：`compose-bom 2025.09.00`，声明式 UI，新主页 `MainComposeActivity`
+- **Material 3**：`FpaTheme` 提供亮/暗与动态取色（Android 12+），列表用 `ListItem` + `Surface` 圆角卡片
+- **Hilt**：`2.61` + KSP `2.2.10-2.0.2`，`@HiltAndroidApp` 挂在 `FpaApplication`（继承 `FPAApp`，保留原有静态初始化）
+- **MVVM**：`AppListViewModel` 持 `StateFlow<HomeUiState>`，`AppRepository` 走 `Dispatchers.IO` 扫描，界面只渲染
+
+### 界面变化
+
+- 顶部 `TopAppBar`：版本与已 Patch 数量、刷新、更多菜单（模块仓库 / 多用户 / 签名 / 关于）
+- 搜索框按应用名或包名即时过滤，`derivedStateOf` 缓存过滤结果
+- 列表 `LazyColumn` 使用 `packageName` 作稳定 key，图标在仓库层转成 `ImageBitmap`，滚动不重复解码
+- 点击列表项进模块作用域设置；长按弹出底部操作表：DexOpt / 查看日志 / 重新 Patch
+- 右下角扩展 FAB「添加应用」→ 底部弹层选择已安装应用或本地 APK
+
+### 适配与流畅度
+
+- `enableEdgeToEdge()` + `Scaffold` 内边距，适配 Android 17 强制边到边显示
+- `configChanges` 覆盖方向/尺寸/主题变化，避免旋转重建丢状态
+- 列表项固定高度、单行溢出省略，无嵌套可滚动容器，长列表滑动不掉帧
+
+### 兼容处理
+
+- Hilt 2.57 及更早版本在 AGP 9 上会报 `Android BaseExtension not found`，升级到 2.61 解决
+- KSP 仍按旧方式往 `kotlin.sourceSets` 追加生成目录，AGP 9 内置 Kotlin 默认禁止，`gradle.properties` 加 `android.disallowKotlinSourceSets=false`
+- 旧 `MainActivity` 与其余页面（Patch 配置、日志、用户、仓库）暂保留 Java 实现，作为过渡入口
+
 ## [5.0] - 2026-12-06
 
 修 Android 14+ 禁止从可写目录加载 dex，导致独立模式内置模块 `load module failed`。
@@ -22,6 +54,8 @@ java.lang.SecurityException: Writable dex file
 - `ModuleClassLoader` 改为继承 `InMemoryDexClassLoader`，模块 `classes*.dex` 直接读成字节走内存加载，彻底绕开路径可写性校验
 - 资源与 `lib/<abi>/` 原生库仍从模块 APK 读取（`getResourceAsStream` / `findLibrary` 保留）
 - wrapper dex 依旧放在父加载器，避免与模块同名入口类抢占
+
+> 更正：`InMemoryDexClassLoader` 是 final 类无法继承，实际发布版改为解包后 `Os.chmod(path, 0444)` 把模块 APK 置为只读，再交给 `PathClassLoader`。
 
 ## [4.10] - 2026-12-06
 
