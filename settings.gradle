@@ -8,6 +8,9 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        // CI runner 直连 Maven Central 不稳定，优先走公开镜像，再回落到官方仓库
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
         mavenCentral()
         mavenLocal()
         gradlePluginPortal()
@@ -24,6 +27,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // 同上：镜像优先，官方仓库兜底
+        maven { url 'https://maven.aliyun.com/repository/public' }
         mavenCentral()
         maven { url 'https://jitpack.io' }
     }
