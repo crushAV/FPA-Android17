@@ -41,7 +41,6 @@ import `fun`.fpa.patcher.AppSelectDialog
 import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.repo.RepoAct
 import `fun`.fpa.scope.ModuleScopeDialog
-import `fun`.fpa.ui.components.AddAppSheet
 import `fun`.fpa.ui.model.AppItem
 import `fun`.fpa.ui.screen.ActionSheetItem
 import `fun`.fpa.ui.screen.AppListScreen
