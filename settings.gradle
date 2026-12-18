@@ -8,9 +8,8 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        // CI runner 直连 Maven Central 不稳定，优先走公开镜像，再回落到官方仓库
-        maven { url 'https://maven.aliyun.com/repository/public' }
-        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+        // 注意：不要再加 maven.aliyun.com 镜像——GitHub 托管 runner 上它固定返回 502，
+        // Gradle 9 会把 502 当成连接故障直接禁用仓库，导致 KSP/Hilt 插件解析失败。
         mavenCentral()
         mavenLocal()
         gradlePluginPortal()
@@ -27,8 +26,6 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // 同上：镜像优先，官方仓库兜底
-        maven { url 'https://maven.aliyun.com/repository/public' }
         mavenCentral()
         maven { url 'https://jitpack.io' }
     }
