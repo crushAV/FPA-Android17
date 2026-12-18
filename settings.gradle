@@ -8,8 +8,6 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        // 注意：不要再加 maven.aliyun.com 镜像——GitHub 托管 runner 上它固定返回 502，
-        // Gradle 9 会把 502 当成连接故障直接禁用仓库，导致 KSP/Hilt 插件解析失败。
         mavenCentral()
         mavenLocal()
         gradlePluginPortal()

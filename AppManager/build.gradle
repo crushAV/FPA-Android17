@@ -4,9 +4,6 @@ import java.util.function.Function
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.hilt)
     id("org.lsposed.lsparanoid")
 }
 
@@ -19,8 +16,8 @@ android {
         applicationId rootProject.ext.fpaAppId
         minSdk 32
         targetSdk 37
-        versionCode 53
-        versionName "6.1"
+        versionCode 51
+        versionName "5.0"
         buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
         buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
         buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
@@ -53,7 +50,6 @@ android {
         aidl true
         buildConfig true
         viewBinding true
-        compose true
     }
 
     sourceSets {
@@ -114,10 +110,7 @@ class SerializableClassFilter implements Function1<String,Boolean>, Serializable
 lsparanoid {
     seed = 233333
     classFilter = new SerializableClassFilter()
-    // 只处理模块自身产物：Hilt/Dagger 等依赖 jar 带 module-info.class，
-    // 多份同名 module-info 会让插件在构建 ClassMirror 时报
-    // "Duplicate ClassMirror for type Lmodule-info;"，整包扫依赖走不通。
-    includeDependencies = false
+    includeDependencies = true
     variantFilter = { true }
 }
 
@@ -129,25 +122,6 @@ dependencies {
     testImplementation libs.junit
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.espresso.core
-
-    // Compose + Material 3
-    implementation platform(libs.compose.bom)
-    implementation libs.compose.ui
-    implementation libs.compose.ui.graphics
-    implementation libs.compose.ui.tooling.preview
-    implementation libs.compose.material3
-    implementation libs.compose.material.icons.extended
-    implementation libs.activity.compose
-    implementation libs.lifecycle.viewmodel.compose
-    implementation libs.lifecycle.runtime.compose
-
-    // Hilt：依赖注入
-    implementation libs.hilt.android
-    ksp libs.hilt.compiler
-    implementation libs.hilt.navigation.compose
-
-    // Miuix：HyperOS 风格 Compose 组件库
-    implementation libs.miuix.ui
 
     implementation libs.shizuku.api
     implementation libs.shizuku.provider
