@@ -89,19 +89,6 @@ jobs:
       - name: Point Gradle at the SDK
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
-      - name: Probe Maven repositories
-        run: |
-          for url in \
-            "https://repo1.maven.org/maven2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.2.10-2.0.2/com.google.devtools.ksp.gradle.plugin-2.2.10-2.0.2.pom" \
-            "https://maven.aliyun.com/repository/public/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.2.10-2.0.2/com.google.devtools.ksp.gradle.plugin-2.2.10-2.0.2.pom" \
-            "https://maven.aliyun.com/repository/gradle-plugin/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.2.10-2.0.2/com.google.devtools.ksp.gradle.plugin-2.2.10-2.0.2.pom" \
-            "https://plugins.gradle.org/m2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.2.10-2.0.2/com.google.devtools.ksp.gradle.plugin-2.2.10-2.0.2.pom" \
-            "https://dl.google.com/dl/android/maven2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.2.10-2.0.2/com.google.devtools.ksp.gradle.plugin-2.2.10-2.0.2.pom" ; do
-            echo "== $url"
-            curl -sS -o /dev/null -w "http=%{http_code} time=%{time_total}s\n" --max-time 25 "$url" || echo "curl exit $?"
-          done
-          ls -la ~/.gradle/caches/modules-2/metadata-*/descriptors/com.google.devtools.ksp 2>/dev/null | head -5 || true
-
       - name: Make gradlew executable
         run: chmod +x gradlew
 
