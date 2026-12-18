@@ -2,14 +2,31 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
-## [6.1] - 2026-12-13
+## [6.1] - 2026-12-19
 
-主页细节完善，并修掉首次进入时的重复扫描。
+界面切到 HyperOS 风格的 **Miuix** 组件库，补齐依赖注入与「外观与主题」，并把列表交互打磨到丝滑。
 
-- **修复**：`AppListViewModel.refresh()` 原来只在「加载中且已有数据」时短路，首次进入 `init` 与 `onResume` 会并发触发两次全量扫描；改为按 `loading` 直接合并，避免 IO 翻倍与列表闪烁
-- 顶部标题补版本号：`v6.1 · Android 17 · N 个应用`
-- Shizuku 已安装但未授权时，搜索框下方显示提示条，说明扫描失败的原因
-- 抽出 `HintBanner` 组件，后续提示类 UI 复用
+### 技术栈
+
+- **Jetpack Compose**：`compose-bom 2025.09.00`，主页 `MainComposeActivity` 声明式渲染
+- **Miuix**：`top.yukonga.miuix.kmp:miuix-ui-android:0.9.1`（注意：0.9.2+ 用 Kotlin 2.4+ 编译，本项目 AGP 9 内置 KGP 2.2.10 读不了其元数据，暂锁 0.9.1）
+- **Hilt 2.61 + KSP**：`@HiltAndroidApp`（`FpaApplication` 继承 `FPAApp` 保留静态初始化）、`@AndroidEntryPoint`（`MainComposeActivity`）、`@HiltViewModel`（`AppListViewModel` / `ThemeViewModel`）、`@Singleton`（`AppRepository` / `ThemeRepository`）
+- **MVVM**：ViewModel 持有 `StateFlow`，Composable 只做渲染与事件回调
+- 「更多」「添加应用」「外观与主题」「应用操作」统一用 Miuix `WindowDialog` + `Card` + `BasicComponent`
+
+### 外观与主题
+
+- 新增「外观与主题」：**主题模式**（跟随系统 / 浅色 / 深色）+ **Monet 动态取色**（Android 12+ 跟随系统壁纸）
+- `ThemeController(ColorSchemeMode.System/Light/Dark/MonetSystem/MonetLight/MonetDark)` 驱动整套 Miuix 配色
+- 设置持久化到 `SharedPreferences(fpa_ui_settings)`，启动即在 `FpaApplication.onCreate` 同步 `AppCompatDelegate.setDefaultNightMode`，旧 XML 页面一并跟随
+
+### 流畅度与细节
+
+- 列表稳定 `key = packageName` + `contentType`，`Modifier.animateItem` 用弹簧曲线做增删/移动过渡
+- 修复首次进入 `init` 与 `onResume` 并发触发两次全量扫描：`refresh()` 按 `loading` 直接合并
+- 顶部标题带版本：`v6.1 · Android 17 · N 个应用`
+- Shizuku 已安装未授权时在搜索框下方显示提示条，说明扫描慢的原因
+- 图标在仓库层一次性解码为 `ImageBitmap`，滚动不碰 PackageManager；`enableEdgeToEdge()` 适配 Android 17 强制边到边
 
 ## [6.0] - 2026-12-12
 
@@ -20,12 +37,18 @@
 - **Kotlin**：`AppManager` 引入 Kotlin 源集（AGP 9 内置 KGP 2.2.10），新界面全部 Kotlin
 - **Jetpack Compose**：`compose-bom 2025.09.00`，声明式 UI，新主页 `MainComposeActivity`
 - **Material 3**：`FpaTheme` 提供亮/暗与动态取色（Android 12+），列表用 `ListItem` + `Surface` 圆角卡片
-- **依赖注入**：`AppContainer` 挂在 `FpaApplication`（继承 `FPAApp`，保留原有静态初始化），`AppListViewModelFactory` 负责装配
-- **MVVM**：`AppListViewModel` 持 `StateFlow<HomeUiState>`，`AppRepository` 走 `Dispatchers.IO` 扫描，界面只渲染
+- **依赖注入**：Hilt 2.61 + KSP，`@HiltAndroidApp` 挂在 `FpaApplication`（继承 `FPAApp`，保留原有静态初始化），`AppRepository` / `ThemeRepository` 为 `@Singleton`，ViewModel 用 `@HiltViewModel` + `@AndroidEntryPoint` 现成注入
+- **MVVM**：`AppListViewModel` 持 `StateFlow<HomeUiState>`，`ThemeViewModel` 持主题设置，`AppRepository` 走 `Dispatchers.IO` 扫描，界面只渲染
+
+### 外观与主题
+
+- 主界面右上角「更多」新增 **外观与主题**：主题模式（跟随系统 / 浅色 / 深色）+ **Monet 动态取色**开关（Android 12+ 跟随系统壁纸，取不到时回落品牌青绿色板）
+- 设置持久化在 `SharedPreferences`（`fpa_ui_settings`），启动即同步：Compose 页面按 `ThemeMode` 决定明暗，旧 XML 页面通过 `AppCompatDelegate.setDefaultNightMode` 跟随同一模式
+- 主题切换不重建 Activity（`configChanges` 已含 `uiMode`），列表与顶部栏立即换色
 
 ### 界面变化
 
-- 顶部 `TopAppBar`：版本与已 Patch 数量、刷新、更多菜单（模块仓库 / 多用户 / 签名 / 关于）
+- 顶部 `TopAppBar`：版本与已 Patch 数量、刷新、更多菜单（模块仓库 / 多用户 / 外观与主题 / 签名 / 关于）
 - 搜索框按应用名或包名即时过滤，`derivedStateOf` 缓存过滤结果
 - 列表 `LazyColumn` 使用 `packageName` 作稳定 key，图标在仓库层转成 `ImageBitmap`，滚动不重复解码
 - 点击列表项进模块作用域设置；长按弹出底部操作表：DexOpt / 查看日志 / 重新 Patch
@@ -36,11 +59,12 @@
 - `enableEdgeToEdge()` + `Scaffold` 内边距，适配 Android 17 强制边到边显示
 - `configChanges` 覆盖方向/尺寸/主题变化，避免旋转重建丢状态
 - 列表项固定高度、单行溢出省略，无嵌套可滚动容器，长列表滑动不掉帧
+- 下拉刷新（`PullToRefreshBox`）+ 列表项增删/过滤动画（`Modifier.animateItem()`），交互反馈接近原生
 
 ### 兼容处理
 
-- Hilt 2.57 及更早版本在 AGP 9 上直接报 `Android BaseExtension not found`；2.61 能应用插件，但走 KSP2 时看不到项目里的 Java 源，报 `[Hilt] @HiltAndroidApp base class must extend Application. Found: FPAApp` 和 `AppRepository could not be resolved`，因此改用上面的极简容器，等 KSP 对混合源支持完善后再接回
-- KSP 生成目录会走 `kotlin.sourceSets`，AGP 9 内置 Kotlin 默认禁止；当前未启用注解处理，该限制不再触发
+- Hilt 2.57 及更早版本在 AGP 9 上直接报 `Android BaseExtension not found`；2.61 可正常应用插件，`AppManager` 里 Kotlin + Java 混合源也能被 KSP 解析
+- KSP 生成目录会走 `kotlin.sourceSets`，AGP 9 内置 Kotlin 默认禁止，`gradle.properties` 通过 `android.disallowKotlinSourceSets=false` 放行
 - 旧 `MainActivity` 与其余页面（Patch 配置、日志、用户、仓库）暂保留 Java 实现，作为过渡入口
 
 ## [5.0] - 2026-12-06
