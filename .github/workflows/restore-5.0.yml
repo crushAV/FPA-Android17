@@ -2,6 +2,7 @@ name: Restore 5.0
 
 # 一次性回滚：把 main 的代码树恢复到 v5.0-android17（撤回 6.0/6.1 的 UI 重构）。
 # 提交后的 revert 提交不在 v5.0 树里，本文件会随之消失，不会再次触发。
+# retrigger
 on:
   push:
     paths:
