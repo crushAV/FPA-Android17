@@ -1,37 +1,31 @@
 package `fun`.fpa.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 
 /**
- * FPA 的 Material 3 主题。
+ * FPA 的 Miuix（HyperOS 风格）主题。
  *
- * Android 12 起优先跟随系统取色（动态配色），取不到时回落到品牌青绿色板；
- * 深浅色都走同一套 [FpaTypography]。
+ * 把用户选的两件事映射成 Miuix 的配色模式：
+ * - 主题模式：跟随系统 / 浅色 / 深色；
+ * - Monet 动态取色：开启时走 `Monet*` 模式，由系统壁纸取色（Android 12+），
+ *   关闭时走内置的 HyperOS 深浅色板。
  */
 @Composable
 fun FpaTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    mode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkScheme
-        else -> LightScheme
+    val colorSchemeMode = when (mode) {
+        ThemeMode.SYSTEM -> if (dynamicColor) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+        ThemeMode.LIGHT -> if (dynamicColor) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+        ThemeMode.DARK -> if (dynamicColor) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
     }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = FpaTypography,
-        content = content,
-    )
+    // 模式变化时重建 controller，配色随设置立即生效，无需重启 Activity。
+    val controller = remember(colorSchemeMode) { ThemeController(colorSchemeMode) }
+    MiuixTheme(controller = controller, content = content)
 }
