@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.provider.IAppInfoProvider
@@ -20,7 +23,10 @@ import kotlinx.coroutines.withContext
  * 只做「取数据 + 转成 UI 模型」，不持有界面状态；扫描走 IO 线程，
  * 图标在这里一次性转成 [ImageBitmap]，UI 层不再碰 Drawable/PackageManager。
  */
-class AppRepository(context: Context) {
+@Singleton
+class AppRepository @Inject constructor(
+    @ApplicationContext context: Context,
+) {
 
     private val appContext: Context = context.applicationContext
 
