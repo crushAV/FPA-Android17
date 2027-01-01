@@ -138,11 +138,6 @@
         <item quantity="other">This module is available for %d apps on your device</item>
     </plurals>
 
-    <string-array name="repo_file_actions">
-        <item>@string/repo_file_action_install</item>
-        <item>@string/repo_file_action_browser</item>
-    </string-array>
-
     <string-array name="main_add_app_actions">
         <item>Choose an installed app</item>
         <item>Choose an APK file</item>

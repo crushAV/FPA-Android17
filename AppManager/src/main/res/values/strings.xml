@@ -141,11 +141,6 @@
         <item quantity="other">当前模块适用于你设备上的 %d 个应用</item>
     </plurals>
 
-    <string-array name="repo_file_actions">
-        <item>@string/repo_file_action_install</item>
-        <item>@string/repo_file_action_browser</item>
-    </string-array>
-
     <string-array name="main_add_app_actions">
         <item>选择已安装的应用</item>
         <item>选择Apk文件</item>
