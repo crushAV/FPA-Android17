@@ -67,8 +67,6 @@ public class FPAInit {
             AppUtils.removeProfileFiles(AppEnv.packageName);
             AppUtils.remoteOATFiles(AppEnv.packageName);
 
-            new File(AppEnv.baseApp.dataDir + "/cache/android_id/").mkdirs();
-
             performFPAConfig();
             FPAHook.log0(TAG, "config ready, standalone=" + AppEnv.standalone
                     + ", engine=" + AppEnv.sign_bypass_engine
@@ -370,9 +368,14 @@ public class FPAInit {
             throw new Exception("core.so missing in package");
         }
 
-        System.load(path);
-        new File(path).delete();
-        FPAHook.log0(TAG, "core.so loaded");
+        try {
+            System.load(path);
+            FPAHook.log0(TAG, "core.so loaded");
+        } finally {
+            // 无论加载成功还是抛异常都删掉临时 so，避免缓存目录残留
+            //noinspection ResultOfMethodCallIgnored
+            new File(path).delete();
+        }
 
         FPAHelper.setClassLoaderTrusted(FPAInit.class.getClassLoader());
         FPAHelper.setClassLoaderTrusted(AppEnv.hook_core_cl);
@@ -429,9 +432,11 @@ public class FPAInit {
                 FPAHook.log0(TAG, "config entry missing: " + CONFIG_PATH);
             } else {
                 try (InputStream configReader = zf.getInputStream(configEntry)) {
-                    String data = new String(DataUtils.readAllBytes(configReader));
+                    String data = new String(DataUtils.readAllBytes(configReader), java.nio.charset.StandardCharsets.UTF_8);
                     JSONObject json = new JSONObject(data);
-                    AppEnv.baseApp.appComponentFactory = json.optString("app_component_name", null);
+                    String componentFactory = json.optString("app_component_name", "");
+                    AppEnv.baseApp.appComponentFactory = componentFactory == null || componentFactory.trim().isEmpty()
+                            ? null : componentFactory.trim();
                     AppEnv.sign_bypass_engine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
                     AppEnv.sign_bypass_type = SignBypass.coerceType(AppEnv.sign_bypass_engine, json.optInt("bypass_sign_type"));
                     AppEnv.core_ver = json.optInt("ver");

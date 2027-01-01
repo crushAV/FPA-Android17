@@ -58,6 +58,7 @@ import moe.shizuku.api.BinderContainer;
 final class ModuleXposedServiceSupport {
     private static final String TAG = "FPAXposedService";
     private static final String REMOTE_ROOT = "/data/local/tmp/fpa";
+    private final Object prefLock = new Object();
     private static final int PER_USER_RANGE = 100000;
     private static final String ACTIVITY_SERVICE = "activity";
     private static final String PACKAGE_SERVICE = "package";
@@ -194,7 +195,10 @@ final class ModuleXposedServiceSupport {
                 return null;
             }
             Properties properties = new Properties();
-            properties.load(zipFile.getInputStream(entry));
+            try (java.io.InputStream in = zipFile.getInputStream(entry);
+                 java.io.InputStreamReader reader = new java.io.InputStreamReader(in, StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
             int minApiVersion = parseInt(properties.getProperty("minApiVersion"));
             int targetApiVersion = parseInt(properties.getProperty("targetApiVersion"));
             if (targetApiVersion > 0 && (minApiVersion < 100 || minApiVersion > targetApiVersion)) {
@@ -262,9 +266,16 @@ final class ModuleXposedServiceSupport {
             minApi = targetApi;
         }
         if (targetApi >= 100) {
-            int firstApi = minApi >= 100 ? minApi : targetApi;
-            for (int api = firstApi; api <= targetApi; api++) {
+            int firstApi = Math.max(minApi >= 100 ? minApi : targetApi, 100);
+            int lastApi = Math.min(targetApi, 200);
+            for (int api = firstApi; api <= lastApi; api++) {
                 apiLevels.add(api);
+            }
+            if (minApi > 200) {
+                apiLevels.add(minApi);
+            }
+            if (targetApi > 200) {
+                apiLevels.add(targetApi);
             }
         } else if (minApi >= 100) {
             apiLevels.add(minApi);
@@ -567,17 +578,19 @@ final class ModuleXposedServiceSupport {
      */
     private void updateRemotePreferencesInternal(String modulePackageName, String group, Bundle diff) throws RemoteException {
         File prefFile = resolveRemotePreferenceFile(modulePackageName, group);
-        LinkedHashMap<String, Object> map = readPreferenceMap(prefFile);
-        if (diff != null) {
-            if (diff.getBoolean(PREF_DIFF_CLEAR, false)) {
-                map.clear();
+        synchronized (prefLock) {
+            LinkedHashMap<String, Object> map = readPreferenceMap(prefFile);
+            if (diff != null) {
+                if (diff.getBoolean(PREF_DIFF_CLEAR, false)) {
+                    map.clear();
+                }
+                for (String key : extractDeleteKeys(diff)) {
+                    map.remove(key);
+                }
+                map.putAll(extractPutValues(diff));
             }
-            for (String key : extractDeleteKeys(diff)) {
-                map.remove(key);
-            }
-            map.putAll(extractPutValues(diff));
+            writePreferenceMap(prefFile, map);
         }
-        writePreferenceMap(prefFile, map);
     }
 
     /**
@@ -585,8 +598,10 @@ final class ModuleXposedServiceSupport {
      */
     private void deleteRemotePreferencesInternal(String modulePackageName, String group) throws RemoteException {
         File prefFile = resolveRemotePreferenceFile(modulePackageName, group);
-        if (prefFile.exists() && !prefFile.delete()) {
-            throw new RemoteException("Failed to delete remote preferences: " + prefFile.getAbsolutePath());
+        synchronized (prefLock) {
+            if (prefFile.exists() && !prefFile.delete()) {
+                throw new RemoteException("Failed to delete remote preferences: " + prefFile.getAbsolutePath());
+            }
         }
     }
 
@@ -670,11 +685,38 @@ final class ModuleXposedServiceSupport {
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw new RemoteException("Failed to create preference dir: " + parent.getAbsolutePath());
         }
-        try (FileOutputStream fos = new FileOutputStream(prefFile, false)) {
-            fos.write(toPreferenceJson(map).toString().getBytes(StandardCharsets.UTF_8));
-            fos.flush();
+        byte[] data;
+        try {
+            data = toPreferenceJson(map).toString().getBytes(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new RemoteException("Failed to serialize remote preferences: " + e);
+        }
+        File tmp = new File(parent, prefFile.getName() + ".tmp." + System.nanoTime());
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                fos.write(data);
+                fos.flush();
+                try {
+                    fos.getFD().sync();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!tmp.renameTo(prefFile)) {
+                // 某些文件系统上 rename 不能覆盖已有文件，退回到删旧+改名
+                if (prefFile.exists() && !prefFile.delete()) {
+                    throw new IOException("Failed to replace preference file: " + prefFile.getAbsolutePath());
+                }
+                if (!tmp.renameTo(prefFile)) {
+                    throw new IOException("Failed to rename preference temp file to: " + prefFile.getAbsolutePath());
+                }
+            }
         } catch (Exception e) {
             throw new RemoteException("Failed to write remote preferences: " + e);
+        } finally {
+            if (tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
         }
     }
 
@@ -961,8 +1003,12 @@ final class ModuleXposedServiceSupport {
                 return new ArrayList<>();
             }
             for (String packageName : packages) {
-                if (!TextUtils.isEmpty(packageName)) {
-                    result.add(packageName.trim());
+                if (packageName == null) {
+                    continue;
+                }
+                String trimmed = packageName.trim();
+                if (!trimmed.isEmpty()) {
+                    result.add(trimmed);
                 }
             }
             return new ArrayList<>(result);

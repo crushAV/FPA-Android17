@@ -1,7 +1,5 @@
 package fun.fpa.utils;
 
-import static java.security.AccessController.getContext;
-
 import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -25,11 +23,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import fun.fpa.FPAApp;
+import fun.fpa.R;
 import fun.fpa.provider.InstallProvider;
 
 /**
@@ -173,7 +175,8 @@ public class PMUtils {
             throw new IOException("Failed to create media install root: " + mediaRoot.getAbsolutePath());
         }
 
-        String requestId = String.format(Locale.ROOT, "req_%d", System.currentTimeMillis());
+        String requestId = String.format(Locale.ROOT, "req_%d_%s", System.currentTimeMillis(),
+                UUID.randomUUID().toString().substring(0, 8));
         File stageDir = new File(mediaRoot, requestId);
         if (!stageDir.exists() && !stageDir.mkdirs()) {
             throw new IOException("Failed to create media install stage dir: " + stageDir.getAbsolutePath());
@@ -181,6 +184,7 @@ public class PMUtils {
 
         ArrayList<String> stagedPaths = new ArrayList<>();
         boolean isSplitInstall = sourcePaths.size() > 1;
+        HashSet<String> usedNames = new HashSet<>();
         try {
             for (int i = 0; i < sourcePaths.size(); i++) {
                 File sourceFile = new File(sourcePaths.get(i));
@@ -188,6 +192,9 @@ public class PMUtils {
                     throw new IOException("APK not found: " + sourceFile.getAbsolutePath());
                 }
                 String targetName = isSplitInstall && i == 0 ? "base.apk" : sourceFile.getName();
+                while (!usedNames.add(targetName)) {
+                    targetName = i + "_" + sourceFile.getName();
+                }
                 File targetFile = new File(stageDir, targetName);
                 copyFileOrThrow(sourceFile, targetFile);
                 stagedPaths.add(targetFile.getAbsolutePath());
@@ -225,6 +232,7 @@ public class PMUtils {
     public static void installApk(Context context, String path){
         // 大包复制要几秒到几十秒，放在主线程会阻塞 UI 触发 ANR，
         // 表现就是界面被系统退出或点击无响应。
+        final Context appContext = context.getApplicationContext();
         new Thread(() -> {
             try {
                 File apk = new File(path);
@@ -234,8 +242,8 @@ public class PMUtils {
 
                 // 产物本来就在应用 cacheDir 里，直接交给 FileProvider，
                 // 不再往外部存储复制一份（大包上是双重开销）。
-                Uri apkUri = FileProvider.getUriForFile(context,
-                        context.getApplicationContext().getPackageName() + ".FileProvider", apk);
+                Uri apkUri = FileProvider.getUriForFile(appContext,
+                        appContext.getPackageName() + ".FileProvider", apk);
 
                 Intent intent = new Intent(Intent.ACTION_VIEW);
                 intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -243,14 +251,14 @@ public class PMUtils {
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
 
-                context.startActivity(intent);
+                appContext.startActivity(intent);
             } catch (Throwable ex) {
                 // 复制/拉起失败必须告知，否则用户只看到“没反应”。
                 Log.e("PMUtils", "install apk failed", ex);
-                android.os.Handler main = new android.os.Handler(
-                        context.getMainLooper());
-                main.post(() -> android.widget.Toast.makeText(context,
-                        "拉起安装失败：" + ex, android.widget.Toast.LENGTH_LONG).show());
+                FPAApp.toast(appContext.getString(
+                        R.string.install_launch_failed_format,
+                        ex.getMessage() != null ? ex.getMessage() : ex.toString()
+                ));
             }
         }, "fpa-install-apk").start();
     }
@@ -264,59 +272,84 @@ public class PMUtils {
     }
 
     private static void installApksBlocking(Context context, String baseApk, List<String> apkFiles){
+        final Context appContext = context.getApplicationContext();
+        final String baseApkPath = appContext.getCacheDir() + "/base_install.apk";
+        PackageInstaller packageInstaller = appContext.getPackageManager().getPackageInstaller();
+        int sessionId = -1;
+        PackageInstaller.Session session = null;
+        boolean committed = false;
         try {
-            String baseApkPath = context.getCacheDir() + "/base_install.apk";
-            FileUtils.copy(baseApk, baseApkPath);
+            copyFileOrThrow(new File(baseApk), new File(baseApkPath));
             ArrayList<String> mPatchs = new ArrayList<>();
             mPatchs.add(baseApkPath);
-            mPatchs.addAll(apkFiles);
+            if (apkFiles != null) {
+                mPatchs.addAll(apkFiles);
+            }
 
-
-            PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
-            for (PackageInstaller.SessionInfo info : packageInstaller.getMySessions()) {
-                packageInstaller.abandonSession(info.getSessionId());
+            try {
+                for (PackageInstaller.SessionInfo info : packageInstaller.getMySessions()) {
+                    try {
+                        packageInstaller.abandonSession(info.getSessionId());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
             }
             // 创建 session 参数
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setInstallLocation(0);params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+            params.setInstallLocation(0);
+            params.setInstallReason(PackageManager.INSTALL_REASON_USER);
 
             // 创建 Session
-            int sessionId = packageInstaller.createSession(params);
-            PackageInstaller.Session session = packageInstaller.openSession(sessionId);
+            sessionId = packageInstaller.createSession(params);
+            session = packageInstaller.openSession(sessionId);
 
             // 写入所有 split apk 到 session
             for (String path : mPatchs) {
                 File apk = new File(path);
+                if (!apk.isFile()) {
+                    throw new IOException("APK not found: " + path);
+                }
                 String name = apk.getName();
                 long sizeBytes = apk.length();
-                OutputStream out = session.openWrite(name, 0, sizeBytes);
-                InputStream in = new FileInputStream(apk);
-
-                DataUtils.copyStream(in, out);
-                session.fsync(out);
-
-                in.close();
-                out.close();
+                try (OutputStream out = session.openWrite(name, 0, sizeBytes);
+                     InputStream in = new FileInputStream(apk)) {
+                    DataUtils.copyStream(in, out);
+                    session.fsync(out);
+                }
             }
 
             // 提交安装
-            Intent callbackIntent = new Intent(context, InstallProvider.class);
+            Intent callbackIntent = new Intent(appContext, InstallProvider.class);
             PendingIntent pendingIntent = PendingIntent.getService(
-                    context,
+                    appContext,
                     0,
                     callbackIntent,
-                    PendingIntent.FLAG_MUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
             );
-
-            InstallProvider.mContext = context;
-
             session.commit(pendingIntent.getIntentSender());
-            session.close();
-
-        }catch (Exception e){
+            committed = true;
+        } catch (Throwable e) {
             Log.e("FPA", "installApks failed", e);
+            if (sessionId != -1 && !committed) {
+                try {
+                    packageInstaller.abandonSession(sessionId);
+                } catch (Throwable ignored) {
+                }
+            }
+            FPAApp.toast(appContext.getString(
+                    R.string.install_result_failed_format,
+                    e.getMessage() != null ? e.getMessage() : e.toString()
+            ));
+        } finally {
+            if (session != null) {
+                try {
+                    session.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            FileUtils.delete(new File(baseApkPath));
         }
-
     }
 }

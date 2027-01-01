@@ -126,10 +126,17 @@ final class ClassPathURLStreamHandler extends Handler {
                  */
                 @Override
                 public void close() throws IOException {
-                    super.close();
+                    if (closed) return;
                     closed = true;
-                    jarFile.close();
-                    if (connectionJarFile != null) connectionJarFile.close();
+                    try {
+                        super.close();
+                    } finally {
+                        // jarFile 由所有连接共享，单个流关闭不能把它一起关掉，只关连接私有的副本。
+                        if (connectionJarFile != null) {
+                            connectionJarFile.close();
+                            connectionJarFile = null;
+                        }
+                    }
                 }
             };
         }

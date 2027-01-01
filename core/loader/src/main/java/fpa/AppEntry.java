@@ -69,6 +69,7 @@ public class AppEntry extends AppComponentFactory {
                 sDelegateResolved = true;
                 AppStubLoader.bootstrapLog(TAG, "delegate appComponentFactory = " + name);
             } catch (Throwable t) {
+                sDelegateResolved = true;
                 AppStubLoader.bootstrapLog(TAG, "resolve delegate factory failed: " + t);
             }
             return sDelegate;

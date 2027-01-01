@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -179,14 +180,22 @@ final class RemotePreferences implements SharedPreferences {
      */
     private final class EditorImpl implements Editor {
         private final Bundle putBundle = new Bundle();
-        private final ArrayList<String> deleteKeys = new ArrayList<>();
+        private final LinkedHashSet<String> deleteKeys = new LinkedHashSet<>();
         private boolean clear;
+
+        private void markPut(String key) {
+            deleteKeys.remove(key);
+        }
 
         /**
          * 处理putString相关逻辑。
          */
         @Override
         public Editor putString(String key, String value) {
+            if (value == null) {
+                return remove(key);
+            }
+            markPut(key);
             putBundle.putString(key, value);
             return this;
         }
@@ -196,7 +205,11 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor putStringSet(String key, Set<String> values) {
-            putBundle.putStringArrayList(key, values == null ? null : new ArrayList<>(values));
+            if (values == null) {
+                return remove(key);
+            }
+            markPut(key);
+            putBundle.putStringArrayList(key, new ArrayList<>(values));
             return this;
         }
 
@@ -205,6 +218,7 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor putInt(String key, int value) {
+            markPut(key);
             putBundle.putInt(key, value);
             return this;
         }
@@ -214,6 +228,7 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor putLong(String key, long value) {
+            markPut(key);
             putBundle.putLong(key, value);
             return this;
         }
@@ -223,6 +238,7 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor putFloat(String key, float value) {
+            markPut(key);
             putBundle.putFloat(key, value);
             return this;
         }
@@ -232,6 +248,7 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor putBoolean(String key, boolean value) {
+            markPut(key);
             putBundle.putBoolean(key, value);
             return this;
         }
@@ -241,6 +258,7 @@ final class RemotePreferences implements SharedPreferences {
          */
         @Override
         public Editor remove(String key) {
+            putBundle.remove(key);
             deleteKeys.add(key);
             return this;
         }
@@ -251,6 +269,8 @@ final class RemotePreferences implements SharedPreferences {
         @Override
         public Editor clear() {
             clear = true;
+            putBundle.clear();
+            deleteKeys.clear();
             return this;
         }
 
@@ -269,7 +289,7 @@ final class RemotePreferences implements SharedPreferences {
             if (success) {
                 Set<String> changedKeys = new HashSet<>(putBundle.keySet());
                 changedKeys.addAll(deleteKeys);
-                notifyListeners(changedKeys);
+                notifyListeners(changedKeys, clear);
             }
             return success;
         }
@@ -285,7 +305,7 @@ final class RemotePreferences implements SharedPreferences {
         /**
          * 处理notifyListeners相关逻辑。
          */
-        private void notifyListeners(Set<String> changedKeys) {
+        private void notifyListeners(Set<String> changedKeys, boolean cleared) {
             if (listeners.isEmpty()) {
                 return;
             }
@@ -294,7 +314,7 @@ final class RemotePreferences implements SharedPreferences {
                     listener.onSharedPreferenceChanged(RemotePreferences.this, key);
                 }
             }
-            if (clear && changedKeys.isEmpty()) {
+            if (cleared) {
                 for (OnSharedPreferenceChangeListener listener : listeners) {
                     listener.onSharedPreferenceChanged(RemotePreferences.this, null);
                 }

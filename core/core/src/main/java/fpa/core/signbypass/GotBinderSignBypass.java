@@ -29,8 +29,8 @@ class GotBinderSignBypass extends BaseNativeSignBypass {
         PMSignBypass.enableSignBypassByHook();
 
         String target = getRedirectTarget();
-        if (target == null || target.isEmpty()) {
-            FPAHook.log0(TAG, "skip: redirect target unknown");
+        if (!hasUsableRedirect(target)) {
+            FPAHook.log0(TAG, "skip: no usable redirect target");
             return;
         }
 

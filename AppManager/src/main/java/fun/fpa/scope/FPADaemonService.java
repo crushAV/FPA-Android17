@@ -13,6 +13,7 @@ import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -93,9 +94,17 @@ public class FPADaemonService extends IRemoteService.Stub {
      */
     @Override
     public void uninstallApk(String packageName) throws RemoteException {
+        if (packageName == null || packageName.trim().isEmpty()) {
+            throw new RemoteException("Package name is empty");
+        }
         try {
-            Process process = new ProcessBuilder("/system/bin/pm", "uninstall", packageName).start();
-            process.waitFor();
+            CommandResult result = execCommand(
+                    new String[]{"/system/bin/pm", "uninstall", packageName}, 120);
+            if (!result.success) {
+                throw new RemoteException("pm uninstall failed (exit=" + result.exitCode + "): " + result.output);
+            }
+        } catch (RemoteException e) {
+            throw e;
         } catch (Exception e) {
             throw new RemoteException(e.toString());
         }
@@ -645,15 +654,44 @@ public class FPADaemonService extends IRemoteService.Stub {
                 .redirectErrorStream(true)
                 .start();
 
-        String output;
-        try (InputStream inputStream = process.getInputStream()) {
-            output = new String(DataUtils.readAllBytes(inputStream), StandardCharsets.UTF_8).trim();
-        }
+        // 必须并发读取输出：如果进程卡住不退出且不产生输出，先 readAllBytes 会永久阻塞，
+        // 导致下面的 waitFor(timeout) 永远执行不到。
+        final ByteArrayOutputStream collected = new ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (InputStream inputStream = process.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                int len;
+                while ((len = inputStream.read(buffer)) != -1) {
+                    synchronized (collected) {
+                        if (collected.size() < 8 * 1024 * 1024) {
+                            collected.write(buffer, 0, len);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }, "fpa-cmd-reader");
+        reader.setDaemon(true);
+        reader.start();
 
         boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
+            try {
+                process.waitFor(2, TimeUnit.SECONDS);
+            } catch (Throwable ignored) {
+            }
+            reader.join(500);
             throw new IllegalStateException("command timed out: " + String.join(" ", command));
+        }
+        try {
+            reader.join(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        String output;
+        synchronized (collected) {
+            output = new String(collected.toByteArray(), StandardCharsets.UTF_8).trim();
         }
 
         int exitCode = process.exitValue();
@@ -664,17 +702,18 @@ public class FPADaemonService extends IRemoteService.Stub {
     }
 
     /**
-     * 判断PmSuccessOutput相关状态。
+     * 判断 pm 命令输出是否成功：部分子命令（如 install-existing、grant）成功时没有输出，
+     * 因此以退出码 0 + 不含失败关键字为准。
      */
     private boolean isPmSuccessOutput(String output) {
         if (output == null || output.isEmpty()) {
-            return false;
+            return true;
         }
         String trimmed = output.trim();
-        return trimmed.equals("Success")
-                || trimmed.startsWith("Success:")
-                || trimmed.contains("Success")
-                || trimmed.contains("installed for user");
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        return !(lower.contains("failure") || lower.contains("failed")
+                || lower.contains("error:") || lower.contains("exception")
+                || lower.contains("aborted") || lower.contains("unknown command"));
     }
 
     /**

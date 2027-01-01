@@ -170,6 +170,9 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                 crc32.update(buffer, 0, read);
             }
             crc = crc32.getValue();
+            if (CRC_CACHE.size() > 128) {
+                CRC_CACHE.clear();
+            }
             CRC_CACHE.put(key, crc);
         } catch (Throwable throwable) {
             return -1;
@@ -235,14 +238,17 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                         + tmp.length() + "/" + entry.getSize());
                 return null;
             }
-            if (target.exists() && !target.delete()) {
-                FPAHook.log0(TAG, "无法覆盖旧的内置模块 " + target);
-            }
+            // 先跑 chmod，再原子替换。POSIX rename 会替换已存在的只读目标，
+            // 不先 delete，避免多进程同时初始化时目标文件短暂消失。
+            makeReadOnly(tmp);
             if (!tmp.renameTo(target)) {
-                //noinspection ResultOfMethodCallIgnored
-                tmp.delete();
-                FPAHook.log0(TAG, "无法重命名内置模块 " + tmp);
-                return null;
+                // 某些实现不支持 rename 覆盖已存在文件，回退到先删后改名
+                if (!(target.delete() && tmp.renameTo(target))) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                    FPAHook.log0(TAG, "无法重命名内置模块 " + tmp);
+                    return null;
+                }
             }
             makeReadOnly(target);
             return target;

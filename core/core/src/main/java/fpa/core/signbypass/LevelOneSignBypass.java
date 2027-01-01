@@ -10,9 +10,13 @@ import fpa.hook.FPAHook;
 class LevelOneSignBypass extends BaseNativeSignBypass {
     @Override
     public void enable() throws Exception {
-        String target = getRedirectTarget();
-        NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
         PMSignBypass.enableSignBypassByHook();
+        String target = getRedirectTarget();
+        if (!hasUsableRedirect(target)) {
+            FPAHook.log0("FPA", "io redirect skipped: no usable redirect target");
+            return;
+        }
+        NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
         FPAHook.log0("FPA", "io redirect enabled from " + AppEnv.selfApk + " to " + target);
     }
 }

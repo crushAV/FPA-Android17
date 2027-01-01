@@ -551,7 +551,8 @@ internal fun PatchProgressSheet(
     FpaSheet(
         title = title,
         subtitle = message,
-        onClose = { if (done) onClose() }
+        onClose = { if (done) onClose() },
+        dismissable = done
     ) {
         Column(
             modifier = Modifier

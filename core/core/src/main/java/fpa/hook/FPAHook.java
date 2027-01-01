@@ -4,7 +4,8 @@ import android.util.Log;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
-import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * FPAHook Hook 实现，负责相关拦截与分发逻辑。
@@ -24,7 +25,7 @@ public abstract class FPAHook {
      */
     public abstract Object invoke(Member member, Object this0, Object... args) throws InvocationTargetException, IllegalArgumentException, IllegalAccessException;
     private static FPAHook sFPAHook;
-    private static HashSet<Member> hookedMethods = new HashSet<>();
+    private static final Set<Member> hookedMethods = ConcurrentHashMap.newKeySet();
 
     /**
      * 处理doHook相关逻辑。
@@ -61,7 +62,7 @@ public abstract class FPAHook {
     /**
      * 处理doHook0相关逻辑。
      */
-    private static boolean doHook0(Member executable) {
+    private static synchronized boolean doHook0(Member executable) {
         if (sFPAHook == null) {
             return false;
         }

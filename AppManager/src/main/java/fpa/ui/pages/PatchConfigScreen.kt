@@ -40,6 +40,7 @@ import `fun`.fpa.utils.SystemFileSelector
 import `fun`.fpa.utils.async.Async
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,50 +166,73 @@ fun PatchConfigScreen(
     fun runPatch(pc: PatchConfig) {
         val subtitle = context.getString(R.string.patch_progress_dialog_subtitle)
         patchScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                val writer = object : Writer() {
-                    override fun write(cbuf: CharArray, off: Int, len: Int) {
-                        val message = extractProgressMessage(String(cbuf, off, len))
-                        if (message != null) {
-                            patchScope.launch(Dispatchers.Main.immediate) {
-                                if (!patchTerminal) patchMessage = message
+            var ok = false
+            try {
+                ok = withContext(Dispatchers.IO) {
+                    val writer = object : Writer() {
+                        override fun write(cbuf: CharArray, off: Int, len: Int) {
+                            val message = extractProgressMessage(String(cbuf, off, len))
+                            if (message != null) {
+                                patchScope.launch(Dispatchers.Main.immediate) {
+                                    if (!patchTerminal) patchMessage = message
+                                }
                             }
                         }
-                    }
 
-                    override fun flush() {}
-                    override fun close() {}
-                }
-                val listener = AppPatchHandler.PatchProgressListener { stage, status, detail ->
-                    patchScope.launch(Dispatchers.Main.immediate) {
-                        val item = stages.firstOrNull { it.id == stage }
-                        if (item != null) item.status = status
-                        when (status) {
-                            AppPatchHandler.STAGE_STATUS_RUNNING -> {
-                                val title = context.getString(
-                                    R.string.patch_progress_summary_running_format,
-                                    item?.title ?: ""
-                                )
-                                patchTitle = title
-                            }
-                            AppPatchHandler.STAGE_STATUS_FAILED -> {
-                                patchTerminal = true
-                                patchTitle = context.getString(R.string.patch_progress_failed_title)
-                                patchMessage = if (detail.isNullOrEmpty()) subtitle else detail
+                        override fun flush() {}
+                        override fun close() {}
+                    }
+                    val listener = AppPatchHandler.PatchProgressListener { stage, status, detail ->
+                        patchScope.launch(Dispatchers.Main.immediate) {
+                            val item = stages.firstOrNull { it.id == stage }
+                            if (item != null) item.status = status
+                            when (status) {
+                                AppPatchHandler.STAGE_STATUS_RUNNING -> {
+                                    val title = context.getString(
+                                        R.string.patch_progress_summary_running_format,
+                                        item?.title ?: ""
+                                    )
+                                    patchTitle = title
+                                }
+                                AppPatchHandler.STAGE_STATUS_FAILED -> {
+                                    patchTerminal = true
+                                    patchTitle = context.getString(R.string.patch_progress_failed_title)
+                                    patchMessage = if (detail.isNullOrEmpty()) subtitle else detail
+                                }
                             }
                         }
                     }
-                }
-                val handler = AppPatchHandler(pc, PrintWriter(writer), listener)
-                val ok = handler.startPatch()
-                if (ok) {
+                    val handler = AppPatchHandler(pc, PrintWriter(writer), listener)
+                    var patchSucceeded = false
                     try {
-                        LastPatchExport.save(context.applicationContext, pc)
+                        patchSucceeded = handler.startPatch()
+                        if (patchSucceeded) {
+                            try {
+                                LastPatchExport.save(context.applicationContext, pc)
+                            } catch (t: Throwable) {
+                                Log.w("PatchConfig", "save last patch failed", t)
+                            }
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
                     } catch (t: Throwable) {
-                        Log.w("PatchConfig", "save last patch failed", t)
+                        Log.e("PatchConfig", "patch crashed", t)
+                        patchSucceeded = false
+                    } finally {
+                        handler.cleanupExtractedSource()
                     }
+                    patchSucceeded
                 }
-                ok
+            } catch (c: CancellationException) {
+                patchRunning = false
+                patchDone = true
+                patchTerminal = true
+                patchOk = false
+                showProgress = false
+                throw c
+            } catch (t: Throwable) {
+                Log.e("PatchConfig", "patch coroutine failed", t)
+                ok = false
             }
             patchRunning = false
             patchDone = true
@@ -227,6 +251,7 @@ fun PatchConfigScreen(
     }
 
     fun beginPatch() {
+        if (patchRunning) return
         val text = versionCodeText.trim()
         val newVersionCode = text.toLongOrNull()
         if (newVersionCode == null || newVersionCode < 1 || newVersionCode > 2100000000L) {
@@ -312,7 +337,7 @@ fun PatchConfigScreen(
         showProgress = false
         patchRunning = false
         val ok = patchOk
-        activeConfig?.let { removePatchCache() }
+        activeConfig?.let { removePatchCache(it) }
         activeConfig = null
         if (ok) onPatched()
     }
@@ -385,7 +410,9 @@ fun PatchConfigScreen(
             subtitle = context.getString(R.string.patch_page_subtitle_format, appInfo.packageName, versionName),
             onBack = {
                 if (!patchRunning) showExitConfirm = true
-            }
+            },
+            backEnabled = !showProgress && !showSignPicker && !showPrebuiltPicker &&
+                moduleChoices == null && !installConflict
         ) {
             Column(
                 modifier = Modifier
@@ -476,7 +503,11 @@ fun PatchConfigScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { beginPatch() }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { beginPatch() },
+                    enabled = !patchRunning,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
                         text = context.getString(R.string.patch_start_button),
                         style = MiuixTheme.textStyles.button
@@ -593,7 +624,8 @@ fun PatchConfigScreen(
                 onDismiss = {
                     installConflict = false
                     if (pc != null) doInstall(context, pc) { msg -> noticeMessage = msg }
-                }
+                },
+                onCancel = { installConflict = false }
             )
         }
 
@@ -607,7 +639,8 @@ fun PatchConfigScreen(
                 onDismiss = {
                     showExitConfirm = false
                     onBack()
-                }
+                },
+                onCancel = { showExitConfirm = false }
             )
         }
 
@@ -627,7 +660,8 @@ fun PatchConfigScreen(
                     showSignatureMissing = false
                     signConfigs = SignatureProvider.getSignatures()
                     if (signConfigs.isEmpty()) showSignatureMissing = true
-                }
+                },
+                onCancel = { showSignatureMissing = false }
             )
         }
 

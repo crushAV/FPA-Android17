@@ -180,7 +180,7 @@ public class Async {
             }
         },tag).start();
     }
-    private static Handler mainHandler;
+    private static volatile Handler mainHandler;
     /**
      * 处理sendToMainHandler相关逻辑。
      */
@@ -190,7 +190,7 @@ public class Async {
     /**
      * 获取MainHandler相关信息。
      */
-    private static Handler getMainHandler(){
+    private static synchronized Handler getMainHandler(){
         if (mainHandler == null){
             mainHandler = new Handler(Looper.getMainLooper());
         }
@@ -208,6 +208,6 @@ public class Async {
      * 处理runAsyncThread2相关逻辑。
      */
     public static void runAsyncThread2(Runnable runnable){
-        threadPool.submit(runnable);
+        singleThreadPool.submit(runnable);
     }
 }

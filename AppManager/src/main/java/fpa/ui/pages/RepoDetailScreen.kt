@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +49,9 @@ import `fun`.fpa.utils.HttpUtils
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.RandomUtils
 import `fun`.fpa.utils.async.Async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.noties.markwon.Markwon
 import io.noties.markwon.SoftBreakAddsNewLinePlugin
@@ -60,14 +63,23 @@ import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import `fun`.fpa.R
 
-private val detailTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+private val detailTimeFormat: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+}
+
+private fun formatDetailTime(ms: Long): String {
+    return detailTimeFormat.get()!!.format(Date(ms))
+}
 
 private const val REPO_FILE_BASE = "https://repo.fpfast.top/repo/file/"
 private const val REPO_INFO_BASE = "https://repo.fpfast.top/repo/info/"
@@ -89,27 +101,32 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
     var groups by remember { mutableStateOf<List<RepoVersionGroup>>(emptyList()) }
     var loadingVersions by remember { mutableStateOf(false) }
     var versionsLoaded by remember { mutableStateOf(false) }
-    var failureMessage by remember { mutableStateOf<String?>(null) }
+    var versionsError by remember { mutableStateOf<String?>(null) }
+    var noticeMessage by remember { mutableStateOf<String?>(null) }
     var actionTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val uiScope = rememberCoroutineScope()
 
     suspend fun loadVersions() {
         if (loadingVersions) return
         loadingVersions = true
-        val loaded = withContext(Dispatchers.IO) {
-            var result: List<RepoVersionGroup> = emptyList()
-            var error: String? = null
-            try {
-                val text = HttpUtils.getString(REPO_INFO_BASE + info.pkg)
-                result = parseRepoGroups(text, info)
-            } catch (t: Throwable) {
-                error = t.message ?: t.toString()
+        versionsError = null
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                try {
+                    val text = HttpUtils.getString(REPO_INFO_BASE + info.pkg)
+                    parseRepoGroups(text, info) to null
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    emptyList<RepoVersionGroup>() to (t.message ?: t.toString())
+                }
             }
-            result to error
+            groups = loaded.first
+            versionsError = loaded.second
+            versionsLoaded = true
+        } finally {
+            loadingVersions = false
         }
-        loadingVersions = false
-        versionsLoaded = true
-        groups = loaded.first
-        if (loaded.second != null) failureMessage = loaded.second
     }
 
     LaunchedEffect(tab) {
@@ -144,17 +161,25 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
                 }
                 val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 if (groups.isEmpty() && !loadingVersions) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = bottomInset + 20.dp),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = if (failureMessage != null) stringResource(R.string.repo_versions_load_failed_format, failureMessage ?: "") else stringResource(R.string.repo_versions_empty),
+                            text = if (versionsError != null) stringResource(R.string.repo_versions_load_failed_format, versionsError ?: "") else stringResource(R.string.repo_versions_empty),
                             style = MiuixTheme.textStyles.body2,
                             color = colors.onSurfaceVariantSummary
                         )
+                        if (versionsError != null) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                text = stringResource(R.string.common_refresh),
+                                onClick = { uiScope.launch { loadVersions() } }
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
@@ -167,6 +192,25 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
                         ),
                         verticalArrangement = Arrangement.spacedBy(spacing.listGap)
                     ) {
+                        val err = versionsError
+                        if (err != null) {
+                            item(key = "versions_error") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.repo_versions_load_failed_format, err),
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = colors.onSurfaceVariantSummary
+                                    )
+                                    TextButton(
+                                        text = stringResource(R.string.common_refresh),
+                                        onClick = { uiScope.launch { loadVersions() } }
+                                    )
+                                }
+                            }
+                        }
                         items(items = groups, key = { it.tag }) { group ->
                             RepoVersionCard(
                                 group = group,
@@ -192,16 +236,18 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
                 onSelect = { which ->
                     val url = REPO_FILE_BASE + info.pkg + "/" + target.first + "/" + target.second
                     if (which == 0) {
-                        val cachePath = context.getExternalCacheDir().toString() + "/" +
+                        val cachePath = File(
+                            context.cacheDir,
                             RandomUtils.getRandomString(8) + ".apk"
+                        ).absolutePath
                         downloadAndInstall(context, url, cachePath) { message ->
-                            failureMessage = message ?: "Install result is null"
+                            noticeMessage = message ?: "Install result is null"
                         }
                     } else {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         } catch (t: Throwable) {
-                            failureMessage = context.getString(R.string.common_open_failed)
+                            noticeMessage = context.getString(R.string.common_open_failed)
                         }
                     }
                 },
@@ -209,13 +255,13 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
             )
         }
 
-        val message = failureMessage
+        val message = noticeMessage
         if (message != null && actionTarget == null) {
             FpaMessageDialog(
                 title = stringResource(R.string.dialog_hint_title),
                 message = message,
-                onConfirm = { failureMessage = null },
-                onDismiss = { failureMessage = null }
+                onConfirm = { noticeMessage = null },
+                onDismiss = { noticeMessage = null }
             )
         }
     }
@@ -254,7 +300,7 @@ private fun RepoVersionCard(group: RepoVersionGroup, accent: androidx.compose.ui
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.repo_updated_at_format, detailTimeFormat.format(Date(group.versionTime))),
+                text = stringResource(R.string.repo_updated_at_format, formatDetailTime(group.versionTime)),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary
             )
@@ -344,29 +390,35 @@ private fun buildApiLabel(xplspmax: Int, xplegacymax: Int): String? {
 
 private fun downloadAndInstall(context: Context, url: String, cachePath: String, onError: (String?) -> Unit) {
     Async.runLoading(context) { operator ->
-        operator.setText(context.getString(R.string.repo_downloading))
-        HttpUtils.download(url, cachePath)
-        operator.setText(context.getString(R.string.repo_preparing_install))
-        if (ShizukuHelper.hasPermission() && DaemonServiceController.isConnected()) {
-            val stage = PMUtils.stageForRemoteInstall(context, java.util.Collections.singletonList(cachePath))
-            try {
-                operator.setText(context.getString(R.string.repo_installing))
-                val result = DaemonServiceController.callWithReconnect<RemoteInstallResult>(10) { svc ->
-                    svc.installApk(stage.stagedPaths[0])
+        try {
+            operator.setText(context.getString(R.string.repo_downloading))
+            HttpUtils.download(url, cachePath)
+            operator.setText(context.getString(R.string.repo_preparing_install))
+            if (ShizukuHelper.hasPermission() && DaemonServiceController.isConnected()) {
+                val stage = PMUtils.stageForRemoteInstall(context, java.util.Collections.singletonList(cachePath))
+                try {
+                    operator.setText(context.getString(R.string.repo_installing))
+                    val result = DaemonServiceController.callWithReconnect<RemoteInstallResult>(10) { svc ->
+                        svc.installApk(stage.stagedPaths[0])
+                    }
+                    if (result == null) {
+                        Async.runOnUi { onError("Install result is null") }
+                    } else if (!result.success) {
+                        val msg = result.getDisplayMessage()
+                        Async.runOnUi { onError(msg) }
+                    } else {
+                        FPAApp.toast(context.getString(R.string.repo_install_complete))
+                    }
+                } finally {
+                    stage.cleanup()
                 }
-                if (result == null) {
-                    Async.runOnUi { onError("Install result is null") }
-                } else if (!result.success) {
-                    val msg = result.getDisplayMessage()
-                    Async.runOnUi { onError(msg) }
-                } else {
-                    FPAApp.toast(context.getString(R.string.repo_install_complete))
-                }
-            } finally {
-                stage.cleanup()
+            } else {
+                Async.runOnUi { PMUtils.installApk(context, cachePath) }
             }
-        } else {
-            Async.runOnUi { PMUtils.installApk(context, cachePath) }
+        } catch (t: Throwable) {
+            File(cachePath).delete()
+            val msg = t.message ?: t.toString()
+            Async.runOnUi { onError(msg) }
         }
     }
 }

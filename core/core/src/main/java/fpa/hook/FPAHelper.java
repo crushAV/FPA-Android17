@@ -57,15 +57,30 @@ public class FPAHelper {
         if (cl instanceof BaseDexClassLoader){
             try {
                 Object dexPathList = XField.obj(cl).name("pathList").get();
+                if (dexPathList == null) {
+                    return;
+                }
                 Object obj = XField.obj(dexPathList).name("dexElements").get();
+                if (obj == null) {
+                    return;
+                }
                 int length = Array.getLength(obj);
                 for (int i = 0; i < length; i++) {
-                    Object dexElement = Array.get(obj, i);
-                    Object dexFile = XField.obj(dexElement).name("dexFile").get();
-                    Object mCookie = XField.obj(dexFile).name("mCookie").get();
-                    try{
+                    try {
+                        Object dexElement = Array.get(obj, i);
+                        if (dexElement == null) {
+                            continue;
+                        }
+                        Object dexFile = XField.obj(dexElement).name("dexFile").get();
+                        if (dexFile == null) {
+                            continue;
+                        }
+                        Object mCookie = XField.obj(dexFile).name("mCookie").get();
+                        if (mCookie == null) {
+                            continue;
+                        }
                         NativeCalls.setCookieTrusted(mCookie);
-                    }catch (Throwable e){
+                    } catch (Throwable e) {
                         FPAHook.log0("FPAHelper", "setCookieTrusted failed: " + Log.getStackTraceString(e));
                     }
                 }

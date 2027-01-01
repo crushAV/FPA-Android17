@@ -58,6 +58,7 @@ object LastPatchExport {
     private const val TAG = "LastPatchExport"
     private const val DIR_NAME = "last_patch"
     private const val TEMP_DIR_NAME = "last_patch.tmp"
+    private const val BACKUP_DIR_NAME = "last_patch.bak"
     private const val META_NAME = "meta.json"
     private const val BUFFER_SIZE = 64 * 1024
     private const val MIME_APK = "application/vnd.android.package-archive"
@@ -81,8 +82,8 @@ object LastPatchExport {
         val buffer = ByteArray(BUFFER_SIZE)
         while (true) {
             val read = input.read(buffer)
-            if (read <= 0) break
-            output.write(buffer, 0, read)
+            if (read == -1) break
+            if (read > 0) output.write(buffer, 0, read)
         }
     }
 
@@ -172,13 +173,23 @@ object LastPatchExport {
                 .put("split", isSplit)
             File(tempDir, META_NAME).writeText(meta.toString(), Charsets.UTF_8)
 
-            // 只在大文件拷贝完成后短暂加锁替换目录，避免 read() 卡主线程
+            // 只在大文件拷贝完成后短暂加锁替换目录，避免 read() 卡主线程。
+            // 先把旧目录改名为备份，再原子移入新目录；任一步失败都能恢复旧产物。
             synchronized(lock) {
                 val targetDir = storeDir(appContext)
-                FileUtils.delete(targetDir)
+                val backupDir = File(appContext.filesDir, BACKUP_DIR_NAME)
+                FileUtils.delete(backupDir)
+                val hadOld = targetDir.exists()
+                if (hadOld && !targetDir.renameTo(backupDir)) {
+                    throw java.io.IOException("Failed to backup last-patch")
+                }
                 if (!tempDir.renameTo(targetDir)) {
+                    if (hadOld) {
+                        backupDir.renameTo(targetDir)
+                    }
                     throw java.io.IOException("Failed to move last-patch into place")
                 }
+                FileUtils.delete(backupDir)
             }
             LastPatchInfo(
                 packageName = config.packageName,
@@ -196,31 +207,56 @@ object LastPatchExport {
         }
     }
 
+    private fun readFromDir(dir: File): LastPatchInfo? {
+        val metaFile = File(dir, META_NAME)
+        if (!metaFile.isFile) return null
+        return try {
+            val json = JSONObject(metaFile.readText(Charsets.UTF_8))
+            val payloadName = json.optString("payloadName")
+            if (payloadName.isBlank() || !File(dir, payloadName).isFile) return null
+            val size = File(dir, payloadName).length()
+            LastPatchInfo(
+                packageName = json.optString("packageName"),
+                appName = json.optString("appName"),
+                savedAt = json.optLong("savedAt"),
+                fileName = json.optString("fileName"),
+                payloadName = payloadName,
+                mimeType = json.optString("mimeType", MIME_APK),
+                sizeBytes = size,
+                split = json.optBoolean("split", false)
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "read last patch meta failed: $t")
+            null
+        }
+    }
+
     /** 读取最近一次成功修补的产物信息；不存在或文件缺失时返回 null。 */
     fun read(context: Context): LastPatchInfo? {
+        val appContext = context.applicationContext
         synchronized(lock) {
-            val dir = storeDir(context.applicationContext)
-            val metaFile = File(dir, META_NAME)
-            if (!metaFile.isFile) return null
-            return try {
-                val json = JSONObject(metaFile.readText(Charsets.UTF_8))
-                val payloadName = json.optString("payloadName")
-                if (payloadName.isBlank() || !File(dir, payloadName).isFile) return null
-                val size = File(dir, payloadName).length()
-                LastPatchInfo(
-                    packageName = json.optString("packageName"),
-                    appName = json.optString("appName"),
-                    savedAt = json.optLong("savedAt"),
-                    fileName = json.optString("fileName"),
-                    payloadName = payloadName,
-                    mimeType = json.optString("mimeType", MIME_APK),
-                    sizeBytes = size,
-                    split = json.optBoolean("split", false)
-                )
-            } catch (t: Throwable) {
-                Log.w(TAG, "read last patch meta failed: $t")
-                null
+            val dir = storeDir(appContext)
+            val info = readFromDir(dir)
+            if (info != null) return info
+            // 上次替换目录时若中途崩溃，旧目录会留在备份目录，读时自动恢复。
+            val backupDir = File(appContext.filesDir, BACKUP_DIR_NAME)
+            val backupInfo = readFromDir(backupDir) ?: return null
+            FileUtils.delete(dir)
+            if (backupDir.renameTo(dir)) {
+                return readFromDir(dir) ?: backupInfo
             }
+            try {
+                FileUtils.copy(
+                    File(backupDir, backupInfo.payloadName).absolutePath,
+                    File(dir, backupInfo.payloadName).absolutePath
+                )
+                FileUtils.copy(
+                    File(backupDir, META_NAME).absolutePath,
+                    File(dir, META_NAME).absolutePath
+                )
+            } catch (_: Throwable) {
+            }
+            return readFromDir(dir) ?: backupInfo
         }
     }
 

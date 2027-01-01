@@ -37,6 +37,9 @@
     <string name="user_manage_install_hint">Not installed for all users. Tap to install to other users (%1$s remaining)</string>
     <string name="user_manage_install_dialog_title">Install to user</string>
     <string name="user_manage_installing_format">Installing to %1$s…</string>
+    <string name="install_result_success">Installed successfully</string>
+    <string name="install_result_failed_format">Install failed: %1$s</string>
+    <string name="install_launch_failed_format">Failed to launch installer: %1$s</string>
     <string name="user_manage_install_result_title">Installation result</string>
     <string name="user_manage_install_result_message">%1$s\nTarget user: %2$s\nResult: %3$s</string>
     <string name="user_manage_install_result_unknown">Unknown install result</string>

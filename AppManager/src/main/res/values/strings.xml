@@ -37,6 +37,9 @@
     <string name="user_manage_install_hint">未安装到全部用户，点击安装到其他用户（剩余 %1$s 个）</string>
     <string name="user_manage_install_dialog_title">安装到用户</string>
     <string name="user_manage_installing_format">正在安装到 %1$s…</string>
+    <string name="install_result_success">安装成功</string>
+    <string name="install_result_failed_format">安装失败：%1$s</string>
+    <string name="install_launch_failed_format">拉起安装失败：%1$s</string>
     <string name="user_manage_install_result_title">安装结果</string>
     <string name="user_manage_install_result_message">%1$s\n目标用户：%2$s\n结果：%3$s</string>
     <string name="user_manage_install_result_unknown">安装结果未知</string>

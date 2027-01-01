@@ -29,6 +29,7 @@ import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.provider.IAppInfoProvider
+import `fun`.fpa.repo.RepoCache
 import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.scope.ModuleScopeProvider
 import `fun`.fpa.utils.AppDataCleaner
@@ -93,6 +94,7 @@ class MainActivity : FpaActivity() {
 
     @Volatile
     private var reloadingApps = false
+    private var hadManageStoragePermission = false
     /** 回退到系统卸载界面后，返回本页时刷新列表。 */
     private var pendingUninstallRefresh = false
 
@@ -203,12 +205,10 @@ class MainActivity : FpaActivity() {
         }
 
         onAppListChangedCallback = { reloadPatchedAppList() }
+        hadManageStoragePermission = Environment.isExternalStorageManager()
         reloadPatchedAppList()
 
         ensureAllFilesAccessPermission()
-        if (Environment.isExternalStorageManager()) {
-            syncPatchedAppScopes()
-        }
 
         if (ShizukuHelper.isEnabled() && ShizukuHelper.hasPermission()) {
             createBindShizukuService()
@@ -230,9 +230,12 @@ class MainActivity : FpaActivity() {
             DaemonServiceController.ensureConnected()
         }
         refreshSystemState()
-        if (Environment.isExternalStorageManager()) {
-            syncPatchedAppScopes()
+        val hasManageStorage = Environment.isExternalStorageManager()
+        if (hasManageStorage && !hadManageStoragePermission) {
+            // 刚授予“所有文件访问权限”后重新扫描一次，顺带把已修补应用的模块作用域同步到媒体目录
+            reloadPatchedAppList()
         }
+        hadManageStoragePermission = hasManageStorage
         if (pendingUninstallRefresh) {
             pendingUninstallRefresh = false
             reloadPatchedAppList()
@@ -540,6 +543,7 @@ class MainActivity : FpaActivity() {
         Async.runCommon("fpa-clear-data", {
             try {
                 AppDataCleaner.clearData(appContext)
+                RepoCache.reset()
                 runOnUiThread {
                     Toast.makeText(this, getString(R.string.tools_clear_data_done), Toast.LENGTH_SHORT).show()
                     recreate()
@@ -571,7 +575,7 @@ class MainActivity : FpaActivity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/QToolCI")))
             } catch (ignored: Exception) {
-                toast(getString(R.string.join_qq_group_failed))
+                toast(getString(R.string.main_open_link_failed_format, "https://t.me/QToolCI"))
             }
         }
     }
@@ -601,23 +605,6 @@ class MainActivity : FpaActivity() {
         } catch (e: Exception) {
             toast(getString(R.string.join_qq_group_failed))
         }
-    }
-
-    private fun syncPatchedAppScopes() {
-        Thread({
-            try {
-                val provider = IAppInfoProvider.checkAndGetProvider(applicationContext)
-                val infos = provider.queryAllAppInfo()
-                for (appInfo in infos) {
-                    val patchInfo = AppHelper.checkApkIsPatched(appInfo.apkPath)
-                    if (patchInfo != null) {
-                        ModuleScopeProvider.syncScopeToFile(appInfo.packageName)
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.w("MainActivity", "syncPatchedAppScopes failed: $t")
-            }
-        }, "fpa-sync-scopes").start()
     }
 
     private fun reloadPatchedAppList(userInitiated: Boolean = false) {

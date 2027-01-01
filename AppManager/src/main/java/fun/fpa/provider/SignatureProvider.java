@@ -1,14 +1,17 @@
 package fun.fpa.provider;
 
+import android.util.Log;
+
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.UUID;
 
-import fun.fpa.patcher.AppPatchHandler;
 import fun.fpa.FPAApp;
 import fun.fpa.patcher.SignConfig;
 import fun.fpa.utils.DataUtils;
@@ -56,28 +59,53 @@ public class SignatureProvider {
         return false;
     }
 
+    private static final String TAG = "SignatureProvider";
+
+    private static File customDir() {
+        File dir = new File(FPAApp.appContext.getFilesDir(), "custom_jks");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static File configFile() {
+        return new File(customDir(), "config.json");
+    }
+
+    private static JSONObject readConfig() {
+        try {
+            String content = FileUtils.readString(configFile().getAbsolutePath());
+            if (content != null && !content.trim().isEmpty()) {
+                JSONObject obj = new JSONObject(content);
+                return obj;
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "read signature config failed, resetting", e);
+        }
+        return new JSONObject();
+    }
+
+    private static void writeConfig(JSONObject json) {
+        FileUtils.write(configFile().getAbsolutePath(), json.toString());
+    }
+
     /**
      * 首次启动时把内置签名释放到私有目录并登记到 config.json，
      * 否则用户不导入 jks 时签名列表为空，打补丁页会直接退出。
      */
-    public static void ensureBuiltinSignature() {
+    public static synchronized void ensureBuiltinSignature() {
         try {
-            String dir = FPAApp.appContext.getFilesDir() + "/custom_jks/";
-            String localConfigPath = dir + "config.json";
-            new java.io.File(dir).mkdirs();
-
-            JSONObject json;
-            try {
-                json = new JSONObject(FileUtils.readString(localConfigPath));
-            } catch (Exception e) {
-                json = new JSONObject();
-            }
+            File dir = customDir();
+            JSONObject json = readConfig();
 
             // 旧的单签名字段已经废弃，清理掉避免出现一个指向不存在文件的条目
             if (json.has("builtin_fpa")) {
                 json.remove("builtin_fpa");
-                java.io.File legacy = new java.io.File(dir + "builtin_fpa.p12");
+                File legacy = new File(dir, "builtin_fpa.p12");
                 if (legacy.isFile()) {
+                    //noinspection ResultOfMethodCallIgnored
                     legacy.delete();
                 }
             }
@@ -86,29 +114,29 @@ public class SignatureProvider {
             for (String[] builtin : BUILTIN_SIGNATURES) {
                 String id = builtin[0];
                 String assetName = builtin[1];
-                String keyPath = dir + id + ".jks";
+                File keyFile = new File(dir, id + ".jks");
 
-                boolean registered = json.has(id)
-                        && new java.io.File(json.getJSONObject(id).optString("path", "")).isFile();
+                JSONObject existing = json.optJSONObject(id);
+                String existingPath = existing == null ? "" : existing.optString("path", "");
+                boolean registered = !existingPath.isEmpty() && new File(existingPath).isFile();
                 if (registered) {
                     continue;
                 }
 
-                java.io.File keyFile = new java.io.File(keyPath);
                 if (!keyFile.isFile()) {
-                    try (InputStream in = FPAApp.class.getClassLoader().getResourceAsStream("assets/" + assetName)) {
-                        if (in == null) {
-                            // 安装包里没带这个 assets，跳过，不影响其它签名
-                            continue;
-                        }
+                    try (InputStream in = FPAApp.appContext.getAssets().open(assetName)) {
                         ByteArrayOutputStream out = new ByteArrayOutputStream();
                         DataUtils.copyStream(in, out);
-                        FileUtils.write(keyPath, out.toByteArray());
+                        FileUtils.write(keyFile.getAbsolutePath(), out.toByteArray());
+                    } catch (Exception e) {
+                        // 安装包里没带这个 assets，跳过，不影响其它签名
+                        Log.w(TAG, "builtin signature asset missing: " + assetName, e);
+                        continue;
                     }
                 }
 
                 JSONObject item = new JSONObject();
-                item.put("path", keyPath);
+                item.put("path", keyFile.getAbsolutePath());
                 item.put("name", builtin[2]);
                 item.put("key", builtin[3]);
                 item.put("alias", builtin[4]);
@@ -118,42 +146,48 @@ public class SignatureProvider {
             }
 
             if (changed) {
-                FileUtils.write(localConfigPath, json.toString());
+                writeConfig(json);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.e(TAG, "ensureBuiltinSignature failed", e);
         }
     }
 
     /**
      * 获取Signatures相关信息。
      */
-    public static List<SignConfig> getSignatures() {
+    public static synchronized List<SignConfig> getSignatures() {
         List<SignConfig> signatures = new ArrayList<>();
 
         // 内置签名不能被删除；每次读取前自检，缺失就补回来。
         ensureBuiltinSignature();
 
-        String localConfigPath = FPAApp.appContext.getFilesDir() + "/custom_jks/config.json";
         try {
-            JSONObject json = new JSONObject(FileUtils.readString(localConfigPath));
+            JSONObject json = readConfig();
             Iterator<String> keys = json.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
-                JSONObject item = json.getJSONObject(key);
-                SignConfig config = new SignConfig();
-                config.path = item.getString("path");
-                config.name = item.getString("name");
-                config.key = item.getString("key");
-                config.alias = item.getString("alias");
-                config.aliasKey = item.getString("aliaskey");
-                config.p_custom_id = key;
-                if (new java.io.File(config.path).isFile()) {
-                    signatures.add(config);
+                try {
+                    JSONObject item = json.optJSONObject(key);
+                    if (item == null) {
+                        continue;
+                    }
+                    SignConfig config = new SignConfig();
+                    config.path = item.optString("path", "");
+                    config.name = item.optString("name", "");
+                    config.key = item.optString("key", "");
+                    config.alias = item.optString("alias", "");
+                    config.aliasKey = item.optString("aliaskey", "");
+                    config.p_custom_id = key;
+                    if (!config.path.isEmpty() && new File(config.path).isFile()) {
+                        signatures.add(config);
+                    }
+                } catch (Throwable e) {
+                    Log.w(TAG, "skip invalid signature entry: " + key, e);
                 }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.e(TAG, "getSignatures failed", e);
         }
 
         // 内置签名按内置表顺序排在最前（FPA 官方优先），自定义签名排在后面。
@@ -171,67 +205,105 @@ public class SignatureProvider {
     /**
      * 移除CustomSignature相关内容。
      */
-    public static void removeCustomSignature(String p_custom_id) {
+    public static synchronized void removeCustomSignature(String p_custom_id) {
         if (isBuiltin(p_custom_id)) {
             // 内置签名随 APK 分发，删掉会让签名列表变空，这里直接复原。
             ensureBuiltinSignature();
             return;
         }
-        try {
-            String localConfigPath = FPAApp.appContext.getFilesDir() + "/custom_jks/config.json";
-            JSONObject json = new JSONObject(FileUtils.readString(localConfigPath));
-            json.remove(p_custom_id);
-            FileUtils.write(localConfigPath, json.toString());
-        }catch (Exception e){
-
+        if (p_custom_id == null || p_custom_id.isEmpty()) {
+            return;
         }
+        try {
+            JSONObject json = readConfig();
+            JSONObject removed = json.optJSONObject(p_custom_id);
+            if (removed == null && !json.has(p_custom_id)) {
+                return;
+            }
+            json.remove(p_custom_id);
+            writeConfig(json);
 
+            if (removed != null) {
+                String removedPath = removed.optString("path", "");
+                if (!removedPath.isEmpty()) {
+                    File candidate = new File(removedPath);
+                    File dir = customDir();
+                    String dirCanonical = dir.getCanonicalPath() + File.separator;
+                    String candidateCanonical = candidate.getCanonicalPath();
+                    boolean referencedByOthers = false;
+                    Iterator<String> keys = json.keys();
+                    while (keys.hasNext()) {
+                        JSONObject other = json.optJSONObject(keys.next());
+                        if (other != null && other.optString("path", "").equals(removedPath)) {
+                            referencedByOthers = true;
+                            break;
+                        }
+                    }
+                    if (!referencedByOthers && candidateCanonical.startsWith(dirCanonical)
+                            && candidate.isFile() && !candidate.delete()) {
+                        Log.w(TAG, "failed to delete signature key file: " + candidateCanonical);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "removeCustomSignature failed", e);
+        }
     }
     /**
      * 更新CustomSignature相关状态。
      */
-    public static void updateCustomSignature(SignConfig config) throws Exception {
+    public static synchronized void updateCustomSignature(SignConfig config) throws Exception {
+        if (config == null || config.p_custom_id == null) {
+            throw new IllegalArgumentException("invalid signature config");
+        }
         if (isBuiltin(config.p_custom_id)) {
             // 内置签名的口令与别名是写死的，改了会导致签名失败。
             return;
         }
-        String localConfigPath = FPAApp.appContext.getFilesDir() + "/custom_jks/config.json";
-        JSONObject json = new JSONObject(FileUtils.readString(localConfigPath));
-        JSONObject item = json.getJSONObject(config.p_custom_id);
+        JSONObject json = readConfig();
+        JSONObject item = json.optJSONObject(config.p_custom_id);
+        if (item == null) {
+            throw new IllegalStateException("signature not found: " + config.p_custom_id);
+        }
         item.put("name", config.name);
         item.put("key", config.key);
         item.put("alias", config.alias);
         item.put("aliaskey", config.aliasKey);
         json.put(config.p_custom_id, item);
-        FileUtils.write(localConfigPath, json.toString());
+        writeConfig(json);
     }
 
     /**
      * 处理addNewCustomSignature相关逻辑。
      */
-    public static void addNewCustomSignature(SignConfig config, byte[] jks) throws Exception {
-        String custom_p_id = String.valueOf(Math.random());
-        String localPath = FPAApp.appContext.getFilesDir() + "/custom_jks/" + custom_p_id;
-        FileUtils.write(localPath, jks);
-
-        config.path = localPath;
-
-        String localConfigPath = FPAApp.appContext.getFilesDir() + "/custom_jks/config.json";
-        JSONObject json;
-        try {
-            json = new JSONObject(FileUtils.readString(localConfigPath));
-        }catch (Exception e){
-            json = new JSONObject();
+    public static synchronized void addNewCustomSignature(SignConfig config, byte[] jks) throws Exception {
+        if (config == null) {
+            throw new IllegalArgumentException("signature config is null");
         }
+        if (jks == null || jks.length == 0) {
+            throw new IllegalArgumentException("signature keystore is empty");
+        }
+        String custom_p_id = UUID.randomUUID().toString();
+        File keyFile = new File(customDir(), custom_p_id + ".jks");
+        FileUtils.write(keyFile.getAbsolutePath(), jks);
 
-        JSONObject new_item = new JSONObject();
-        new_item.put("path", config.path);
-        new_item.put("name", config.name);
-        new_item.put("key", config.key);
-        new_item.put("alias", config.alias);
-        new_item.put("aliaskey", config.aliasKey);
-        json.put(custom_p_id, new_item);
+        config.p_custom_id = custom_p_id;
+        config.path = keyFile.getAbsolutePath();
 
-        FileUtils.write(localConfigPath, json.toString());
+        try {
+            JSONObject json = readConfig();
+            JSONObject new_item = new JSONObject();
+            new_item.put("path", config.path);
+            new_item.put("name", config.name);
+            new_item.put("key", config.key);
+            new_item.put("alias", config.alias);
+            new_item.put("aliaskey", config.aliasKey);
+            json.put(custom_p_id, new_item);
+            writeConfig(json);
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            keyFile.delete();
+            throw e;
+        }
     }
 }

@@ -82,9 +82,6 @@ public class XClass {
      * 处理newInstance相关逻辑。
      */
     public static <T> T newInstance(Class<?> clz, Class<?>[] paramTypes, Object... params) throws Exception {
-        if (paramTypes.length == 0){
-            return (T) clz.newInstance();
-        }
         return (T) getInit(clz, paramTypes).newInstance(params);
     }
     /**
@@ -126,8 +123,22 @@ public class XClass {
             }
         }
         if (realCons != null){
-            Object[] invokeParam = new Object[realCons.getParameterCount()];
+            Class<?>[] types = realCons.getParameterTypes();
+            Object[] invokeParam = new Object[types.length];
             System.arraycopy(params, 0, invokeParam, 0, params.length);
+            for (int i = params.length; i < types.length; i++) {
+                if (types[i].isPrimitive()) {
+                    if (types[i] == boolean.class) invokeParam[i] = false;
+                    else if (types[i] == char.class) invokeParam[i] = (char) 0;
+                    else if (types[i] == byte.class) invokeParam[i] = (byte) 0;
+                    else if (types[i] == short.class) invokeParam[i] = (short) 0;
+                    else if (types[i] == int.class) invokeParam[i] = 0;
+                    else if (types[i] == long.class) invokeParam[i] = 0L;
+                    else if (types[i] == float.class) invokeParam[i] = 0f;
+                    else if (types[i] == double.class) invokeParam[i] = 0d;
+                }
+            }
+            realCons.setAccessible(true);
             return (T) realCons.newInstance(invokeParam);
         }
         throw new RuntimeException("No Instance for " + clz + ",param count more than: " + params.length);

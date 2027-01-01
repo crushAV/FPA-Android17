@@ -3,6 +3,7 @@ package `fun`.fpa.utils
 import android.content.Context
 import `fun`.fpa.FPAApp
 import `fun`.fpa.provider.SignatureProvider
+import `fun`.fpa.scope.ModuleScopeProvider
 import java.io.File
 
 /**
@@ -53,6 +54,10 @@ object AppDataCleaner {
         }
         appContext.getExternalFilesDir(null)?.let { deleteChildren(it) }
         appContext.noBackupFilesDir?.let { deleteChildren(it) }
+        try {
+            ModuleScopeProvider.clearAllScopeFiles()
+        } catch (_: Throwable) {
+        }
 
         // 恢复随包内置的两个默认签名，效果与刚安装一致。
         try {

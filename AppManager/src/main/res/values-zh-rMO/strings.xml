@@ -36,6 +36,9 @@
     <string name="user_manage_install_hint">还没装到全部猫窝，点一下装给别的猫窝（还剩 %1$s 个喵）</string>
     <string name="user_manage_install_dialog_title">装到哪个猫窝</string>
     <string name="user_manage_installing_format">正在往 %1$s 猫窝里叼…</string>
+    <string name="install_result_success">装好啦喵</string>
+    <string name="install_result_failed_format">装唔到喵：%1$s</string>
+    <string name="install_launch_failed_format">打唔开安装器喵：%1$s</string>
     <string name="user_manage_install_result_title">装好啦喵</string>
     <string name="user_manage_install_result_message">%1$s\n目标猫窝：%2$s\n结果：%3$s</string>
     <string name="user_manage_install_result_unknown">装没装成本喵也懵喵</string>

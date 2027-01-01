@@ -54,7 +54,11 @@ public class ModuleClassLoader extends PathClassLoader {
         for (String dir : nativeLibraryDirs) {
             if (dir.contains(zipSeparator)) {
                 String[] split = dir.split(zipSeparator, 2);
-                String entryName = split[1] + '/' + fileName;
+                String zipDir = split[1];
+                if (!zipDir.endsWith("/")) {
+                    zipDir = zipDir + "/";
+                }
+                String entryName = zipDir + fileName;
                 try (ZipFile zipFile = new ZipFile(split[0])) {
                     ZipEntry entry = zipFile.getEntry(entryName);
                     if (entry != null && entry.getMethod() == ZipEntry.STORED) {
@@ -113,9 +117,10 @@ public class ModuleClassLoader extends PathClassLoader {
 
     @Override
     public Enumeration<URL> getResources(String name) throws IOException {
+        ClassLoader bootLoader = Object.class.getClassLoader();
         @SuppressWarnings("unchecked")
         Enumeration<URL>[] resources = (Enumeration<URL>[]) new Enumeration<?>[]{
-                Object.class.getClassLoader().getResources(name),
+                bootLoader != null ? bootLoader.getResources(name) : null,
                 findResources(name),
                 getParent() == null ? null : getParent().getResources(name)};
         return new CompoundEnumeration<>(resources);

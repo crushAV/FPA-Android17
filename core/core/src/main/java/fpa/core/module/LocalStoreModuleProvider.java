@@ -79,7 +79,7 @@ class LocalStoreModuleProvider implements IModuleProvider{
             }
 
             if (changed) {
-                FileUtils.write(scopeFilePath, updatedContent);
+                FileUtils.writeAtomic(scopeFilePath, updatedContent);
             }
         } catch (Exception e) {
             FPAHook.log0(TAG, "refresh scope module paths failed " + e);
@@ -97,12 +97,18 @@ class LocalStoreModuleProvider implements IModuleProvider{
                 continue;
             }
 
-            String packageName = scope.optString("packageName", scope.optString("pkg"));
+            String packageName = scope.optString("packageName", "");
+            if (TextUtils.isEmpty(packageName)) {
+                packageName = scope.optString("pkg", "");
+            }
             if (TextUtils.isEmpty(packageName)) {
                 continue;
             }
 
-            String apkPath = scope.optString("apkPath", scope.optString("path"));
+            String apkPath = scope.optString("apkPath", "");
+            if (TextUtils.isEmpty(apkPath)) {
+                apkPath = scope.optString("path", "");
+            }
             if (!TextUtils.isEmpty(apkPath) && new File(apkPath).exists()) {
                 continue;
             }

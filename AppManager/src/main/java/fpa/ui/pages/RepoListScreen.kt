@@ -110,7 +110,8 @@ fun RepoListScreen(onBack: () -> Unit) {
                 modules.addAll(fresh)
                 syncModuleCache(modules)
                 dataRevision += 1
-                errorMessage = null
+                // RepoCache 在刷新失败时会回退返回旧缓存，此时 lastError 仍非空，界面要继续给出错误/重试入口
+                errorMessage = RepoCache.getLastError()?.takeIf { it.isNotBlank() }
             } else if (modules.isEmpty()) {
                 errorMessage = RepoCache.getLastError()?.takeIf { it.isNotBlank() }
                     ?: context.getString(R.string.repo_load_failed)

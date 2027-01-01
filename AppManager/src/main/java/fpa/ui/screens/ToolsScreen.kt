@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,9 @@ import fpa.ui.MainUiState
 import fpa.ui.pages.FpaActionListDialog
 import fpa.ui.pages.FpaMessageDialog
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,10 +68,27 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var showExportDirActions by remember { mutableStateOf(false) }
-    // 跟随主页状态刷新：从修补页返回后能立刻看到刚修补完的导出项
-    var exportInfo by remember(state) { mutableStateOf(LastPatchExport.read(context)) }
-    var exportDir by remember(state) { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(context)) }
-    var exportDirStoredLabel by remember(state) { mutableStateOf(LastPatchExport.storedTargetLabel(context)) }
+    val appContext = context.applicationContext
+    var exportInfo by remember { mutableStateOf(LastPatchExport.read(appContext)) }
+    var exportDir by remember { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(appContext)) }
+    var exportDirStoredLabel by remember { mutableStateOf(LastPatchExport.storedTargetLabel(appContext)) }
+    // 工具页是主界面里的常驻 Tab，不会随修补页返回重建；监听 ON_RESUME 刷新导出项和导出目录。
+    val lifecycleOwner = context as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    exportInfo = LastPatchExport.read(appContext)
+                    exportDir = LastPatchExport.savedTarget(appContext)
+                    exportDirStoredLabel = LastPatchExport.storedTargetLabel(appContext)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
     val languageTag = AppLanguage.read(context)
     val systemLanguageLabel = stringResource(R.string.language_system)
     val exportTimeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
@@ -92,15 +113,15 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
 
     fun doExport(info: LastPatchInfo?) {
         if (info == null) {
-            Toast.makeText(context, context.getString(R.string.tools_export_summary_empty), Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, appContext.getString(R.string.tools_export_summary_empty), Toast.LENGTH_SHORT).show()
             return
         }
-        Async.runLoading(context) { operator ->
-            operator.setText(context.getString(R.string.tools_export_saving))
+        Async.runLoading(appContext) { operator ->
+            operator.setText(appContext.getString(R.string.tools_export_saving))
             var savedPath: String? = null
             var errorMessage: String? = null
             try {
-                savedPath = LastPatchExport.exportToConfigured(context.applicationContext, info).path
+                savedPath = LastPatchExport.exportToConfigured(appContext, info).path
             } catch (t: Throwable) {
                 errorMessage = t.message ?: t.toString()
             }
@@ -108,11 +129,11 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 val finalPath = savedPath
                 val finalError = errorMessage
                 val message = if (finalPath != null) {
-                    context.getString(R.string.tools_export_done_path_format, finalPath)
+                    appContext.getString(R.string.tools_export_done_path_format, finalPath)
                 } else {
-                    context.getString(R.string.tools_export_failed_format, finalError ?: "unknown")
+                    appContext.getString(R.string.tools_export_failed_format, finalError ?: "unknown")
                 }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
             }
         }
     }

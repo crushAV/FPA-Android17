@@ -1,5 +1,6 @@
 package fpa.core;
 
+import android.os.Build;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -77,9 +78,12 @@ public class FPAClassLoader extends ClassLoader {
         if (cl != null) {
             return cl;
         }
-        try {
-            return Object.class.getClassLoader().loadClass(name);
-        } catch (ClassNotFoundException ignored) {
+        ClassLoader bootLoader = Object.class.getClassLoader();
+        if (bootLoader != null) {
+            try {
+                return bootLoader.loadClass(name);
+            } catch (ClassNotFoundException ignored) {
+            }
         }
         try {
             return dexLoader.loadClass(name);
@@ -99,7 +103,11 @@ public class FPAClassLoader extends ClassLoader {
             if (path.contains(zipSeparator)) {
                 var split = path.split(zipSeparator, 2);
                 try (var jarFile = new JarFile(split[0])) {
-                    var entryName = split[1] + '/' + fileName;
+                    String dir = split[1];
+                    if (!dir.endsWith("/")) {
+                        dir = dir + "/";
+                    }
+                    var entryName = dir + fileName;
                     var entry = jarFile.getEntry(entryName);
                     if (entry != null && entry.getMethod() == ZipEntry.STORED) {
                         return split[0] + zipSeparator + entryName;
@@ -117,13 +125,21 @@ public class FPAClassLoader extends ClassLoader {
                 }
             }
         }
-        try (var jarFile = new JarFile(apkPath)) {
-            var entryName = apkPath + "!/" + "lib/arm64-v8a/" + fileName;
-            var entry = jarFile.getEntry("lib/arm64-v8a/" + fileName);
-            if (entry != null && entry.getMethod() == ZipEntry.STORED) {
-                return entryName;
+        if (apkPath != null) {
+            String[] abis = Build.SUPPORTED_ABIS;
+            if (abis == null || abis.length == 0) {
+                abis = new String[]{"arm64-v8a"};
             }
-        } catch (IOException ignored) { }
+            try (var jarFile = new JarFile(apkPath)) {
+                for (String abi : abis) {
+                    String entryPath = "lib/" + abi + "/" + fileName;
+                    var entry = jarFile.getEntry(entryPath);
+                    if (entry != null && entry.getMethod() == ZipEntry.STORED) {
+                        return apkPath + "!/" + entryPath;
+                    }
+                }
+            } catch (IOException ignored) { }
+        }
         return null;
     }
 
@@ -133,6 +149,9 @@ public class FPAClassLoader extends ClassLoader {
      */
     @Override
     protected URL findResource(String name) {
+        if (apkPath == null) {
+            return null;
+        }
         try (var jarFile = new JarFile(apkPath)) {
             if (jarFile.getEntry(name) == null) {
                 return null;
@@ -163,7 +182,8 @@ public class FPAClassLoader extends ClassLoader {
      */
     @Override
     public URL getResource(String name) {
-        var resource = Object.class.getClassLoader().getResource(name);
+        ClassLoader bootLoader = Object.class.getClassLoader();
+        var resource = bootLoader != null ? bootLoader.getResource(name) : null;
         if (resource != null) return resource;
         resource = findResource(name);
         if (resource != null) return resource;
@@ -175,8 +195,9 @@ public class FPAClassLoader extends ClassLoader {
      */
     @Override
     public Enumeration<URL> getResources(String name) throws IOException {
+        ClassLoader bootLoader = Object.class.getClassLoader();
         @SuppressWarnings("unchecked") final var resources = (Enumeration<URL>[]) new Enumeration<?>[]{
-                Object.class.getClassLoader().getResources(name),
+                bootLoader != null ? bootLoader.getResources(name) : null,
                 findResources(name),
                 dexLoader.getResources(name)};
         return new CompoundEnumeration<>(resources);

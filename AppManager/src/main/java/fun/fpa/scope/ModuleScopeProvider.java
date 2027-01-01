@@ -371,7 +371,7 @@ public class ModuleScopeProvider {
                 return;
             }
             String scopeFilePath = getScopeFilePath(packageName, userId);
-            if (scope == null || scope.scopes.isEmpty()) {
+            if (scope == null || !scope.hasEnabledScopes()) {
                 FileUtils.delete(new File(scopeFilePath));
                 return;
             }
@@ -576,6 +576,23 @@ public class ModuleScopeProvider {
                 appScopeInfo.scopes.remove(modulePackageName);
             }
             writeAppScope(targetPackage, appScopeInfo, userId);
+        }
+    }
+
+    /**
+     * 清理当前用户媒体目录下所有目标应用的 FPA 作用域文件，仅删除 scope 文件本身，不动其它媒体文件。
+     */
+    public static synchronized void clearAllScopeFiles() {
+        int userId = getCurrentUserId();
+        try {
+            for (String targetPackage : scanMediaScopePackages(userId)) {
+                File scopeFile = new File(getScopeFilePath(targetPackage, userId));
+                if (scopeFile.isFile() && !scopeFile.delete()) {
+                    Log.w(TAG, "Failed to delete scope file for " + targetPackage);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to clear scope files", e);
         }
     }
 

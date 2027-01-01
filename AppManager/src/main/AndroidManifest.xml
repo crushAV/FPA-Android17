@@ -47,7 +47,10 @@
         <activity android:name="fpa.ui.pages.AppPatchConfigActivity" />
         <activity android:name="fpa.ui.pages.LogViewerActivity" />
 
-        <activity android:name=".utils.SystemFileSelector$FileProxyAct"/>
+        <activity
+            android:name=".utils.SystemFileSelector$FileProxyAct"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
 
         <provider
@@ -76,7 +79,7 @@
             android:multiprocess="false" />
 
         <service android:name=".provider.InstallProvider"
-            android:exported="true">
+            android:exported="false">
         </service>
     </application>
 

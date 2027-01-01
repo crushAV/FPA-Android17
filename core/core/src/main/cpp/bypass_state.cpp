@@ -139,7 +139,13 @@ const char *redirect(const char *path) {
         }
         return path;
     }
-    return g_target.c_str();
+    // 返回线程局部副本，避免其他线程 set_paths 修改 std::string 时出现悬空指针
+    static thread_local std::string target_copy;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        target_copy = g_target;
+    }
+    return target_copy.c_str();
 }
 
 void note_probe(const char *tag, const char *path, void *return_address) {

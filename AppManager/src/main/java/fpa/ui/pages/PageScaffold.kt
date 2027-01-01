@@ -146,10 +146,12 @@ object FpaLoading {
         private set
     var message by mutableStateOf<String?>(null)
         private set
+    private var activeCount = 0
 
     @JvmStatic
     fun show(text: String?) {
         main.post {
+            activeCount++
             message = text
             visible = true
         }
@@ -163,8 +165,11 @@ object FpaLoading {
     @JvmStatic
     fun hide() {
         main.post {
-            visible = false
-            message = null
+            if (activeCount > 0) activeCount--
+            if (activeCount == 0) {
+                visible = false
+                message = null
+            }
         }
     }
 }
@@ -245,11 +250,13 @@ fun FpaPage(
     title: String,
     subtitle: String? = null,
     onBack: () -> Unit,
+    backEnabled: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
     val backdrop = rememberLayerBackdrop()
+    BackHandler(enabled = backEnabled, onBack = onBack)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -404,6 +411,7 @@ fun FpaSheet(
     title: String,
     subtitle: String? = null,
     onClose: () -> Unit,
+    dismissable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
@@ -431,7 +439,7 @@ fun FpaSheet(
         }
     }
     val dismiss: () -> Unit = {
-        if (!closing) {
+        if (dismissable && !closing) {
             closing = true
             scope.launch {
                 appear.animateTo(0f, tween(180, easing = FpaEaseOut))
@@ -442,7 +450,7 @@ fun FpaSheet(
         }
     }
     val settleCommittedBack: () -> Unit = {
-        if (!closing) {
+        if (dismissable && !closing) {
             closing = true
             scope.launch {
                 backProgress.animateTo(1f, tween(160, easing = FpaEaseOut))
@@ -451,7 +459,7 @@ fun FpaSheet(
             }
         }
     }
-    PredictiveBackHandler(enabled = !closing) { backEvents ->
+    PredictiveBackHandler(enabled = dismissable && !closing) { backEvents ->
         try {
             backEvents.collect { event ->
                 val progress = event.progress.coerceIn(0f, 1f)
@@ -535,9 +543,10 @@ fun FpaMessageDialog(
     confirmText: String? = null,
     dismissText: String? = null,
     onConfirm: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCancel: (() -> Unit)? = null
 ) {
-    WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
+    WindowDialog(show = true, title = title, onDismissRequest = { (onCancel ?: onDismiss).invoke() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

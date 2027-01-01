@@ -22,11 +22,27 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** 删除 Patch 过程中写入的缓存（与旧版 AppPatchDialog.removeCache 一致）。 */
-internal fun removePatchCache() {
+/**
+ * 只清理本次 Patch 产生的临时产物（目标 APK、重签名 split 缓存），
+ * 保留用户选择的源 APK 缓存、预签名 APK、.apks 解包目录等输入，失败后可原地重试。
+ */
+internal fun removePatchCache(config: PatchConfig?) {
     val cacheDir = FPAApp.appContext.cacheDir
-    FileUtils.delete(cacheDir)
-    if (!cacheDir.exists()) cacheDir.mkdirs()
+    fun deleteIfInCache(path: String?) {
+        if (path.isNullOrEmpty()) return
+        try {
+            val cacheCanonical = cacheDir.canonicalFile
+            val target = File(path).canonicalFile
+            if (target == cacheCanonical) return
+            if (target.path.startsWith(cacheCanonical.path + File.separator) && target.exists()) {
+                FileUtils.delete(target)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+    deleteIfInCache(config?.targetApkPath)
+    val splitCache = File(cacheDir, "split_cache")
+    if (splitCache.exists()) FileUtils.delete(splitCache)
 }
 
 private fun ensureInstallSucceeded(result: RemoteInstallResult?, onFailure: (String) -> Unit): Boolean {

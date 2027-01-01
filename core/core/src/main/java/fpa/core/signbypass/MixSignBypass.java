@@ -13,6 +13,10 @@ class MixSignBypass extends BaseNativeSignBypass {
         PMSignBypass.enableSignBypassByHook();
 
         String target = getRedirectTarget();
+        if (!hasUsableRedirect(target)) {
+            FPAHook.log0("FPA", "mix native redirect skipped: no usable redirect target");
+            return;
+        }
         NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
         FPAHook.log0("FPA", "mix native redirect enabled from " + AppEnv.selfApk + " to " + target);
     }

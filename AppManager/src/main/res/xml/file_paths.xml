@@ -6,6 +6,9 @@
     <external-path
         name="install_apk"
         path="." />
+    <external-cache-path
+        name="install_apk_external_cache"
+        path="." />
     <cache-path
         name="log_export"
         path="." />

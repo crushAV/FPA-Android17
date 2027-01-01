@@ -19,6 +19,7 @@ import java.util.zip.ZipFile;
 import fpa.ui.pages.AppPatchConfigActivity;
 import fun.fpa.R;
 import fun.fpa.utils.DataUtils;
+import fun.fpa.utils.FileUtils;
 import fun.fpa.utils.PMUtils;
 import fun.fpa.utils.async.Async;
 
@@ -39,6 +40,9 @@ public class Patcher_PrePatch {
             if (PMUtils.isapks(input_base_apk)){
                 String pkg_dec_cache_path = context.getCacheDir() + "/pre_init_apks/";
                 File preInitDir = new File(pkg_dec_cache_path);
+                if (preInitDir.exists()) {
+                    FileUtils.delete(preInitDir);
+                }
                 if (!preInitDir.exists() && !preInitDir.mkdirs()) {
                     throw new IllegalStateException("Failed to create pre_init_apks cache");
                 }
@@ -123,6 +127,10 @@ public class Patcher_PrePatch {
      */
     private static void restoreEmbeddedModules(Context context, PatchConfig config){
         if (!config.standalone) return;
+        File dir = new File(context.getCacheDir(), "embed_restore");
+        if (dir.exists()) {
+            FileUtils.delete(dir);
+        }
         try (ZipFile zf = new ZipFile(config.sourceApkPath)) {
             ZipEntry manifestEntry = zf.getEntry("fpa/modules.json");
             if (manifestEntry == null) return;
@@ -131,7 +139,6 @@ public class Patcher_PrePatch {
                 text = new String(DataUtils.readAllBytes(is));
             }
             JSONArray arr = new JSONArray(text);
-            File dir = new File(context.getCacheDir(), "embed_restore");
             if (!dir.exists() && !dir.mkdirs()) return;
             List<PatchConfig.EmbeddedModule> restored = new ArrayList<>();
             for (int i = 0; i < arr.length(); i++) {

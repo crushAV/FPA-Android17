@@ -222,26 +222,62 @@ bool containsPrivilegedProcess() {
 
 __attribute__((visibility("hidden")))
 jboolean do_io_redirect(JNIEnv *env, jclass clazz, jstring source_, jstring target_) {
-    source = env->GetStringUTFChars(source_, nullptr);
-    target = env->GetStringUTFChars(target_, nullptr);
+    if (source_ == nullptr || target_ == nullptr) {
+        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "redirect path is null");
+        return false;
+    }
+    if (seccomp_fd > 0) {
+        // 已经安装过 seccomp 过滤器，避免重复注册和创建多个监听线程
+        return true;
+    }
+    const char *srcChars = env->GetStringUTFChars(source_, nullptr);
+    const char *dstChars = env->GetStringUTFChars(target_, nullptr);
+    if (srcChars == nullptr || dstChars == nullptr) {
+        if (srcChars != nullptr) env->ReleaseStringUTFChars(source_, srcChars);
+        if (dstChars != nullptr) env->ReleaseStringUTFChars(target_, dstChars);
+        return false;
+    }
+    char *srcCopy = strdup(srcChars);
+    char *dstCopy = strdup(dstChars);
+    env->ReleaseStringUTFChars(source_, srcChars);
+    env->ReleaseStringUTFChars(target_, dstChars);
+    if (srcCopy == nullptr || dstCopy == nullptr) {
+        free(srcCopy);
+        free(dstCopy);
+        return false;
+    }
 
-    if (strlen(source) < strlen(target)){
+    if (strlen(srcCopy) < strlen(dstCopy)){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "source must be longer than target");
+        free(srcCopy);
+        free(dstCopy);
         return false;
     }
 
     if (containsPrivilegedProcess()){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "chrome privileged_process will disable some syscall, skip set hook");
+        free(srcCopy);
+        free(dstCopy);
         return false;
     }
 
+    source = srcCopy;
+    target = dstCopy;
     io_redirect_register();
     if (seccomp_fd <= 0){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "seccomp_fd error");
+        free(srcCopy);
+        free(dstCopy);
+        source = nullptr;
+        target = nullptr;
         return false;
     }
     pthread_t thread;
-    pthread_create(&thread, NULL, seccomp_notify_handler_thread, NULL);
-    pthread_setname_np(thread, "FPA_SEC_MONITOR");
+    if (pthread_create(&thread, NULL, seccomp_notify_handler_thread, NULL) == 0) {
+        pthread_detach(thread);
+        pthread_setname_np(thread, "FPA_SEC_MONITOR");
+    } else {
+        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "failed to create seccomp monitor thread");
+    }
     return true;
 }

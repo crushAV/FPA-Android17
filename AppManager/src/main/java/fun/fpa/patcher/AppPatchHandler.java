@@ -89,6 +89,8 @@ public class AppPatchHandler {
     /** 同一个 APK 只解析一次 PackageInfo，避免修补时重复解析整包。 */
     private PackageInfo archiveInfoCache;
     private String archiveInfoPath;
+    /** 从旧产物里提取出的临时原始 APK，由调用方在保存导出产物后清理。 */
+    private File extractedSourceTmp;
 
     private PackageInfo getArchiveInfo(String path) {
         if (TextUtils.isEmpty(path)) {
@@ -184,7 +186,7 @@ public class AppPatchHandler {
 
             log_print.println("Patch完成");
             return true;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             markFailure(e);
             logError("Patch失败", e);
             return false;
@@ -244,16 +246,28 @@ public class AppPatchHandler {
      * 把包内嵌的原始 APK 解到缓存并更新源路径（输入输出流都在这里关闭，失败清理半截文件）。
      */
     private void extractSourceApk(ZipFile zf, ZipEntry ze) throws IOException {
-        File tmpFile = new File(FPAApp.appContext.getCacheDir(), Math.random() + ".apk");
+        cleanupExtractedSource();
+        File tmpFile = File.createTempFile("fpa_source_", ".apk", FPAApp.appContext.getCacheDir());
         try (InputStream in = zf.getInputStream(ze);
              OutputStream out = new FileOutputStream(tmpFile)) {
             DataUtils.copyStream(in, out);
-        } catch (IOException e) {
+        } catch (Throwable e) {
             //noinspection ResultOfMethodCallIgnored
             tmpFile.delete();
-            throw e;
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException(e);
         }
+        extractedSourceTmp = tmpFile;
         config.sourceApkPath = tmpFile.getAbsolutePath();
+    }
+
+    /** 清理从旧产物提取的临时原始 APK；可在导出成功后重复调用。 */
+    public void cleanupExtractedSource() {
+        File tmp = extractedSourceTmp;
+        extractedSourceTmp = null;
+        if (tmp != null) {
+            FileUtils.delete(tmp);
+        }
     }
 
     /**
@@ -421,6 +435,8 @@ public class AppPatchHandler {
         log_print.println("正在加载原始apk中...");
         FileUtils.delete(new File(config.targetApkPath));
         ZFile target = ZFile.openReadWrite(new File(config.targetApkPath),Z_FILE_OPTIONS);
+        boolean closed = false;
+        try {
         //获取key签名
         var keyStore = loadSignatureKeyStore(config.signaturePath);
 
@@ -489,11 +505,11 @@ public class AppPatchHandler {
         }
 
         try (InputStream stub = openRequiredExtraResource("extra/app_stub.dex")) {
-            addDexAtFirstFreeSlot(target, stub);
+            addDexAtFirstFreeSlot(target, null, stub);
         }
         if (config.inject_file_provider){
             try (InputStream fpDex = new FileInputStream(FPAApp.fp_path)) {
-                addDexAtFirstFreeSlot(target, fpDex);
+                addDexAtFirstFreeSlot(target, null, fpDex);
             }
             try (InputStream fp = new FileInputStream(FPAApp.fp_path)) {
                 target.add("fpa/fp", fp);
@@ -502,7 +518,16 @@ public class AppPatchHandler {
 
         target.realign();
         target.close();
+        closed = true;
         log_print.println("成功写出apk");
+        } finally {
+            if (!closed) {
+                try {
+                    target.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
     /**
      * 写入TargetApk相关内容。
@@ -510,86 +535,96 @@ public class AppPatchHandler {
     private void writeTargetApk() throws Exception {
         log_print.println("正在加载原始apk中...");
         FileUtils.delete(new File(config.targetApkPath));
-        ZFile target = ZFile.openReadWrite(new File(config.targetApkPath),Z_FILE_OPTIONS);
-        NestedZip source = target.addNestedZip(file -> "fpa/source.apk", new File(config.sourceApkPath), false);
+        ZFile target = null;
+        NestedZip source = null;
+        boolean targetClosed = false;
+        try {
+            target = ZFile.openReadWrite(new File(config.targetApkPath), Z_FILE_OPTIONS);
+            source = target.addNestedZip(file -> "fpa/source.apk", new File(config.sourceApkPath), false);
 
-        //获取key签名
-        KeyStore keyStore = loadSignatureKeyStore(config.signaturePath);
-        var privateKeyEntry =  (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
-        new SigningExtension(SigningOptions.builder()
-                .setMinSdkVersion(29)
-                .setV1SigningEnabled(true)
-                .setV2SigningEnabled(true)
-                .setV3SigningEnabled(true)
-                .setExtraSigningBlocks(ImmutableMap.copyOf(
-                        SigningBlockUtils.extractCustomBlocks(new File(config.sourceApkPath))))
-                .setCertificates((X509Certificate) privateKeyEntry.getCertificate())
-                .setKey(privateKeyEntry.getPrivateKey())
-                .build()).register(target);
+            //获取key签名
+            KeyStore keyStore = loadSignatureKeyStore(config.signaturePath);
+            var privateKeyEntry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
+            new SigningExtension(SigningOptions.builder()
+                    .setMinSdkVersion(29)
+                    .setV1SigningEnabled(true)
+                    .setV2SigningEnabled(true)
+                    .setV3SigningEnabled(true)
+                    .setExtraSigningBlocks(ImmutableMap.copyOf(
+                            SigningBlockUtils.extractCustomBlocks(new File(config.sourceApkPath))))
+                    .setCertificates((X509Certificate) privateKeyEntry.getCertificate())
+                    .setKey(privateKeyEntry.getPrivateKey())
+                    .build()).register(target);
 
-        log_print.println("写出FPA加载组件中...");
-        String configJson = generateConfigJson();
-        target.add("fpa/config.json", new ByteArrayInputStream(configJson.getBytes()));
+            log_print.println("写出FPA加载组件中...");
+            String configJson = generateConfigJson();
+            target.add("fpa/config.json", new ByteArrayInputStream(configJson.getBytes()));
 
-        addHookCorePayloads(target);
+            addHookCorePayloads(target);
 
-        try (InputStream ins = openRequiredExtraResource("extra/core.dex")) {
-            target.add("fpa/core.dex", ins);
-        }
-        try (InputStream ins = openRequiredExtraResource("extra/core.so")) {
-            target.add("fpa/core.so", ins);
-        }
-
-        addBundledWrapperPayloads(target);
-
-        try (InputStream ins = new ByteArrayInputStream(config.packageName.getBytes())) {
-            target.add("fpa/pkg", ins);
-        }
-
-        addEmbeddedModules(target);
-
-        if (!TextUtils.isEmpty(config.extra_app_apk_path)){
-            try (InputStream ins = new FileInputStream(config.extra_app_apk_path)) {
-                target.add("fpa/o_app.apk", ins);
+            try (InputStream ins = openRequiredExtraResource("extra/core.dex")) {
+                target.add("fpa/core.dex", ins);
             }
-        }
+            try (InputStream ins = openRequiredExtraResource("extra/core.so")) {
+                target.add("fpa/core.so", ins);
+            }
 
-        log_print.println("正在写出目标apk...");
-        target.add("AndroidManifest.xml", new ByteArrayInputStream(config.patched_axml));
+            addBundledWrapperPayloads(target);
 
-        for (StoredEntry entry : source.entries()) {
-            String name = entry.getCentralDirectoryHeader().getName();
-            if (target.get(name) != null) continue;
-            if (name.equals("AndroidManifest.xml")) continue;
-            if (isOldSignatureEntry(name)) continue;
-            source.addFileLink(name, name);
-        }
+            try (InputStream ins = new ByteArrayInputStream(config.packageName.getBytes())) {
+                target.add("fpa/pkg", ins);
+            }
 
-        try (InputStream stub = openRequiredExtraResource("extra/app_stub.dex")) {
-            for (int i=2;i<99;i++){
-                if (source.get("classes" + i + ".dex") == null){
-                    target.add("classes" + i + ".dex", stub);
-                    break;
+            addEmbeddedModules(target);
+
+            if (!TextUtils.isEmpty(config.extra_app_apk_path)){
+                try (InputStream ins = new FileInputStream(config.extra_app_apk_path)) {
+                    target.add("fpa/o_app.apk", ins);
+                }
+            }
+
+            log_print.println("正在写出目标apk...");
+            target.add("AndroidManifest.xml", new ByteArrayInputStream(config.patched_axml));
+
+            for (StoredEntry entry : source.entries()) {
+                String name = entry.getCentralDirectoryHeader().getName();
+                if (target.get(name) != null) continue;
+                if (name.equals("AndroidManifest.xml")) continue;
+                if (isOldSignatureEntry(name)) continue;
+                source.addFileLink(name, name);
+            }
+
+            try (InputStream stub = openRequiredExtraResource("extra/app_stub.dex")) {
+                addDexAtFirstFreeSlot(target, source, stub);
+            }
+            if (config.inject_file_provider){
+                try (InputStream fpDex = new FileInputStream(FPAApp.fp_path)) {
+                    addDexAtFirstFreeSlot(target, source, fpDex);
+                }
+                try (InputStream fp = new FileInputStream(FPAApp.fp_path)) {
+                    target.add("fpa/fp", fp);
+                }
+            }
+            target.realign();
+            target.close();
+            targetClosed = true;
+            source.close();
+            source = null;
+            log_print.println("成功写出apk");
+        } finally {
+            if (source != null) {
+                try {
+                    source.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (target != null && !targetClosed) {
+                try {
+                    target.close();
+                } catch (Throwable ignored) {
                 }
             }
         }
-        if (config.inject_file_provider){
-            try (InputStream fpDex = new FileInputStream(FPAApp.fp_path)) {
-                for (int i=2;i<99;i++){
-                    if (source.get("classes" + i + ".dex") == null){
-                        target.add("classes" + (i + 1) + ".dex", fpDex);
-                        break;
-                    }
-                }
-            }
-            try (InputStream fp = new FileInputStream(FPAApp.fp_path)) {
-                target.add("fpa/fp", fp);
-            }
-        }
-        target.realign();
-        target.close();
-        source.close();
-        log_print.println("成功写出apk");
     }
     /**
      * 处理patchAXML相关逻辑。
@@ -754,10 +789,11 @@ public class AppPatchHandler {
      * 把 dex 追加到第一个空闲的 classesN.dex 槽位。
      * 注意必须连续占位：中间留空会让 ART 只加载到空缺前一个 dex。
      */
-    private static void addDexAtFirstFreeSlot(ZFile target, InputStream input) throws IOException {
+    private static void addDexAtFirstFreeSlot(ZFile target, NestedZip source, InputStream input) throws IOException {
         for (int i = 2; i < 99; i++) {
-            if (target.get("classes" + i + ".dex") == null) {
-                target.add("classes" + i + ".dex", input);
+            String name = "classes" + i + ".dex";
+            if (target.get(name) == null && (source == null || source.get(name) == null)) {
+                target.add(name, input);
                 return;
             }
         }
@@ -841,7 +877,7 @@ public class AppPatchHandler {
     /**
      * 处理markFailure相关逻辑。
      */
-    private void markFailure(Exception exception) {
+    private void markFailure(Throwable exception) {
         String detail = exception == null ? "未知错误" : exception.getMessage();
         if (TextUtils.isEmpty(detail) && exception != null) {
             detail = exception.getClass().getSimpleName();
@@ -852,7 +888,7 @@ public class AppPatchHandler {
     /**
      * 同时输出错误到界面日志和 logcat。
      */
-    private void logError(String message, Exception exception) {
+    private void logError(String message, Throwable exception) {
         if (exception == null) {
             log_print.println(message);
             Log.e(TAG, message);

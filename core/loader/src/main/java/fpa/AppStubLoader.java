@@ -56,17 +56,19 @@ public class AppStubLoader {
             }
 
             Log.d("FPA", "Load from " + appInfo.sourceDir);
-            ZipFile zf = new ZipFile(appInfo.sourceDir);
-            ZipEntry ze = zf.getEntry("fpa/core.dex");
-            if (ze == null) {
-                // 不是 FPA 补丁包（或被二次打包抹掉了），直接走原版逻辑
-                zf.close();
-                loaded = true;
-                bootstrapLog("AppStubLoader", "no fpa/core.dex, run as stock");
-                return;
+            byte[] dex;
+            try (ZipFile zf = new ZipFile(appInfo.sourceDir)) {
+                ZipEntry ze = zf.getEntry("fpa/core.dex");
+                if (ze == null) {
+                    // 不是 FPA 补丁包（或被二次打包抹掉了），直接走原版逻辑
+                    loaded = true;
+                    bootstrapLog("AppStubLoader", "no fpa/core.dex, run as stock");
+                    return;
+                }
+                try (InputStream is = zf.getInputStream(ze)) {
+                    dex = readAllBytes(is);
+                }
             }
-            byte[] dex = readAllBytes(zf.getInputStream(ze));
-            zf.close();
 
             ClassLoader core_loader = loadDexInMemory(dex);
             Method core_init = core_loader.loadClass("fpa.core.CoreEntry").getMethod("loadAppInPack", ClassLoader.class, ApplicationInfo.class);
@@ -92,7 +94,9 @@ public class AppStubLoader {
             if (ze == null) {
                 return null;
             }
-            return new org.json.JSONObject(new String(readAllBytes(zf.getInputStream(ze))));
+            try (InputStream is = zf.getInputStream(ze)) {
+                return new org.json.JSONObject(new String(readAllBytes(is), java.nio.charset.StandardCharsets.UTF_8));
+            }
         } catch (Throwable t) {
             Log.w("FPA", "read config.json failed: " + t);
             return null;

@@ -44,7 +44,7 @@ import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import fun.fpa.FPAApp;
 
@@ -52,7 +52,7 @@ import fun.fpa.FPAApp;
  * 负责SystemFileSelector相关逻辑。
  */
 public class SystemFileSelector {
-    private static final HashMap<Integer,OnFileSelectResult> fileSelectResult = new HashMap<>();
+    private static final ConcurrentHashMap<Integer,OnFileSelectResult> fileSelectResult = new ConcurrentHashMap<>();
     /**
      * 定义OnFileSelectResult相关能力约束。
      */
@@ -66,6 +66,7 @@ public class SystemFileSelector {
      * 处理selectFiles相关逻辑。
      */
     public static void selectFiles(String title, String types, OnFileSelectResult result){
+        if (result == null) return;
         int iHash = result.hashCode();
         fileSelectResult.put(iHash,result);
 
@@ -76,7 +77,12 @@ public class SystemFileSelector {
         intent.putExtra("title",title);
         intent.putExtra("hash",iHash);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        FPAApp.appContext.startActivity(intent);
+        try {
+            FPAApp.appContext.startActivity(intent);
+        } catch (Throwable t) {
+            fileSelectResult.remove(iHash);
+            Log.w("SystemFileSelector", "start file picker failed", t);
+        }
     }
     /**
      * 负责FileProxyAct相关逻辑。
@@ -98,6 +104,7 @@ public class SystemFileSelector {
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 startActivityForResult(Intent.createChooser(intent,title),2);
             }catch (Throwable e){
+                fileSelectResult.remove(getIntent().getIntExtra("hash", 0));
                 finish();
             }
         }
@@ -108,18 +115,30 @@ public class SystemFileSelector {
         @Override
         protected void onActivityResult(int requestCode, int resultCode, Intent data) {
             super.onActivityResult(requestCode, resultCode, data);
+            int hash = getIntent().getIntExtra("hash", 0);
+            OnFileSelectResult result = fileSelectResult.remove(hash);
             try {
-                if (resultCode == RESULT_OK){
-                    int hash = getIntent().getIntExtra("hash",0);
+                if (resultCode == RESULT_OK && data != null && result != null){
                     Uri u = data.getData();
-                    getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    DocumentFile file = DocumentFile.fromSingleUri(FPAApp.appContext,u);
-                    OnFileSelectResult result = fileSelectResult.get(hash);
-                    new Handler(Looper.getMainLooper()).post(()->{
-                        result.onSelectResult(file);
-                    });
+                    if (u != null) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Throwable t) {
+                            Log.w("SystemFileSelector", "takePersistableUriPermission failed", t);
+                        }
+                        DocumentFile file = DocumentFile.fromSingleUri(FPAApp.appContext, u);
+                        if (file != null) {
+                            new Handler(Looper.getMainLooper()).post(()->{
+                                try {
+                                    result.onSelectResult(file);
+                                } catch (Throwable t) {
+                                    Log.w("SystemFileSelector", "file select callback failed", t);
+                                }
+                            });
+                        }
+                    }
                 }
-            }catch (Exception e){
+            }catch (Throwable e){
                 Log.d("SystemFileSelector",Log.getStackTraceString(e));
             }finally {
                 finish();

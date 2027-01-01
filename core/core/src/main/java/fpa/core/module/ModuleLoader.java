@@ -350,7 +350,9 @@ public class ModuleLoader {
             }
 
             if (targetApiVersion >= 100) {
-                for (int apiVersion = minApiVersion; apiVersion <= targetApiVersion; apiVersion++) {
+                int start = Math.max(minApiVersion, 100);
+                int end = Math.min(targetApiVersion, 200);
+                for (int apiVersion = start; apiVersion <= end; apiVersion++) {
                     apiVersions.add(apiVersion);
                 }
             } else if (minApiVersion >= 100) {

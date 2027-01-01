@@ -45,6 +45,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import `fun`.fpa.BuildConfig
@@ -112,6 +113,8 @@ fun UserManageScreen(
         errorMessage = null
         try {
             items = withContext(Dispatchers.IO) { loadManagedApps(context, tab) }
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
             items = emptyList()
             errorMessage = context.getString(R.string.async_error_format, t.message ?: t.toString())

@@ -14,4 +14,9 @@ abstract class BaseNativeSignBypass implements SignBypassLevel {
         }
         return AppEnv.o_apk_path;
     }
+
+    protected boolean hasUsableRedirect(String target) {
+        return AppEnv.selfApk != null && target != null && !target.isEmpty()
+                && new java.io.File(target).isFile();
+    }
 }

@@ -76,8 +76,8 @@ public class RemoteModuleProvider implements IModuleProvider{
                 continue;
             }
             RemoteModule remoteModule = new RemoteModule();
-            remoteModule.apkPath = obj.optString("apkPath", obj.optString("path"));
-            remoteModule.packageName = obj.optString("packageName", obj.optString("pkg"));
+            remoteModule.apkPath = firstNonEmpty(obj, "apkPath", "path");
+            remoteModule.packageName = firstNonEmpty(obj, "packageName", "pkg");
             remoteModule.useApiLevel = obj.optInt("useApiLevel", obj.optInt("apiLevel"));
             if (TextUtils.isEmpty(remoteModule.apkPath) || TextUtils.isEmpty(remoteModule.packageName)) {
                 continue;
@@ -92,12 +92,26 @@ public class RemoteModuleProvider implements IModuleProvider{
      */
     private static void appendSharedScopeModules(List<RemoteModule> remoteModules, JSONArray arr) throws JSONException {
         for (int i = 0; i < arr.length(); i++) {
-            JSONObject obj = arr.getJSONObject(i);
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) {
+                continue;
+            }
             RemoteModule remoteModule = new RemoteModule();
-            remoteModule.apkPath = obj.getString("path");
-            remoteModule.packageName = obj.getString("pkg");
+            remoteModule.apkPath = firstNonEmpty(obj, "path", "apkPath");
+            remoteModule.packageName = firstNonEmpty(obj, "pkg", "packageName");
             remoteModule.useApiLevel = obj.optInt("useApiLevel", obj.optInt("apiLevel"));
+            if (TextUtils.isEmpty(remoteModule.apkPath) || TextUtils.isEmpty(remoteModule.packageName)) {
+                continue;
+            }
             remoteModules.add(remoteModule);
         }
+    }
+
+    private static String firstNonEmpty(JSONObject obj, String firstKey, String secondKey) {
+        String value = obj.optString(firstKey, "");
+        if (TextUtils.isEmpty(value)) {
+            value = obj.optString(secondKey, "");
+        }
+        return value;
     }
 }

@@ -95,6 +95,7 @@ public final class RepoCache {
             sStarted = true;
             sLatch = new CountDownLatch(1);
         }
+        final CountDownLatch latch = sLatch;
         Context appContext = context.getApplicationContext();
         EXECUTOR.execute(() -> {
             try {
@@ -109,7 +110,7 @@ public final class RepoCache {
                 List<RepoData.ModuleInfo> loaded = loadFromDisk(appContext);
                 if (loaded != null && !loaded.isEmpty()) {
                     sModules = loaded;
-                    sLatch.countDown();
+                    latch.countDown();
                 }
                 synchronized (FETCH_LOCK) {
                     fetchLocked(appContext);
@@ -117,10 +118,10 @@ public final class RepoCache {
             } catch (Throwable t) {
                 Log.w(TAG, "prefetch failed", t);
                 if (sLastError == null) {
-                    sLastError = String.valueOf(t.getMessage());
+                    sLastError = String.valueOf(t);
                 }
             } finally {
-                sLatch.countDown();
+                latch.countDown();
             }
         });
     }
@@ -173,11 +174,25 @@ public final class RepoCache {
         return sLastError;
     }
 
+    /** 清除全部内存缓存状态（清理应用数据后调用），避免界面继续展示已删除的列表。 */
+    public static void reset() {
+        synchronized (RepoCache.class) {
+            synchronized (FETCH_LOCK) {
+                sModules = null;
+                sLatch = null;
+                sStarted = false;
+                sLastFetchAt = 0;
+                sLastError = null;
+            }
+        }
+    }
+
     /** 调用方必须持有 FETCH_LOCK。 */
     private static boolean fetchLocked(Context context) {
         long now = System.currentTimeMillis();
         List<RepoData.ModuleInfo> current = sModules;
-        if (current != null && sLastFetchAt > 0 && now - sLastFetchAt < REFRESH_DEBOUNCE_MS) {
+        if (current != null && sLastError == null && sLastFetchAt > 0
+                && now - sLastFetchAt < REFRESH_DEBOUNCE_MS) {
             return true;
         }
         List<RepoData.ModuleInfo> fresh = fetch(context);
@@ -242,18 +257,17 @@ public final class RepoCache {
         if (parent != null && !parent.exists()) {
             parent.mkdirs();
         }
-        File tmp = new File(parent, CACHE_FILE + ".tmp");
+        File tmp = new File(parent, CACHE_FILE + ".tmp." + System.nanoTime());
         try (FileOutputStream fos = new FileOutputStream(tmp);
              BufferedOutputStream bos = new BufferedOutputStream(fos);
              GZIPOutputStream gz = new GZIPOutputStream(bos)) {
             gz.write(payload.getBytes(StandardCharsets.UTF_8));
         }
-        if (file.exists()) {
-            file.delete();
-        }
         if (!tmp.renameTo(file)) {
-            Log.w(TAG, "rename repo cache failed");
-            tmp.delete();
+            if (!(file.exists() && file.delete() && tmp.renameTo(file))) {
+                Log.w(TAG, "rename repo cache failed");
+                tmp.delete();
+            }
         }
     }
 

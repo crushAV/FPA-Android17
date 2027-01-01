@@ -78,7 +78,11 @@ public final class RemoteAccessBridge {
      */
     public static ParcelFileDescriptor openRemoteFile(Context context, String modulePackageName, String name) throws FileNotFoundException {
         try {
-            return requireService(context).openRemoteFile(modulePackageName, name);
+            IRemoteAccessService service = requireService(context);
+            if (service == NoOpRemoteAccessService.INSTANCE) {
+                throw new FileNotFoundException("FPA manager unavailable");
+            }
+            return service.openRemoteFile(modulePackageName, name);
         } catch (RemoteException e) {
             onRemoteFailure(e);
             throw new FileNotFoundException(String.valueOf(e.getMessage()));
@@ -114,7 +118,11 @@ public final class RemoteAccessBridge {
      */
     static boolean updateRemotePreferences(Context context, String modulePackageName, String group, Bundle diff) {
         try {
-            requireService(context).updateRemotePreferences(modulePackageName, group, diff);
+            IRemoteAccessService service = requireService(context);
+            if (service == NoOpRemoteAccessService.INSTANCE) {
+                return false;
+            }
+            service.updateRemotePreferences(modulePackageName, group, diff);
             return true;
         } catch (RemoteException e) {
             onRemoteFailure(e);

@@ -110,7 +110,7 @@ public class FPAHookDispatcher {
         }
 
         if (!param.isResolved() && !param.isSkipped() && param.getThrowable() == null) {
-            return param.proceed();
+            return dispatchInternal(param, callbacks, index + 1);
         }
         if (param.getThrowable() != null) {
             throw param.getThrowable();
@@ -157,7 +157,9 @@ public class FPAHookDispatcher {
 
         @Override
         protected Object invokeOriginalMethod() throws Throwable {
-            return FPAHook.invoke0(member, this0, args);
+            Object value = FPAHook.invoke0(member, this0, args);
+            this.result = value;
+            return value;
         }
     }
 }

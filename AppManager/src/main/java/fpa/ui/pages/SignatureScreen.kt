@@ -314,7 +314,11 @@ fun SignatureScreen(onBack: () -> Unit) {
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
                     }
             ) {
-            FpaPage(title = context.getString(R.string.signature_edit_title), onBack = closeForm) {
+            FpaPage(
+                title = context.getString(R.string.signature_edit_title),
+                onBack = closeForm,
+                backEnabled = false
+            ) {
                 Column(
                     modifier = Modifier
                         .weight(1f)

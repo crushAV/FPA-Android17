@@ -54,9 +54,11 @@ public class AppHelper {
                 raw = DataUtils.readAllBytes(is);
             }
             PatchAppInfo info = new PatchAppInfo();
-            JSONObject json = new JSONObject(new String(raw));
+            JSONObject json = new JSONObject(new String(raw, StandardCharsets.UTF_8));
             info.core_type = json.getInt("hook_core");
             info.vercode = json.getLong("ver");
+            info.bypass_sign_enable = json.optInt("bypass_sign_type", 0) != 0
+                    || json.optBoolean("bypass_sign_enable", false);
             return info;
         }catch (Exception e){
             return null;
@@ -100,9 +102,16 @@ public class AppHelper {
             }
 
             if (targetApiVersion >= 100) {
-                int firstApiVersion = minApiVersion >= 100 ? minApiVersion : targetApiVersion;
-                for (int apiVersion = firstApiVersion; apiVersion <= targetApiVersion; apiVersion++) {
+                int firstApiVersion = Math.max(minApiVersion >= 100 ? minApiVersion : targetApiVersion, 100);
+                int lastApiVersion = Math.min(targetApiVersion, 200);
+                for (int apiVersion = firstApiVersion; apiVersion <= lastApiVersion; apiVersion++) {
                     apiVersions.add(apiVersion);
+                }
+                if (minApiVersion > 200) {
+                    apiVersions.add(minApiVersion);
+                }
+                if (targetApiVersion > 200) {
+                    apiVersions.add(targetApiVersion);
                 }
             } else if (minApiVersion >= 100) {
                 apiVersions.add(minApiVersion);
@@ -171,8 +180,9 @@ public class AppHelper {
             if (ze != null || hasJavaInit){
                 Properties properties = new Properties();
                 if (ze != null) {
-                    try (InputStream is = zf.getInputStream(ze)) {
-                        properties.load(is);
+                    try (InputStream is = zf.getInputStream(ze);
+                         InputStreamReader reader = new InputStreamReader(is, StandardCharsets.UTF_8)) {
+                        properties.load(reader);
                     }
                 }
                 info = new ModuleAppInfo();

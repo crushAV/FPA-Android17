@@ -33,11 +33,13 @@
 package fun.fpa.utils;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * FileUtils 工具类，负责通用辅助逻辑。
@@ -83,40 +85,79 @@ public class FileUtils {
      * 处理write相关逻辑。
      */
     public static void write(String path, byte[] b){
-        File mFile = new File(path);
-        File parent = mFile.getParentFile();
-        if(!parent.exists()){
-            parent.mkdirs();
-        }
-        try {
-            FileOutputStream fos = new FileOutputStream(mFile);
-            fos.write(b);
-            fos.close();
-        }catch (IOException ioe){
-            throw new RuntimeException(ioe);
-        }
+        writeAtomic(path, b);
     }
     /**
      * 处理write相关逻辑。
      */
     public static void write(String path, String s){
-        write(path, s.getBytes());
+        writeAtomic(path, s);
+    }
+    /**
+     * 原子写入文件：先写同目录临时文件并刷盘，再 rename 覆盖目标，避免写到一半被杀留下损坏文件。
+     */
+    public static void writeAtomic(String path, byte[] b) {
+        if (b == null) {
+            throw new IllegalArgumentException("write data is null");
+        }
+        File mFile = new File(path);
+        File parent = mFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
+            throw new RuntimeException("Failed to create parent dir: " + parent.getAbsolutePath());
+        }
+        File tmp = new File(parent, mFile.getName() + ".tmp." + System.nanoTime());
+        boolean renamed = false;
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(b);
+                fos.flush();
+                try {
+                    fos.getFD().sync();
+                } catch (IOException ignored) {
+                }
+            }
+            if (!tmp.renameTo(mFile)) {
+                // 某些文件系统上 rename 不能覆盖已有文件，退回到删旧+改名
+                if (mFile.exists() && !mFile.delete()) {
+                    throw new IOException("Failed to delete existing file: " + mFile.getAbsolutePath());
+                }
+                if (!tmp.renameTo(mFile)) {
+                    throw new IOException("Failed to rename temp file to: " + mFile.getAbsolutePath());
+                }
+            }
+            renamed = true;
+        } catch (IOException ioe) {
+            throw new RuntimeException(ioe);
+        } finally {
+            if (!renamed && tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
+    }
+    /**
+     * 处理write相关逻辑。
+     */
+    public static void writeAtomic(String path, String s) {
+        writeAtomic(path, s == null ? "".getBytes(StandardCharsets.UTF_8) : s.getBytes(StandardCharsets.UTF_8));
     }
     /**
      * 读取Bytes相关内容。
      */
     public static byte[] readBytes(String path){
         File mFile = new File(path);
-        if(!mFile.exists()){
+        if(!mFile.exists() || !mFile.isFile()){
             return null;
         }
-        try {
-            FileInputStream fis = new FileInputStream(mFile);
-            byte[] b = new byte[(int)mFile.length()];
-            fis.read(b);
-            fis.close();
-            return b;
-        }catch (IOException ioe){
+        try (FileInputStream fis = new FileInputStream(mFile)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = fis.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+            return out.toByteArray();
+        } catch (IOException ioe){
             throw new RuntimeException(ioe);
         }
     }
@@ -128,7 +169,7 @@ public class FileUtils {
         if(b == null){
             return null;
         }
-        return new String(b);
+        return new String(b, StandardCharsets.UTF_8);
     }
     /**
      * 处理delete相关逻辑。
@@ -154,8 +195,9 @@ public class FileUtils {
     public static void copy(String from, String to){
         File fromFile = new File(from);
         File toFile = new File(to);
-        if (!toFile.getParentFile().exists()){
-            toFile.getParentFile().mkdirs();
+        File parent = toFile.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
         }
         if (fromFile.isDirectory()){
             if (!toFile.exists()){
