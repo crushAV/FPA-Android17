@@ -719,7 +719,10 @@ public class ModuleScopeProvider {
     public static synchronized int importScopesFromBackup(JSONObject payload, boolean merge) throws IOException {
         validateScopesForBackup(payload);
         int userId = getCurrentUserId();
-        JSONObject targets = payload.getJSONObject("targets");
+        JSONObject targets = payload.optJSONObject("targets");
+        if (targets == null) {
+            throw new IllegalArgumentException("scope targets missing");
+        }
         LinkedHashMap<String, AppScopeInfo> incoming = new LinkedHashMap<>();
         Iterator<String> keys = targets.keys();
         while (keys.hasNext()) {
@@ -727,8 +730,12 @@ public class ModuleScopeProvider {
             if (!isValidPackageName(targetPackage)) {
                 throw new IllegalArgumentException("invalid target package: " + targetPackage);
             }
+            JSONObject targetJson = targets.optJSONObject(targetPackage);
+            if (targetJson == null) {
+                throw new IllegalArgumentException("invalid scope entry: " + targetPackage);
+            }
             AppScopeInfo parsed = new AppScopeInfo();
-            parsed.fromJson(targets.getJSONObject(targetPackage));
+            parsed.fromJson(targetJson);
             incoming.put(targetPackage, parsed);
         }
         try {

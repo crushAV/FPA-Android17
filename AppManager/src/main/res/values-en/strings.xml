@@ -477,7 +477,7 @@ Alias: %2$s</string>
     <string name="patch_advisor_issue_embedded_without_standalone_title">Embedded modules will not take effect</string>
     <string name="patch_advisor_issue_embedded_without_standalone_detail_format">%1$d embedded modules selected but standalone mode is off; turn on standalone mode or remove them</string>
     <string name="patch_advisor_issue_bypass_disabled_title">Signature bypass disabled</string>
-    <string name="patch_advisor_issue_bypass_disabled_detail">Only suitable for apps without signature checks; verify the target app's behavior</string>
+    <string name="patch_advisor_issue_bypass_disabled_detail">Only suitable for apps without signature checks; verify the target app\'s behavior</string>
     <string name="patch_advisor_issue_large_modules_title">Many embedded modules</string>
     <string name="patch_advisor_issue_large_modules_detail_format">%1$d embedded modules may increase APK size and startup overhead</string>
     <string name="patch_advisor_issue_export_lost_title">Export directory permission expired</string>

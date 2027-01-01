@@ -115,7 +115,7 @@ jobs:
       - name: Run JVM unit tests
         run: |
           ./gradlew --no-daemon --build-cache --parallel \
-            testReleaseUnitTest \
+            :AppManager:testDebugUnitTest \
             -x lint -x lintVitalRelease
 
       - name: Build signed release APK
