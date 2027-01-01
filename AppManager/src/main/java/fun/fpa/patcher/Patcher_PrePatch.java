@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -98,6 +99,8 @@ public class Patcher_PrePatch {
                     }
                 }catch (Exception ignored){ }
 
+                restoreEmbeddedModules(context, newConfig);
+
                 try (ZipFile zf = new ZipFile(newConfig.sourceApkPath)) {
                     ZipEntry ze = zf.getEntry("fpa/o_app.apk");
                     if (ze != null) {
@@ -113,6 +116,45 @@ public class Patcher_PrePatch {
 
             Async.runOnUi(() -> prePatchApkInn(context, newConfig));
         });
+    }
+
+    /**
+     * 重新 Patch 时恢复上次内置的模块清单，避免独立模式产物丢掉已选模块。
+     */
+    private static void restoreEmbeddedModules(Context context, PatchConfig config){
+        if (!config.standalone) return;
+        try (ZipFile zf = new ZipFile(config.sourceApkPath)) {
+            ZipEntry manifestEntry = zf.getEntry("fpa/modules.json");
+            if (manifestEntry == null) return;
+            String text;
+            try (InputStream is = zf.getInputStream(manifestEntry)) {
+                text = new String(DataUtils.readAllBytes(is));
+            }
+            JSONArray arr = new JSONArray(text);
+            File dir = new File(context.getCacheDir(), "embed_restore");
+            if (!dir.exists() && !dir.mkdirs()) return;
+            List<PatchConfig.EmbeddedModule> restored = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String pkg = item.optString("packageName", "");
+                String entryName = item.optString("entry", "");
+                int apiLevel = item.optInt("useApiLevel", 100);
+                if (pkg.isEmpty() || !entryName.startsWith("fpa/modules/")) continue;
+                ZipEntry moduleEntry = zf.getEntry(entryName);
+                if (moduleEntry == null) continue;
+                File out = new File(dir, pkg.replaceAll("[^A-Za-z0-9._-]", "_") + ".apk");
+                try (InputStream in = zf.getInputStream(moduleEntry);
+                     OutputStream os = new FileOutputStream(out)) {
+                    DataUtils.copyStream(in, os);
+                }
+                restored.add(new PatchConfig.EmbeddedModule(pkg, out.getAbsolutePath(), apiLevel));
+            }
+            if (!restored.isEmpty()) {
+                config.embeddedModules.clear();
+                config.embeddedModules.addAll(restored);
+            }
+        } catch (Exception ignored) { }
     }
 
     /**

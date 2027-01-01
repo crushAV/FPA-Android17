@@ -24,6 +24,8 @@ data class PatchedAppItem(
 class MainUiState {
     val apps = mutableStateListOf<PatchedAppItem>()
     var loading by mutableStateOf(true)
+    /** 用户主动下拉刷新时为 true，区别于首次进入的整页加载。 */
+    var refreshing by mutableStateOf(false)
     var query by mutableStateOf("")
     var shizukuEnabled by mutableStateOf(false)
     var shizukuGranted by mutableStateOf(false)

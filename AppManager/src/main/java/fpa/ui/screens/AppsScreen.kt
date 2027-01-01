@@ -42,6 +42,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -74,7 +75,21 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val refreshTexts = listOf(
+        stringResource(R.string.refresh_pull_down),
+        stringResource(R.string.refresh_release),
+        stringResource(R.string.refresh_refreshing),
+        stringResource(R.string.refresh_refreshed)
+    )
+
+    PullToRefresh(
+        isRefreshing = state.refreshing,
+        onRefresh = actions.refresh,
+        modifier = Modifier.fillMaxSize(),
+        color = accent,
+        refreshTexts = refreshTexts
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
             title = "FPA",
             subtitle = stringResource(R.string.apps_subtitle_format, BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE, state.apps.size),
@@ -181,6 +196,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                 }
             }
         }
+    }
     }
 
     if (showAddDialog) {

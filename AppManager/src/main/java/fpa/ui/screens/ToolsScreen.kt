@@ -1,5 +1,6 @@
 package fpa.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,8 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -26,8 +32,10 @@ import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
+import `fun`.fpa.utils.AppLanguage
 import fpa.ui.MainActions
 import fpa.ui.MainUiState
+import fpa.ui.pages.FpaActionListDialog
 import androidx.compose.ui.res.stringResource
 
 @Composable
@@ -36,6 +44,10 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     val spacing = LocalUiSpacing.current
     val accent = LocalAccentColor.current
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val context = LocalContext.current
+    var showLanguagePicker by remember { mutableStateOf(false) }
+    val languageTag = AppLanguage.read(context)
+    val systemLanguageLabel = stringResource(R.string.language_system)
 
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
@@ -93,6 +105,14 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             )
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
+                    title = stringResource(R.string.tools_language_title),
+                    summary = AppLanguage.displayName(context, languageTag, systemLanguageLabel),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_language)
+                    },
+                    onClick = { showLanguagePicker = true }
+                )
+                BasicComponent(
                     title = stringResource(R.string.tools_all_files_title),
                     summary = if (state.allFilesGranted) stringResource(R.string.tools_all_files_granted_summary) else stringResource(R.string.tools_all_files_denied_summary),
                     startAction = {
@@ -123,6 +143,24 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
             }
         }
+    }
+
+    if (showLanguagePicker) {
+        val options = listOf(
+            systemLanguageLabel,
+            "English",
+            "中文（简体）",
+            "中文（喵喵）"
+        )
+        FpaActionListDialog(
+            title = stringResource(R.string.language_picker_title),
+            options = options,
+            onSelect = { index ->
+                AppLanguage.write(context, AppLanguage.TAGS.getOrElse(index) { AppLanguage.TAG_SYSTEM })
+                (context as? Activity)?.recreate()
+            },
+            onDismiss = { showLanguagePicker = false }
+        )
     }
 }
 

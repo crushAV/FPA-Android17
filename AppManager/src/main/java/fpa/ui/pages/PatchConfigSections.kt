@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +37,8 @@ import `fun`.fpa.patcher.SignConfig
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -387,6 +392,7 @@ internal fun EmbedModulesSheet(
     val picked = remember(choices) {
         mutableStateListOf<String>().apply { addAll(initialPicked) }
     }
+    var query by remember { mutableStateOf("") }
     FpaSheet(
         title = context.getString(R.string.patch_embed_modules_pick_title),
         onClose = onClose
@@ -397,17 +403,74 @@ internal fun EmbedModulesSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.horizontal, vertical = 6.dp)
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    choices.forEach { choice ->
-                        val pkg = choice.info.packageName
-                        val checked = picked.contains(pkg)
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                label = context.getString(R.string.module_scope_search_hint),
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(22.dp),
+                        tint = colors.onSurfaceVariantSummary
+                    )
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Text(
+                                text = context.getString(R.string.common_clear),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = accent
+                            )
+                        }
+                    }
+                } else null
+            )
+            val trimmedQuery = query.trim()
+            val visibleChoices = if (trimmedQuery.isEmpty()) {
+                choices
+            } else {
+                choices.filter {
+                    it.label.contains(trimmedQuery, ignoreCase = true) ||
+                        it.info.packageName.contains(trimmedQuery, ignoreCase = true) ||
+                        it.version.contains(trimmedQuery, ignoreCase = true)
+                }
+            }
+            if (visibleChoices.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = context.getString(R.string.empty_no_match),
+                        style = MiuixTheme.textStyles.body2,
+                        color = colors.onSurfaceVariantSummary
+                    )
+                }
+            } else {
+                visibleChoices.forEach { choice ->
+                    val pkg = choice.info.packageName
+                    val checked = picked.contains(pkg)
+                    // 与模块作用域保持一致：点卡片打开模块设置页/主页，右侧开关负责勾选
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        onClick = { launchSpecificActivityOrMain(context, pkg) }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (checked) picked.remove(pkg) else picked.add(pkg)
-                                }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -424,14 +487,16 @@ internal fun EmbedModulesSheet(
                                     color = colors.onSurfaceVariantSummary
                                 )
                             }
-                            if (checked) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check),
-                                    contentDescription = context.getString(R.string.common_selected),
-                                    modifier = Modifier.size(20.dp),
-                                    tint = accent
-                                )
-                            }
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        if (!picked.contains(pkg)) picked.add(pkg)
+                                    } else {
+                                        picked.remove(pkg)
+                                    }
+                                }
+                            )
                         }
                     }
                 }

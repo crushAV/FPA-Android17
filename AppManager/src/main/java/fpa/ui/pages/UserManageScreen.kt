@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -421,7 +421,7 @@ private fun buildAppInfo(pm: PackageManager, packageInfo: PackageInfo): IAppInfo
 }
 
 /** 多用户管理页宿主 Activity。 */
-class UserManagementActivity : ComponentActivity() {
+class UserManagementActivity : FpaActivity() {
     private var currentTab by mutableStateOf(TAB_MODULES)
 
     override fun onCreate(savedInstanceState: Bundle?) {

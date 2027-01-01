@@ -5,7 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fpa.ui.theme.LocalAccentColor
@@ -49,9 +51,12 @@ import `fun`.fpa.scope.ModuleScopeProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private class ScopeRow(
@@ -86,6 +91,7 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
     var rows by remember { mutableStateOf<List<ScopeRow>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var apiTarget by remember { mutableStateOf<ScopeRow?>(null) }
+    var query by remember { mutableStateOf("") }
 
     LaunchedEffect(targetApp) {
         val loaded = withContext(Dispatchers.IO) {
@@ -184,27 +190,84 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = spacing.horizontal,
-                        end = spacing.horizontal,
-                        top = 6.dp,
-                        bottom = bottomInset + 24.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(spacing.listGap)
-                ) {
-                    items(items = rows, key = { it.app.packageName }) { row ->
-                        ScopeModuleCard(
-                            row = row,
-                            onToggle = { checked ->
-                                row.enabled = checked
-                                row.scope.globalEnable = checked
-                                persist()
-                            },
-                            onPickApi = { apiTarget = row },
-                            onOpenModule = { launchSpecificActivityOrMain(context, row.app.packageName) }
+                if (!loading) {
+                    TextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.horizontal, vertical = 6.dp),
+                        label = stringResource(R.string.module_scope_search_hint),
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = null,
+                                modifier = Modifier.padding(start = 14.dp, end = 8.dp).size(22.dp),
+                                tint = colors.onSurfaceVariantSummary
+                            )
+                        },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { query = "" },
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.common_clear),
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = accent
+                                    )
+                                }
+                            }
+                        } else null
+                    )
+                }
+                val trimmedQuery = query.trim()
+                val visibleRows = if (trimmedQuery.isEmpty()) {
+                    rows
+                } else {
+                    rows.filter {
+                        (it.app.name ?: "").contains(trimmedQuery, ignoreCase = true) ||
+                            it.app.packageName.contains(trimmedQuery, ignoreCase = true)
+                    }
+                }
+                if (!loading && visibleRows.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomInset + 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_no_match),
+                            style = MiuixTheme.textStyles.body2,
+                            color = colors.onSurfaceVariantSummary
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = spacing.horizontal,
+                            end = spacing.horizontal,
+                            top = 6.dp,
+                            bottom = bottomInset + 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(spacing.listGap)
+                    ) {
+                        items(items = visibleRows, key = { it.app.packageName }) { row ->
+                            ScopeModuleCard(
+                                row = row,
+                                onToggle = { checked ->
+                                    row.enabled = checked
+                                    row.scope.globalEnable = checked
+                                    persist()
+                                },
+                                onPickApi = { apiTarget = row },
+                                onOpenModule = { launchSpecificActivityOrMain(context, row.app.packageName) }
+                            )
+                        }
                     }
                 }
             }
@@ -345,7 +408,7 @@ fun launchSpecificActivityOrMain(context: Context, packageName: String) {
 }
 
 /** 模块作用域页宿主 Activity。 */
-class ModuleScopeActivity : ComponentActivity() {
+class ModuleScopeActivity : FpaActivity() {
     companion object {
         private const val EXTRA_TARGET_APP = "target_app"
 

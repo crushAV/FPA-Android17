@@ -17,7 +17,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -41,7 +40,7 @@ import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
 import `fun`.fpa.utils.UserUtils
 import `fun`.fpa.utils.async.Async
-import fpa.ui.FpaSplashHost
+import fpa.ui.FpaActivity
 import fpa.ui.MainActions
 import fpa.ui.MainScreen
 import fpa.ui.MainUiState
@@ -69,7 +68,7 @@ import java.io.InputStream
  * 应用主页面：基于 Miuix Compose 的应用列表 / 工具 / 外观 / 关于四栏界面，
  * 底部为 AndroidLiquidGlass 的悬浮液态玻璃导航栏。
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FpaActivity() {
 
     companion object {
         private var onAppListChangedCallback: (() -> Unit)? = null
@@ -126,7 +125,7 @@ class MainActivity : ComponentActivity() {
         themeSettings = themePrefs.load()
 
         actions = MainActions(
-            refresh = { reloadPatchedAppList() },
+            refresh = { reloadPatchedAppList(userInitiated = true) },
             pickInstalledApp = { startActivity(Intent(this, AppPickerActivity::class.java)) },
             pickApkFile = { pickApkFile() },
             openScope = { item ->
@@ -201,8 +200,6 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { showVersionDialog = false }
                         )
                     }
-                    // 液态玻璃品牌启动页：覆盖在首屏之上，数据就绪后淡出
-                    FpaSplashHost(state = uiState, settings = themeSettings)
                 }
             }
         }
@@ -486,10 +483,14 @@ class MainActivity : ComponentActivity() {
         }, "fpa-sync-scopes").start()
     }
 
-    private fun reloadPatchedAppList() {
+    private fun reloadPatchedAppList(userInitiated: Boolean = false) {
         if (reloadingApps || isFinishing || isDestroyed) return
         reloadingApps = true
-        uiState.loading = true
+        if (userInitiated) {
+            uiState.refreshing = true
+        } else {
+            uiState.loading = true
+        }
 
         Thread({
             val items = ArrayList<PatchedAppItem>()
@@ -526,6 +527,7 @@ class MainActivity : ComponentActivity() {
                         }
                     } finally {
                         uiState.loading = false
+                        uiState.refreshing = false
                         reloadingApps = false
                     }
                 }

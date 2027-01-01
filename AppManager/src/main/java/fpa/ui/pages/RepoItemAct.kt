@@ -4,13 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import `fun`.fpa.repo.RepoData
 
 /** 仓库详情页宿主（Compose 重写，替代原来的 XML 版 RepoItemAct）。 */
-class RepoItemAct : ComponentActivity() {
+class RepoItemAct : FpaActivity() {
 
     companion object {
         /** 仓库列表页写入的模块详情缓存，按包名索引。 */

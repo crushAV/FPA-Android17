@@ -11,7 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -421,7 +421,7 @@ private fun LogEntryCard(row: LogRow) {
 }
 
 /** 日志查看页宿主 Activity（原来的 LogViewerActivity + LogViewerAdapter）。 */
-class LogViewerActivity : ComponentActivity() {
+class LogViewerActivity : FpaActivity() {
 
     companion object {
         private const val EXTRA_TARGET_PACKAGE = "target_package"

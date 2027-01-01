@@ -90,8 +90,10 @@ fun PatchConfigScreen(
         mutableStateOf(PatchConfig.coerceBypassType(engine, config.bypass_sign_type))
     }
     var injectFileProvider by remember { mutableStateOf(config.inject_file_provider) }
-    var useDynamicLoader by remember { mutableStateOf(config.useDynamicLoader) }
-    var standalone by remember { mutableStateOf(config.standalone) }
+    // 注意：局部状态不要和 PatchConfig 字段同名，否则在 apply 里会被局部变量遮蔽，
+    // 导致 standalone / useDynamicLoader 根本没有写进真正的 PatchConfig。
+    var dynamicLoaderEnabled by remember { mutableStateOf(config.useDynamicLoader) }
+    var standaloneMode by remember { mutableStateOf(config.standalone) }
     var versionCodeText by remember { mutableStateOf(packageInfo.longVersionCode.toString()) }
     var versionCodeError by remember { mutableStateOf<String?>(null) }
     var signConfigs by remember { mutableStateOf(SignatureProvider.getSignatures()) }
@@ -227,8 +229,8 @@ fun PatchConfigScreen(
             bypass_sign_engine = engine
             bypass_sign_type = PatchConfig.coerceBypassType(engine, bypassType)
             inject_file_provider = injectFileProvider
-            useDynamicLoader = useDynamicLoader
-            standalone = standalone
+            useDynamicLoader = dynamicLoaderEnabled
+            standalone = standaloneMode
             extra_app_apk_path = extraApkPath
             packageName = appInfo.packageName
             targetApkPath = context.cacheDir.absolutePath + "/" + appInfo.packageName + ".apk"
@@ -408,8 +410,8 @@ fun PatchConfigScreen(
                 AdvancedSection(
                     expanded = advancedExpanded,
                     onToggle = { advancedExpanded = !advancedExpanded },
-                    useDynamicLoader = useDynamicLoader,
-                    onUseDynamicLoaderChange = { useDynamicLoader = it },
+                    useDynamicLoader = dynamicLoaderEnabled,
+                    onUseDynamicLoaderChange = { dynamicLoaderEnabled = it },
                     injectFileProvider = injectFileProvider,
                     onInjectFileProviderChange = { injectFileProvider = it }
                 )
@@ -418,9 +420,9 @@ fun PatchConfigScreen(
 
                 // 补丁形态
                 StandaloneSection(
-                    standalone = standalone,
+                    standalone = standaloneMode,
                     onStandaloneChange = { checked ->
-                        standalone = checked
+                        standaloneMode = checked
                         if (!checked) {
                             embedded.clear()
                             pickedModules.clear()

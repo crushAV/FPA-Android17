@@ -1,7 +1,7 @@
 package fpa.ui.pages
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -299,7 +299,7 @@ private fun SettingsField(value: String, onValueChange: (String) -> Unit, label:
 }
 
 /** 签名管理页宿主 Activity。 */
-class SignatureActivity : ComponentActivity() {
+class SignatureActivity : FpaActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

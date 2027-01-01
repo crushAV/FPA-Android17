@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.4**（versionCode 57）：关于页作者合并为 `wxichen` 与 `𝓕𝓵𝓾𝓽𝓽𝓮𝓻` 两位，作者与 Telegram / QQ 群聊各用专属图标；新增液态玻璃品牌启动页；过签引擎同步上游最新——NPatch 第 4 档升级为纯 Seccomp-BPF（SeccompV）重定向，XPatch dobby 档补齐 openat2、stat 伪装与 maps 过滤，并移植 checkSignatures 伪装。
+当前版本 **5.5**（versionCode 58）：移除 5.4 的 Compose 启动页；主页应用列表支持下拉刷新；修复独立模式因配置字段被局部变量遮蔽而失效的问题（并支持重新 Patch 恢复内置模块）；模块作用域与内置模块列表支持搜索、内置模块改为卡片跳转 + 开关勾选；工具页新增语言切换（跟随系统 / English / 中文（简体）/ 中文（喵喵））。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

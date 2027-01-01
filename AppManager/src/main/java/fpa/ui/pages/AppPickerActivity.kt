@@ -1,7 +1,7 @@
 package fpa.ui.pages
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import fpa.ui.FpaActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -151,7 +151,7 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
 }
 
 /** 应用选择页宿主 Activity。 */
-class AppPickerActivity : ComponentActivity() {
+class AppPickerActivity : FpaActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

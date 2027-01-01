@@ -2,6 +2,34 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.5] - 2027-01-01
+
+功能版本：移除 5.4 的 Compose 启动页、主页支持下拉刷新、修复独立模式失效、模块作用域与内置模块支持搜索/跳转、新增语言切换（含「中文（喵喵）」）。
+
+### 界面与交互
+
+- **移除 5.4 的 Compose 启动层**：删除 `fpa/ui/SplashScreen.kt` 与 `FpaSplashHost`，冷启动直接进入主界面；保留主题中的 `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon` 系统 Splash 配置与 `fpa_splash_background` 颜色
+- **主页下拉刷新**：`AppsScreen` 使用 Miuix `PullToRefresh`，支持在应用列表、空态与搜索态下拉刷新；新增 `MainUiState.refreshing` 区分用户主动刷新与首次加载，刷新文案走多语言
+- **模块作用域搜索**：`ModuleScopeScreen` 顶部新增搜索框，可按模块名称或包名实时过滤，无匹配时显示空态提示
+- **独立模式「选择内置模块」交互对齐模块作用域**：`EmbedModulesSheet` 每项改为独立卡片，点击卡片跳转模块设置页/主页（与模块作用域一致），右侧 `Switch` 负责勾选；列表顶部支持按模块名/包名/版本搜索
+
+### 独立模式修复
+
+- **根因**：5.2 Compose 重写 `PatchConfigScreen` 时，局部状态 `standalone`、`useDynamicLoader` 与 `PatchConfig` 同名字段冲突，在 `PatchConfig().apply { standalone = standalone }` 中被局部变量遮蔽，导致 `pc.standalone` 恒为 `false`——补丁产物既不写 `fpa/modules.json` / 内置模块，运行时也仍走管理器模式，表现为「独立模式失效」
+- 重命名局部状态为 `standaloneMode` / `dynamicLoaderEnabled` 并正确写入 `PatchConfig`，独立模式与动态加载开关恢复生效
+- **重新 Patch 恢复内置模块**：`Patcher_PrePatch` 读取上次补丁包的 `fpa/modules.json` 并把模块解到缓存，`AppPatchConfigActivity` 通过 Intent 带回 `embeddedModules`，重新 Patch 不再丢失已选内置模块
+
+### 语言
+
+- 工具页新增「语言」入口（`ic_language` 图标 + 当前语言摘要），列出 4 项：跟随系统 / English / 中文（简体）/ 中文（喵喵）
+- 移植 NPatch 的语言切换方式：新增 `fun.fpa.utils.AppLanguage`，语言 tag 存入 `CONFIG` 偏好；`FPAApp` 与新增的 `fpa.ui.FpaActivity`（全部 9 个 Activity 统一继承）在 `attachBaseContext` 时用带 Locale 的 `ConfigurationContext` 包装，选择后 `recreate()` 立即生效
+- 新增 `values-zh-rMO/strings.xml`（「中文（喵喵）」），覆盖全部 358 条文案，占位符与默认中文逐条对齐
+- 新增 `tools_language_title`、`language_system`、`language_picker_title`、`module_scope_search_hint`、`refresh_pull_down` / `refresh_release` / `refresh_refreshing` / `refresh_refreshed` 等字符串（zh / en / zh-rMO 三套齐全），同步移除已废弃的 `splash_*` 字符串
+
+### 版本
+
+- 版本号 5.5（versionCode 58）
+
 ## [5.4] - 2027-01-01
 
 功能版本：关于页作者与社区图标专属化、新增液态玻璃品牌启动页、过签引擎同步 NPatch / XPatch 上游更新。

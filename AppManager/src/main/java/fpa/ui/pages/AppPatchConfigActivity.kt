@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -14,9 +13,10 @@ import `fun`.fpa.MainActivity
 import `fun`.fpa.R
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.utils.ConfigUtils
+import fpa.ui.FpaActivity
 
 /** Patch 配置页宿主（Compose 重写，替代原来的 XML 版 AppPatchConfigActivity）。 */
-class AppPatchConfigActivity : ComponentActivity() {
+class AppPatchConfigActivity : FpaActivity() {
 
     companion object {
         private const val EXTRA_SOURCE_APK_PATH = "source_apk_path"
@@ -28,6 +28,8 @@ class AppPatchConfigActivity : ComponentActivity() {
         private const val EXTRA_EXTRA_APP_APK_PATH = "extra_app_apk_path"
         private const val EXTRA_BYPASS_SIGN_ENGINE = "bypass_sign_engine"
         private const val EXTRA_STANDALONE = "standalone"
+        private const val EXTRA_EMBEDDED = "embedded_modules"
+        private const val EMBEDDED_SEPARATOR = "\u0001"
 
         /** 创建 Patch 配置页 Intent（被 Patcher_PrePatch 调用）。 */
         @JvmStatic
@@ -49,6 +51,15 @@ class AppPatchConfigActivity : ComponentActivity() {
             intent.putExtra(EXTRA_EXTRA_APP_APK_PATH, config.extra_app_apk_path)
             // 重新 Patch 时把上次的独立模式状态带回来
             intent.putExtra(EXTRA_STANDALONE, config.standalone)
+            val embedded = config.embeddedModules
+            if (embedded != null && embedded.isNotEmpty()) {
+                val items = ArrayList<String>()
+                for (module in embedded) {
+                    if (module == null || module.packageName.isNullOrEmpty() || module.apkPath.isNullOrEmpty()) continue
+                    items.add("${module.packageName}$EMBEDDED_SEPARATOR${module.apkPath}$EMBEDDED_SEPARATOR${module.apiLevel}")
+                }
+                intent.putStringArrayListExtra(EXTRA_EMBEDDED, items)
+            }
             return intent
         }
 
@@ -73,6 +84,20 @@ class AppPatchConfigActivity : ComponentActivity() {
             config.useDynamicLoader = intent.getBooleanExtra(EXTRA_USE_DYNAMIC_LOADER, false)
             config.extra_app_apk_path = intent.getStringExtra(EXTRA_EXTRA_APP_APK_PATH)
             config.standalone = intent.getBooleanExtra(EXTRA_STANDALONE, false)
+            val embeddedItems = intent.getStringArrayListExtra(EXTRA_EMBEDDED)
+            if (!embeddedItems.isNullOrEmpty()) {
+                config.embeddedModules.clear()
+                for (item in embeddedItems) {
+                    val parts = item.split(EMBEDDED_SEPARATOR, limit = 3)
+                    if (parts.size < 3) continue
+                    val pkg = parts[0]
+                    val apkPath = parts[1]
+                    val apiLevel = parts[2].toIntOrNull() ?: 100
+                    if (pkg.isNotEmpty() && apkPath.isNotEmpty()) {
+                        config.embeddedModules.add(PatchConfig.EmbeddedModule(pkg, apkPath, apiLevel))
+                    }
+                }
+            }
             return config
         }
     }

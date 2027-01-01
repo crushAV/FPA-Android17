@@ -12,6 +12,7 @@ import java.io.InputStream;
 
 import fun.fpa.provider.SignatureProvider;
 import fun.fpa.repo.RepoCache;
+import fun.fpa.utils.AppLanguage;
 import fun.fpa.utils.DataUtils;
 import fun.fpa.utils.UserUtils;
 
@@ -36,8 +37,9 @@ public class FPAApp extends Application {
      */
     @Override
     protected void attachBaseContext(Context base) {
-        appContext = base;
-        super.attachBaseContext(base);
+        Context wrapped = AppLanguage.wrap(base);
+        appContext = wrapped;
+        super.attachBaseContext(wrapped);
     }
 
     /**
