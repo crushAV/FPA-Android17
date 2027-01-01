@@ -2,7 +2,7 @@ name: Build APK
 
 # 三种触发方式：
 # 1. push 到 main：只构建 + 上传 artifact，供冒烟验证
-# 2. push tag（v*）：构建 + 自动创建 Release 并挂上 apk 与 sha256
+# 2. push tag（v*）：构建 + 自动创建 Release 并挂上 apk（源码由 GitHub 自动附带 zip/tar.gz）
 # 3. 手动触发：同 main，仅出 artifact
 on:
   workflow_dispatch:
@@ -130,12 +130,9 @@ jobs:
         run: |
           VERSION=$(grep -m1 'versionName' AppManager/build.gradle | sed -E 's/.*versionName[[:space:]]+"?([0-9.]+)"?.*/\1/')
           APK="release/FPA-${VERSION}-android17.apk"
-          # GITHUB_ENV 只对后续 step 生效，本 step 必须用本地变量
-          APK_SHA="${APK}.sha256"
           mv "release/~FPAApp.Apk" "$APK"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "APK_NAME=$APK" >> "$GITHUB_ENV"
-          echo "APK_SHA=$APK_SHA" >> "$GITHUB_ENV"
           echo "RELEASE_TITLE=FPA ${VERSION} · Android 17" >> "$GITHUB_ENV"
           test -f "$APK" || { echo "没有产出签名包"; exit 1; }
           ls -lh "$APK"
@@ -145,15 +142,12 @@ jobs:
             | tee /tmp/certs.txt
           grep -q "cbb0937e" /tmp/certs.txt || { echo "签名证书与官方 FPA 不一致"; exit 1; }
           unzip -l "$APK" | grep -E 'assets/(fpa_app|lspatch_app)\.jks'
-          sha256sum "$APK" | tee "$APK_SHA"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: FPA-release-apk
-          path: |
-            ${{ env.APK_NAME }}
-            ${{ env.APK_SHA }}
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
           retention-days: 14
 
@@ -174,9 +168,9 @@ jobs:
           fi
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             echo "Release 已存在，改为补传附件"
-            gh release upload "$GITHUB_REF_NAME" "$APK_NAME" "$APK_SHA" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$APK_NAME" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$APK_NAME" "$APK_SHA" \
+            gh release create "$GITHUB_REF_NAME" "$APK_NAME" \
               --title "$RELEASE_TITLE" \
               --notes-file /tmp/notes.md
           fi
