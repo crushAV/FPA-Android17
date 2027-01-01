@@ -17,19 +17,31 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.os.Environment
 import android.util.Log
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
+import `fun`.fpa.FPAApp
 import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
+import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.patcher.AppPatchHandler
+import `fun`.fpa.patch.AdvisorInput
+import `fun`.fpa.patch.AdvisorReport
+import `fun`.fpa.patch.PatchAdvisor
 import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.patcher.PatchPreset
+import `fun`.fpa.patcher.PatchPresetEmbedded
+import `fun`.fpa.patcher.PatchPresetStore
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.provider.SignatureProvider
 import `fun`.fpa.utils.ConfigUtils
@@ -49,6 +61,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.Writer
+import java.util.zip.ZipFile
 
 /**
  * Patch 配置页（原来的 AppPatchConfigActivity）：
@@ -87,33 +100,210 @@ fun PatchConfigScreen(
     val appLabel = remember { appInfo.loadLabel(pm).toString() }
     val versionName = packageInfo.versionName ?: ""
 
-    var hookCore by remember { mutableStateOf(PatchConfig.normalizeHookCore(config.hook_core)) }
-    var engine by remember { mutableStateOf(PatchConfig.normalizeBypassEngine(config.bypass_sign_engine)) }
-    var bypassType by remember {
+    var hookCore by rememberSaveable { mutableStateOf(PatchConfig.normalizeHookCore(config.hook_core)) }
+    var engine by rememberSaveable { mutableStateOf(PatchConfig.normalizeBypassEngine(config.bypass_sign_engine)) }
+    var bypassType by rememberSaveable {
         mutableStateOf(PatchConfig.coerceBypassType(engine, config.bypass_sign_type))
     }
-    var injectFileProvider by remember { mutableStateOf(config.inject_file_provider) }
+    var injectFileProvider by rememberSaveable { mutableStateOf(config.inject_file_provider) }
     // 注意：局部状态不要和 PatchConfig 字段同名，否则在 apply 里会被局部变量遮蔽，
     // 导致 standalone / useDynamicLoader 根本没有写进真正的 PatchConfig。
-    var dynamicLoaderEnabled by remember { mutableStateOf(config.useDynamicLoader) }
-    var standaloneMode by remember { mutableStateOf(config.standalone) }
-    var versionCodeText by remember { mutableStateOf(packageInfo.longVersionCode.toString()) }
+    var dynamicLoaderEnabled by rememberSaveable { mutableStateOf(config.useDynamicLoader) }
+    var standaloneMode by rememberSaveable { mutableStateOf(config.standalone) }
+    var versionCodeText by rememberSaveable { mutableStateOf(packageInfo.longVersionCode.toString()) }
     var versionCodeError by remember { mutableStateOf<String?>(null) }
     var signConfigs by remember { mutableStateOf(SignatureProvider.getSignatures()) }
-    var signId by remember { mutableStateOf(ConfigUtils.readString("useSignConfigId", "") ?: "") }
-    var signIndex by remember {
+    var signId by rememberSaveable { mutableStateOf(ConfigUtils.readString("useSignConfigId", "") ?: "") }
+    var signIndex by rememberSaveable {
         mutableStateOf(resolveSignIndex(signConfigs, signId, ConfigUtils.readInt("useSignConfig", 0)))
     }
     var extraApkPath by remember { mutableStateOf(config.extra_app_apk_path) }
-    val embedded = remember {
+    val embedded = rememberSaveable(
+        saver = listSaver<SnapshotStateList<PatchConfig.EmbeddedModule>, String>(
+            save = { list ->
+                list.flatMap { listOf(it.packageName ?: "", it.apkPath ?: "", it.apiLevel.toString()) }
+            },
+            restore = { flat ->
+                mutableStateListOf<PatchConfig.EmbeddedModule>().apply {
+                    var i = 0
+                    while (i + 2 < flat.size) {
+                        val pkg = flat[i]
+                        val path = flat[i + 1]
+                        val api = flat[i + 2].toIntOrNull() ?: 1
+                        if (pkg.isNotEmpty() && path.isNotEmpty()) {
+                            add(PatchConfig.EmbeddedModule(pkg, path, api))
+                        }
+                        i += 3
+                    }
+                }
+            }
+        )
+    ) {
         mutableStateListOf<PatchConfig.EmbeddedModule>().apply { addAll(config.embeddedModules) }
     }
-    var advancedExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     var showSignatureMissing by remember { mutableStateOf(false) }
     var showSignPicker by remember { mutableStateOf(false) }
     var showPrebuiltPicker by remember { mutableStateOf(false) }
     var noticeMessage by remember { mutableStateOf<String?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var showPresetSheet by remember { mutableStateOf(false) }
+    var presets by remember { mutableStateOf(PatchPresetStore.list(context)) }
+    var defaultPreset by remember { mutableStateOf(PatchPresetStore.defaultPreset(context)) }
+    var lastUsedPreset by remember { mutableStateOf(PatchPresetStore.lastUsed(context)) }
+    var advisorReport by remember { mutableStateOf<AdvisorReport?>(null) }
+
+    fun reloadPresetState() {
+        presets = PatchPresetStore.list(context)
+        defaultPreset = PatchPresetStore.defaultPreset(context)
+        lastUsedPreset = PatchPresetStore.lastUsed(context)
+    }
+
+    fun buildCurrentPreset(name: String, id: String = ""): PatchPreset {
+        val embeddedPresets = embedded.map {
+            PatchPresetEmbedded(
+                packageName = it.packageName ?: "",
+                apkPath = it.apkPath ?: "",
+                apiLevel = it.apiLevel
+            )
+        }
+        return PatchPreset.sanitize(
+            PatchPreset(
+                id = id,
+                name = name,
+                hookCore = hookCore,
+                bypassEngine = engine,
+                bypassType = bypassType,
+                signId = signId,
+                signIndex = signIndex,
+                injectFileProvider = injectFileProvider,
+                useDynamicLoader = dynamicLoaderEnabled,
+                standalone = standaloneMode,
+                embeddedModules = embeddedPresets
+            )
+        )
+    }
+
+    fun applyPreset(preset: PatchPreset, fromLastUsed: Boolean) {
+        val applied = PatchPreset.sanitize(preset)
+        hookCore = applied.hookCore
+        engine = applied.bypassEngine
+        bypassType = PatchConfig.coerceBypassType(applied.bypassEngine, applied.bypassType)
+        ConfigUtils.writeInt("bypassSignEngine", applied.bypassEngine)
+        injectFileProvider = applied.injectFileProvider
+        dynamicLoaderEnabled = applied.useDynamicLoader
+        standaloneMode = applied.standalone
+        embedded.clear()
+        var skippedModules = 0
+        if (applied.standalone) {
+            for (module in applied.embeddedModules) {
+                if (File(module.apkPath).isFile) {
+                    embedded.add(PatchConfig.EmbeddedModule(module.packageName, module.apkPath, module.apiLevel))
+                } else {
+                    skippedModules++
+                }
+            }
+        } else {
+            skippedModules += applied.embeddedModules.size
+        }
+        if (signConfigs.isNotEmpty()) {
+            val resolvedIndex = resolveSignIndex(signConfigs, applied.signId, applied.signIndex)
+            val chosen = signConfigs.getOrNull(resolvedIndex)
+            if (chosen != null) {
+                signIndex = resolvedIndex
+                signId = chosen.p_custom_id ?: ""
+                ConfigUtils.writeString("useSignConfigId", signId)
+                ConfigUtils.writeInt("useSignConfig", signIndex)
+            }
+        }
+        PatchPresetStore.markLastUsed(context, buildCurrentPreset(""))
+        reloadPresetState()
+        val label = applied.name.ifEmpty { context.getString(R.string.patch_preset_last_used_title) }
+        val message = when {
+            fromLastUsed && skippedModules == 0 -> context.getString(R.string.patch_preset_last_used_applied)
+            skippedModules > 0 -> context.getString(R.string.patch_preset_applied_with_skipped_format, label, skippedModules)
+            else -> context.getString(R.string.patch_preset_applied_format, label)
+        }
+        FPAApp.toast(message)
+    }
+
+    fun matchesPreset(preset: PatchPreset): Boolean {
+        if (PatchConfig.normalizeHookCore(preset.hookCore) != hookCore) return false
+        if (PatchConfig.normalizeBypassEngine(preset.bypassEngine) != engine) return false
+        if (PatchConfig.coerceBypassType(preset.bypassEngine, preset.bypassType) != bypassType) return false
+        if (preset.signId != signId) return false
+        if (preset.injectFileProvider != injectFileProvider) return false
+        if (preset.useDynamicLoader != dynamicLoaderEnabled) return false
+        if (preset.standalone != standaloneMode) return false
+        if (!preset.standalone && embedded.isNotEmpty()) return false
+        val currentModules = embedded.map { Triple(it.packageName ?: "", it.apkPath ?: "", it.apiLevel) }
+        val presetModules = preset.embeddedModules.map { Triple(it.packageName, it.apkPath, it.apiLevel) }
+        return currentModules == presetModules
+    }
+
+    // 只读体检：不写 APK，不阻塞主线程，配置变化时自动刷新。
+    LaunchedEffect(
+        config.sourceApkPath,
+        hookCore,
+        engine,
+        bypassType,
+        dynamicLoaderEnabled,
+        standaloneMode,
+        embedded.size,
+        signConfigs.isEmpty(),
+        resumeTick
+    ) {
+        val source = config.sourceApkPath
+        if (source.isNullOrEmpty()) return@LaunchedEffect
+        val report = withContext(Dispatchers.IO) {
+            val file = File(source)
+            val apkSize = if (file.isFile) file.length() else 0L
+            val freeSpace = try {
+                context.filesDir.usableSpace
+            } catch (t: Throwable) {
+                0L
+            }
+            val alreadyPatched = try {
+                ZipFile(source).use { zf ->
+                    zf.getEntry("fpa/core.so") != null || zf.getEntry("fpa/source.apk") != null
+                }
+            } catch (t: Throwable) {
+                false
+            }
+            val exportDirLost = try {
+                LastPatchExport.hasStoredTarget(context) && LastPatchExport.savedTarget(context) == null
+            } catch (t: Throwable) {
+                false
+            }
+            val shizukuReady = try {
+                ShizukuHelper.isEnabled() && ShizukuHelper.hasPermission()
+            } catch (t: Throwable) {
+                false
+            }
+            val allFilesGranted = try {
+                Environment.isExternalStorageManager()
+            } catch (t: Throwable) {
+                false
+            }
+            PatchAdvisor.analyze(
+                AdvisorInput(
+                    apkSizeBytes = apkSize,
+                    freeSpaceBytes = freeSpace,
+                    splitCount = config.splitApkPaths?.size ?: 0,
+                    alreadyPatched = alreadyPatched,
+                    embeddedModuleCount = embedded.size,
+                    standalone = standaloneMode,
+                    bypassType = bypassType,
+                    dynamicLoader = dynamicLoaderEnabled,
+                    signMissing = signConfigs.isEmpty(),
+                    shizukuReady = shizukuReady,
+                    allFilesGranted = allFilesGranted,
+                    exportDirLost = exportDirLost
+                )
+            )
+        }
+        advisorReport = report
+    }
 
     // 模块选择
     var moduleChoices by remember { mutableStateOf<List<ModuleChoice>?>(null) }
@@ -284,6 +474,13 @@ fun PatchConfigScreen(
         pc.embeddedModules.addAll(embedded)
         activeConfig = pc
 
+        try {
+            PatchPresetStore.markLastUsed(context, PatchPreset.fromConfig(pc, signId, signIndex, ""))
+            lastUsedPreset = PatchPresetStore.lastUsed(context)
+        } catch (t: Throwable) {
+            Log.w("PatchConfig", "record last used preset failed", t)
+        }
+
         stages.clear()
         stages.add(
             PatchStage(
@@ -412,7 +609,7 @@ fun PatchConfigScreen(
                 if (!patchRunning) showExitConfirm = true
             },
             backEnabled = !showProgress && !showSignPicker && !showPrebuiltPicker &&
-                moduleChoices == null && !installConflict
+                moduleChoices == null && !installConflict && !showPresetSheet
         ) {
             Column(
                 modifier = Modifier
@@ -421,6 +618,47 @@ fun PatchConfigScreen(
                     .verticalScroll(scroll)
                     .padding(horizontal = spacing.horizontal)
             ) {
+                val report = advisorReport
+                if (report != null) {
+                    PatchAdvisorCard(
+                        report = report,
+                        onApplyRecommended = {
+                            hookCore = PatchConfig.HOOK_CORE_LSPLANT
+                            engine = PatchConfig.BYPASS_ENGINE_FPA
+                            bypassType = PatchConfig.BYPASS_SIGN_SECCOMP
+                            ConfigUtils.writeInt("bypassSignEngine", PatchConfig.BYPASS_ENGINE_FPA)
+                            FPAApp.toast(context.getString(R.string.patch_advisor_recommended_applied))
+                        }
+                    )
+                    Spacer(Modifier.height(spacing.listGap))
+                }
+
+                val matchedPresetName = presets.firstOrNull { matchesPreset(it) }?.name
+                SettingsSectionCard(
+                    title = R.string.patch_preset_section_title,
+                    hint = R.string.patch_preset_section_hint
+                ) {
+                    ValueRow(
+                        label = context.getString(R.string.patch_preset_current_row),
+                        value = matchedPresetName ?: context.getString(R.string.patch_preset_current_none),
+                        onClick = { showPresetSheet = true }
+                    )
+                    ValueRow(
+                        label = context.getString(R.string.patch_preset_default_row),
+                        value = defaultPreset?.name ?: context.getString(R.string.patch_preset_default_none),
+                        onClick = {
+                            val target = defaultPreset
+                            if (target != null) {
+                                applyPreset(target, fromLastUsed = false)
+                            } else {
+                                showPresetSheet = true
+                            }
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(spacing.listGap))
+
                 // Hook 核心（保持 5.6 的卡片布局；内部选项使用可拖动的液态玻璃分段选择）
                 HookCoreSection(
                     hookCore = hookCore,
@@ -514,6 +752,73 @@ fun PatchConfigScreen(
                     )
                 }
             }
+        }
+
+        if (showPresetSheet) {
+            PatchPresetSheet(
+                presets = presets,
+                defaultId = defaultPreset?.id,
+                lastUsed = lastUsedPreset,
+                onSaveCurrent = { name ->
+                    try {
+                        val saved = PatchPresetStore.save(context, buildCurrentPreset(name))
+                        reloadPresetState()
+                        FPAApp.toast(context.getString(R.string.patch_preset_saved_format, saved.name))
+                    } catch (t: Throwable) {
+                        FPAApp.toast(t.message ?: t.toString())
+                    }
+                },
+                onApply = { preset ->
+                    applyPreset(preset, fromLastUsed = false)
+                    showPresetSheet = false
+                },
+                onApplyLastUsed = { preset ->
+                    applyPreset(preset, fromLastUsed = true)
+                    showPresetSheet = false
+                },
+                onSetDefault = { preset ->
+                    if (PatchPresetStore.setDefault(context, preset.id)) {
+                        reloadPresetState()
+                        FPAApp.toast(context.getString(R.string.patch_preset_default_set_format, preset.name))
+                    }
+                },
+                onDelete = { preset ->
+                    if (PatchPresetStore.delete(context, preset.id)) {
+                        reloadPresetState()
+                        FPAApp.toast(context.getString(R.string.patch_preset_deleted))
+                    }
+                },
+                onRename = { preset, newName ->
+                    try {
+                        val updated = PatchPresetStore.rename(context, preset.id, newName)
+                        if (updated != null) {
+                            reloadPresetState()
+                            FPAApp.toast(context.getString(R.string.patch_preset_renamed_format, updated.name))
+                        }
+                    } catch (t: Throwable) {
+                        FPAApp.toast(t.message ?: t.toString())
+                    }
+                },
+                onClone = { preset ->
+                    try {
+                        val existingNames = presets.map { it.name }.toSet()
+                        var suffix = context.getString(R.string.patch_preset_clone_suffix)
+                        var candidate = PatchPreset.normalizeName(preset.name + suffix)
+                        var index = 2
+                        while (existingNames.contains(candidate) && index <= 999) {
+                            suffix = context.getString(R.string.patch_preset_clone_suffix_index, index)
+                            candidate = PatchPreset.normalizeName(preset.name + suffix)
+                            index++
+                        }
+                        val cloned = PatchPresetStore.save(context, preset.copy(id = "", name = candidate))
+                        reloadPresetState()
+                        FPAApp.toast(context.getString(R.string.patch_preset_cloned_format, cloned.name))
+                    } catch (t: Throwable) {
+                        FPAApp.toast(t.message ?: t.toString())
+                    }
+                },
+                onClose = { showPresetSheet = false }
+            )
         }
 
         if (showProgress) {

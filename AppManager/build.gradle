@@ -22,8 +22,8 @@ android {
         applicationId rootProject.ext.fpaAppId
         minSdk 32
         targetSdk 37
-        versionCode 63
-        versionName "5.7.9"
+        versionCode 64
+        versionName "5.8.0"
         buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
         buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
         buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
@@ -135,6 +135,7 @@ dependencies {
     implementation libs.material
     implementation libs.activity
     testImplementation libs.junit
+    testImplementation "org.json:json:20240303"
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.espresso.core
 

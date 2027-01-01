@@ -456,5 +456,93 @@ Alias: %2$s</string>
     <string name="signature_alias_follow_name_summary">Automatically use the signature name above as the alias</string>
     <string name="signature_alias_key_follow_store">Use keystore password for key</string>
     <string name="signature_alias_key_follow_store_summary">Automatically use the keystore password above as the key password</string>
+    <string name="patch_advisor_title">Patch checkup</string>
+    <string name="patch_advisor_hint">Read-only advice based on APK traits and device environment; does not modify the APK</string>
+    <string name="patch_advisor_ok">All checks passed; no obvious risks found</string>
+    <string name="patch_advisor_summary_format">%1$d notices · %2$d risks</string>
+    <string name="patch_advisor_issue_low_storage_title">Storage may be insufficient</string>
+    <string name="patch_advisor_issue_low_storage_detail_format">About %1$d MB may be needed while %2$d MB is available; free up space or adjust export/cache location</string>
+    <string name="patch_advisor_issue_large_apk_title">Large APK</string>
+    <string name="patch_advisor_issue_large_apk_detail_format">The APK is about %1$d MB; patching and signing may take longer</string>
+    <string name="patch_advisor_issue_already_patched_title">FPA patch marker detected</string>
+    <string name="patch_advisor_issue_already_patched_detail">This APK may already be patched; patching again may nest the entry. Prefer the original APK.</string>
+    <string name="patch_advisor_issue_split_apk_title">Split APKs included</string>
+    <string name="patch_advisor_issue_split_apk_detail_format">%1$d splits detected; keep the selected APK and splits from the same version</string>
+    <string name="patch_advisor_issue_no_shizuku_title">Shizuku not connected</string>
+    <string name="patch_advisor_issue_no_shizuku_detail">Patching still works, but install and uninstall will use the system installer or require manual confirmation</string>
+    <string name="patch_advisor_issue_no_all_files_title">All files access not granted</string>
+    <string name="patch_advisor_issue_no_all_files_detail">Syncing module scopes to Android/media may fail; grant it in system settings</string>
+    <string name="patch_advisor_issue_signature_missing_title">No signature selected</string>
+    <string name="patch_advisor_issue_signature_missing_detail">Patched output must be signed; select or create a signature first</string>
+    <string name="patch_advisor_issue_embedded_without_standalone_title">Embedded modules will not take effect</string>
+    <string name="patch_advisor_issue_embedded_without_standalone_detail_format">%1$d embedded modules selected but standalone mode is off; turn on standalone mode or remove them</string>
+    <string name="patch_advisor_issue_bypass_disabled_title">Signature bypass disabled</string>
+    <string name="patch_advisor_issue_bypass_disabled_detail">Only suitable for apps without signature checks; verify the target app's behavior</string>
+    <string name="patch_advisor_issue_large_modules_title">Many embedded modules</string>
+    <string name="patch_advisor_issue_large_modules_detail_format">%1$d embedded modules may increase APK size and startup overhead</string>
+    <string name="patch_advisor_issue_export_lost_title">Export directory permission expired</string>
+    <string name="patch_advisor_issue_export_lost_detail">The previously selected export directory is unavailable; exports will fall back to the default directory. Pick it again in Tools.</string>
+    <string name="patch_advisor_apply_recommended">Apply stable recommended profile</string>
+    <string name="patch_advisor_recommended_applied">Applied stable profile: LSPlant + FPA seccomp</string>
+    <string name="patch_preset_section_title">Patch presets</string>
+    <string name="patch_preset_section_hint">Save frequently used patch settings and apply them in one tap; the latest settings are recorded automatically</string>
+    <string name="patch_preset_current_row">Current preset</string>
+    <string name="patch_preset_current_none">No matching preset</string>
+    <string name="patch_preset_default_row">Default preset</string>
+    <string name="patch_preset_default_none">Not set</string>
+    <string name="patch_preset_sheet_title">Patch presets</string>
+    <string name="patch_preset_sheet_empty">No saved presets yet. Enter a name to save the current settings.</string>
+    <string name="patch_preset_name_label">Preset name</string>
+    <string name="patch_preset_save_current">Save current settings</string>
+    <string name="patch_preset_saved_format">Saved preset “%1$s”</string>
+    <string name="patch_preset_name_required">Enter a preset name</string>
+    <string name="patch_preset_apply">Apply</string>
+    <string name="patch_preset_set_default">Set default</string>
+    <string name="patch_preset_default_badge">Default</string>
+    <string name="patch_preset_delete">Delete</string>
+    <string name="patch_preset_delete_confirm_title">Delete preset</string>
+    <string name="patch_preset_delete_confirm_format">Delete preset “%1$s”?</string>
+    <string name="patch_preset_deleted">Preset deleted</string>
+    <string name="patch_preset_applied_format">Applied preset “%1$s”</string>
+    <string name="patch_preset_applied_with_skipped_format">Applied preset “%1$s”, skipped %2$d missing embedded modules</string>
+    <string name="patch_preset_default_set_format">Set “%1$s” as the default preset</string>
+    <string name="patch_preset_last_used_title">Recently used</string>
+    <string name="patch_preset_last_used_none">No record yet</string>
+    <string name="patch_preset_apply_last_used">Restore last settings</string>
+    <string name="patch_preset_last_used_applied">Restored last patch settings</string>
+    <string name="patch_preset_summary_format">%1$s · %2$s · %3$s</string>
+    <string name="tools_section_backup">Backup &amp; migration</string>
+    <string name="tools_backup_export_title">Export config backup</string>
+    <string name="tools_backup_export_summary">Exports presets, scopes, appearance and general preferences; excludes signing keys and passwords</string>
+    <string name="tools_backup_import_title">Import config backup</string>
+    <string name="tools_backup_import_summary">Restore settings from .fpa-backup.json with preview and merge/replace choice</string>
+    <string name="tools_backup_export_success_format">Config backup exported: %1$s</string>
+    <string name="tools_backup_export_failed_format">Failed to export config backup: %1$s</string>
+    <string name="tools_backup_import_failed_format">Failed to import config backup: %1$s</string>
+    <string name="tools_backup_import_success_format">Import complete: %1$d presets, %2$d scope apps, theme: %3$s</string>
+    <string name="tools_backup_import_preview_title">Import config backup</string>
+    <string name="tools_backup_import_preview_message_format">Exported: %1$s
+Presets: %2$d (new %3$d, overwrite %4$d)
+Scopes: %5$d apps
+Appearance: %6$s
+General preferences: %7$d
+Checksum: passed
+
+Choose merge or replace next; a snapshot of current settings is saved before import.</string>
+    <string name="tools_backup_theme_yes">included</string>
+    <string name="tools_backup_theme_no">not included</string>
+    <string name="tools_backup_import_continue">Continue</string>
+    <string name="tools_backup_import_mode_title">Choose import mode</string>
+    <string name="tools_backup_import_mode_merge">Merge (keep existing settings)</string>
+    <string name="tools_backup_import_mode_replace">Replace (overwrite existing settings)</string>
+    <string name="tools_backup_preview_failed_format">Failed to read backup: %1$s</string>
+    <string name="module_scope_enable_recommended_format">Enable recommended modules (%1$d)</string>
+    <string name="module_scope_enabled_recommended_format">Enabled %1$d recommended modules</string>
+    <string name="patch_preset_rename">Rename</string>
+    <string name="patch_preset_clone">Clone</string>
+    <string name="patch_preset_renamed_format">Renamed preset “%1$s”</string>
+    <string name="patch_preset_cloned_format">Cloned preset “%1$s”</string>
+    <string name="patch_preset_clone_suffix"> copy</string>
+    <string name="patch_preset_clone_suffix_index"> copy %1$d</string>
 </resources>
 

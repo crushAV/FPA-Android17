@@ -9,6 +9,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -16,7 +17,9 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 import fun.fpa.FPAApp;
 import fun.fpa.IRemoteService;
 import fun.fpa.helper.AppHelper;
@@ -30,6 +33,8 @@ import fun.fpa.utils.UserUtils;
  */
 public class ModuleScopeProvider {
     private static final String TAG = "ModuleScopeProvider";
+    private static final Pattern PACKAGE_NAME_PATTERN =
+            Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$");
 
     /**
      * 负责AppScopeInfo相关逻辑。
@@ -631,5 +636,150 @@ public class ModuleScopeProvider {
         }
         writeScopeToMedia(packageName, scope, userId);
         notifyRemoteScopeChanged();
+    }
+
+    private static boolean isValidPackageName(String packageName) {
+        return packageName != null && PACKAGE_NAME_PATTERN.matcher(packageName).matches();
+    }
+
+    /**
+     * 导出当前用户所有生效的作用域配置，供备份中心写入 .fpa-backup.json。
+     * 仅导出 globalEnable 的模块，与运行期写入媒体目录的结构保持一致。
+     */
+    public static synchronized JSONObject exportScopesForBackup() {
+        JSONObject root = new JSONObject();
+        JSONObject targets = new JSONObject();
+        int userId = getCurrentUserId();
+        try {
+            for (String targetPackage : scanMediaScopePackages(userId)) {
+                if (!isValidPackageName(targetPackage)) {
+                    continue;
+                }
+                AppScopeInfo info = readScopeInfo(targetPackage, userId);
+                if (info == null || !info.hasEnabledScopes()) {
+                    continue;
+                }
+                targets.put(targetPackage, info.toJson());
+            }
+            root.put("targets", targets);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to export scopes", e);
+        }
+        return root;
+    }
+
+    /**
+     * 校验备份中的作用域结构并返回目标应用数量；不写入任何文件。
+     * 非法包名会被拒绝，避免导入时构造越界目录或路径穿越。
+     */
+    public static synchronized int validateScopesForBackup(JSONObject payload) {
+        if (payload == null) {
+            throw new IllegalArgumentException("scope payload is null");
+        }
+        JSONObject targets = payload.optJSONObject("targets");
+        if (targets == null) {
+            throw new IllegalArgumentException("scope targets missing");
+        }
+        Iterator<String> keys = targets.keys();
+        while (keys.hasNext()) {
+            String targetPackage = keys.next();
+            if (!isValidPackageName(targetPackage)) {
+                throw new IllegalArgumentException("invalid target package: " + targetPackage);
+            }
+            JSONObject targetObj = targets.optJSONObject(targetPackage);
+            if (targetObj == null) {
+                throw new IllegalArgumentException("invalid scope entry: " + targetPackage);
+            }
+            JSONArray scopes = targetObj.optJSONArray("scopes");
+            if (scopes == null) {
+                throw new IllegalArgumentException("scope list missing: " + targetPackage);
+            }
+            for (int i = 0; i < scopes.length(); i++) {
+                JSONObject item = scopes.optJSONObject(i);
+                if (item == null) {
+                    throw new IllegalArgumentException("invalid module entry in " + targetPackage);
+                }
+                String modulePackage = item.optString("packageName", item.optString("pkg", "")).trim();
+                if (modulePackage.isEmpty()) {
+                    throw new IllegalArgumentException("empty module package in " + targetPackage);
+                }
+                if (!isValidPackageName(modulePackage)) {
+                    throw new IllegalArgumentException("invalid module package in " + targetPackage + ": " + modulePackage);
+                }
+            }
+        }
+        return targets.length();
+    }
+
+    /**
+     * 导入备份中的作用域配置。
+     * merge=true 合并到现有目标配置（同一模块覆盖，其余保留）；false 则先清空当前用户全部作用域再写入。
+     * 任一目标写入失败会抛出 IOException，由调用方通过快照回滚。
+     */
+    public static synchronized int importScopesFromBackup(JSONObject payload, boolean merge) throws IOException {
+        validateScopesForBackup(payload);
+        int userId = getCurrentUserId();
+        JSONObject targets = payload.getJSONObject("targets");
+        LinkedHashMap<String, AppScopeInfo> incoming = new LinkedHashMap<>();
+        Iterator<String> keys = targets.keys();
+        while (keys.hasNext()) {
+            String targetPackage = keys.next();
+            if (!isValidPackageName(targetPackage)) {
+                throw new IllegalArgumentException("invalid target package: " + targetPackage);
+            }
+            AppScopeInfo parsed = new AppScopeInfo();
+            parsed.fromJson(targets.getJSONObject(targetPackage));
+            incoming.put(targetPackage, parsed);
+        }
+        try {
+            if (!merge) {
+                for (String existingTarget : scanMediaScopePackages(userId)) {
+                    File scopeFile = new File(getScopeFilePath(existingTarget, userId));
+                    if (scopeFile.isFile() && !scopeFile.delete()) {
+                        throw new IOException("failed to delete existing scope: " + existingTarget);
+                    }
+                }
+            }
+            int imported = 0;
+            for (Map.Entry<String, AppScopeInfo> entry : incoming.entrySet()) {
+                String targetPackage = entry.getKey();
+                AppScopeInfo mergedScope;
+                if (merge) {
+                    AppScopeInfo existing = readScopeInfo(targetPackage, userId);
+                    if (existing == null) {
+                        existing = new AppScopeInfo();
+                    }
+                    for (Map.Entry<String, ModuleScopeInfo> module : entry.getValue().scopes.entrySet()) {
+                        if (isValidPackageName(module.getKey())) {
+                            existing.scopes.put(module.getKey(), module.getValue());
+                        }
+                    }
+                    mergedScope = existing;
+                } else {
+                    mergedScope = entry.getValue();
+                }
+                if (mergedScope.hasEnabledScopes()) {
+                    writeScopeToMedia(targetPackage, mergedScope, userId);
+                    File written = new File(getScopeFilePath(targetPackage, userId));
+                    if (!written.isFile()) {
+                        throw new IOException("failed to write scope: " + targetPackage);
+                    }
+                } else {
+                    File scopeFile = new File(getScopeFilePath(targetPackage, userId));
+                    if (scopeFile.exists() && !scopeFile.delete()) {
+                        throw new IOException("failed to remove empty scope: " + targetPackage);
+                    }
+                }
+                imported++;
+            }
+            notifyRemoteScopeChanged();
+            return imported;
+        } catch (IOException e) {
+            notifyRemoteScopeChanged();
+            throw e;
+        } catch (Exception e) {
+            notifyRemoteScopeChanged();
+            throw new IOException("failed to import scopes", e);
+        }
     }
 }

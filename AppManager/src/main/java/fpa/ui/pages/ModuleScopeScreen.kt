@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
+import `fun`.fpa.FPAApp
 import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.provider.IAppInfoProvider
@@ -58,6 +59,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -244,6 +246,37 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                             .fillMaxWidth()
                             .padding(horizontal = spacing.horizontal, vertical = 4.dp)
                     )
+                    val pendingRecommended = rows.count { it.recommended && !it.enabled }
+                    if (pendingRecommended > 0) {
+                        TextButton(
+                            text = stringResource(
+                                R.string.module_scope_enable_recommended_format,
+                                pendingRecommended
+                            ),
+                            onClick = {
+                                var changed = 0
+                                for (row in rows) {
+                                    if (row.recommended && !row.enabled) {
+                                        row.enabled = true
+                                        row.scope.globalEnable = true
+                                        changed++
+                                    }
+                                }
+                                if (changed > 0) {
+                                    persist()
+                                    FPAApp.toast(
+                                        context.getString(
+                                            R.string.module_scope_enabled_recommended_format,
+                                            changed
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.horizontal)
+                        )
+                    }
                 }
                 val trimmedQuery = query.trim()
                 val visibleRows = rows.filter { row ->

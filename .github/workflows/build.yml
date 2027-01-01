@@ -112,6 +112,12 @@ jobs:
           cp "$KEYSTORE" gradle/fpa_default.p12
           keytool -list -keystore "$KEYSTORE" -storepass "$KEY_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
 
+      - name: Run JVM unit tests
+        run: |
+          ./gradlew --no-daemon --build-cache --parallel \
+            testReleaseUnitTest \
+            -x lint -x lintVitalRelease
+
       - name: Build signed release APK
         run: |
           ./gradlew --no-daemon --build-cache --parallel \

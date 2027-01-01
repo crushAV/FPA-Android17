@@ -42,6 +42,9 @@ import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import `fun`.fpa.utils.AppLanguage
+import `fun`.fpa.utils.BackupImportMode
+import `fun`.fpa.utils.BackupManager
+import `fun`.fpa.utils.BackupPreview
 import `fun`.fpa.utils.ExportTarget
 import `fun`.fpa.utils.LastPatchInfo
 import `fun`.fpa.utils.LastPatchExport
@@ -72,6 +75,9 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     var exportInfo by remember { mutableStateOf(LastPatchExport.read(appContext)) }
     var exportDir by remember { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(appContext)) }
     var exportDirStoredLabel by remember { mutableStateOf(LastPatchExport.storedTargetLabel(appContext)) }
+    var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+    var pendingBackupPreview by remember { mutableStateOf<BackupPreview?>(null) }
+    var pendingBackupModeJson by remember { mutableStateOf<String?>(null) }
     // 工具页是主界面里的常驻 Tab，不会随修补页返回重建；监听 ON_RESUME 刷新导出项和导出目录。
     val lifecycleOwner = context as? LifecycleOwner
     DisposableEffect(lifecycleOwner) {
@@ -107,6 +113,108 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                     context.getString(R.string.tools_export_dir_unwritable),
                     Toast.LENGTH_SHORT
                 ).show()
+            }
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            Async.runLoading(appContext) { operator ->
+                operator.setText(appContext.getString(R.string.tools_export_saving))
+                var error: String? = null
+                try {
+                    val json = BackupManager.buildBackup(appContext)
+                    val out = appContext.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IllegalStateException("open output stream failed")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                } catch (t: Throwable) {
+                    error = t.message ?: t.toString()
+                }
+                Handler(Looper.getMainLooper()).post {
+                    val message = if (error == null) {
+                        appContext.getString(R.string.tools_backup_export_success_format, uri.toString())
+                    } else {
+                        appContext.getString(R.string.tools_backup_export_failed_format, error ?: "unknown")
+                    }
+                    Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            Async.runLoading(appContext) { operator ->
+                operator.setText(appContext.getString(R.string.common_processing))
+                var json: String? = null
+                var preview: BackupPreview? = null
+                var error: String? = null
+                try {
+                    val input = appContext.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("open input stream failed")
+                    val text = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    json = text
+                    preview = BackupManager.preview(appContext, text)
+                } catch (t: Throwable) {
+                    error = t.message ?: t.toString()
+                }
+                Handler(Looper.getMainLooper()).post {
+                    val loadedJson = json
+                    val loadedPreview = preview
+                    if (loadedJson == null || loadedPreview == null) {
+                        Toast.makeText(
+                            appContext,
+                            appContext.getString(R.string.tools_backup_preview_failed_format, error ?: "unknown"),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        pendingBackupJson = loadedJson
+                        pendingBackupPreview = loadedPreview
+                    }
+                }
+            }
+        }
+    }
+
+    fun runBackupImport(json: String, replace: Boolean) {
+        Async.runLoading(appContext) { operator ->
+            operator.setText(appContext.getString(R.string.common_processing))
+            var error: String? = null
+            var result: `fun`.fpa.utils.BackupImportResult? = null
+            try {
+                result = BackupManager.importBackup(
+                    appContext,
+                    json,
+                    if (replace) BackupImportMode.REPLACE else BackupImportMode.MERGE
+                )
+            } catch (t: Throwable) {
+                error = t.message ?: t.toString()
+            }
+            Handler(Looper.getMainLooper()).post {
+                val imported = result
+                if (imported == null) {
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(R.string.tools_backup_import_failed_format, error ?: "unknown"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    val themePart = appContext.getString(
+                        if (imported.themeRestored) R.string.tools_backup_theme_yes else R.string.tools_backup_theme_no
+                    )
+                    val message = appContext.getString(
+                        R.string.tools_backup_import_success_format,
+                        imported.presets.total,
+                        imported.scopeTargets,
+                        themePart
+                    )
+                    Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                    (context as? Activity)?.recreate()
+                }
             }
         }
     }
@@ -307,6 +415,53 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             }
 
             Text(
+                text = stringResource(R.string.tools_section_backup),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                BasicComponent(
+                    title = stringResource(R.string.tools_backup_export_title),
+                    summary = stringResource(R.string.tools_backup_export_summary),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_export)
+                    },
+                    modifier = Modifier.fpaPressFeedback(),
+                    onClick = {
+                        try {
+                            backupExportLauncher.launch(BackupManager.suggestedFileName())
+                        } catch (t: Throwable) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tools_backup_export_failed_format, t.message ?: t.toString()),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                )
+                BasicComponent(
+                    title = stringResource(R.string.tools_backup_import_title),
+                    summary = stringResource(R.string.tools_backup_import_summary),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_folder)
+                    },
+                    modifier = Modifier.fpaPressFeedback(),
+                    onClick = {
+                        try {
+                            backupImportLauncher.launch(arrayOf("*/*"))
+                        } catch (t: Throwable) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tools_backup_preview_failed_format, t.message ?: t.toString()),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                )
+            }
+
+            Text(
                 text = stringResource(R.string.tools_section_storage),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onSurfaceVariantSummary,
@@ -379,6 +534,64 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 }
             },
             onDismiss = { showExportDirActions = false }
+        )
+    }
+
+    val backupPreview = pendingBackupPreview
+    val backupPreviewJson = pendingBackupJson
+    if (backupPreview != null && backupPreviewJson != null) {
+        val exportedAtText = if (backupPreview.exportedAt > 0L) {
+            exportTimeFormat.format(Date(backupPreview.exportedAt))
+        } else {
+            "-"
+        }
+        val themeText = stringResource(
+            if (backupPreview.hasTheme) R.string.tools_backup_theme_yes else R.string.tools_backup_theme_no
+        )
+        val previewMessage = stringResource(
+            R.string.tools_backup_import_preview_message_format,
+            exportedAtText,
+            backupPreview.presetIncoming,
+            backupPreview.presetNew,
+            backupPreview.presetOverwrite,
+            backupPreview.scopeTargetCount,
+            themeText,
+            backupPreview.configKeyCount
+        )
+        FpaMessageDialog(
+            title = stringResource(R.string.tools_backup_import_preview_title),
+            message = previewMessage,
+            confirmText = stringResource(R.string.tools_backup_import_continue),
+            dismissText = stringResource(R.string.dialog_cancel),
+            onConfirm = {
+                pendingBackupModeJson = backupPreviewJson
+                pendingBackupJson = null
+                pendingBackupPreview = null
+            },
+            onDismiss = {
+                pendingBackupJson = null
+                pendingBackupPreview = null
+            },
+            onCancel = {
+                pendingBackupJson = null
+                pendingBackupPreview = null
+            }
+        )
+    }
+
+    val modeJson = pendingBackupModeJson
+    if (modeJson != null) {
+        FpaActionListDialog(
+            title = stringResource(R.string.tools_backup_import_mode_title),
+            options = listOf(
+                stringResource(R.string.tools_backup_import_mode_merge),
+                stringResource(R.string.tools_backup_import_mode_replace)
+            ),
+            onSelect = { index ->
+                pendingBackupModeJson = null
+                runBackupImport(modeJson, index == 1)
+            },
+            onDismiss = { pendingBackupModeJson = null }
         )
     }
 
