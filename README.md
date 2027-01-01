@@ -169,7 +169,7 @@ GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写�
 ## 开源许可与致谢
 
 - 上游项目：[wxichen / FPA-Android17](https://github.com/wxichen/FPA-Android17)
-- 原版项目：[fun.fpa / FPAPublic](https://github.com/fun-fpa/FPAPublic)
+- 参考项目：[NPatch](https://github.com/7723mod/NPatch) / [XPatch](https://github.com/xunyyds/xpatch-manager)
 - 界面组件：[Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）
 - 液态玻璃底栏：[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）与 [Shapes](https://github.com/Kyant0/AndroidLiquidGlass)（MIT）
 - 本仓库代码遵循 [GPL-3.0](./LICENSE.txt)
