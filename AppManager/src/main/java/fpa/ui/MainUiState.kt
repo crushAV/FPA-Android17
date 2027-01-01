@@ -49,6 +49,8 @@ class MainActions(
     val dexOpt: (PatchedAppItem) -> Unit,
     val viewLog: (PatchedAppItem) -> Unit,
     val rePatch: (PatchedAppItem) -> Unit,
+    /** 卸载已修补应用（优先 Shizuku 静默卸载，失败回退系统卸载确认框）。 */
+    val uninstallApp: (PatchedAppItem) -> Unit,
     val openRepo: () -> Unit,
     val openSignatures: () -> Unit,
     val openUsers: () -> Unit,

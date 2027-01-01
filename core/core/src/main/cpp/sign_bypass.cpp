@@ -47,6 +47,14 @@ jboolean do_io_redirect_dobby(JNIEnv *env, jclass clazz, jstring source_, jstrin
     return do_io_redirect_np(env, clazz, source_, target_);
 }
 
+// XPatch mix 档：与上游最新一致，dobby 完整重定向与 GOT/PLT 兜底同时尝试，任一成功即可。
+__attribute__((visibility("hidden")))
+jboolean do_io_redirect_xp_mix(JNIEnv *env, jclass clazz, jstring source_, jstring target_) {
+    jboolean dobby_ok = do_io_redirect_dobby(env, clazz, source_, target_);
+    jboolean plt_ok = fpa_enable_io_redirect_plt(env, clazz, source_, target_);
+    return (dobby_ok == JNI_TRUE || plt_ok == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
 
 
 __attribute__((visibility("hidden")))

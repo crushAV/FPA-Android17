@@ -9,6 +9,7 @@ extern "C" {
 jboolean do_io_redirect(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean do_io_redirect_mix(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean do_io_redirect_dobby(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
+jboolean do_io_redirect_xp_mix(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean do_io_redirect_np(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean do_io_redirect_seccomp_np(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean fpa_enable_io_redirect_plt(JNIEnv *env, jclass clazz, jstring self, jstring source);

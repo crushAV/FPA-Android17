@@ -1,5 +1,40 @@
 # Changelog
 
+## [5.6] - 2027-01-01
+
+功能版本：恢复并缩短 Compose 启动页、主页长按新增卸载、工具页导出最近修补产物、全局动效升级，以及过签兜底与修补提速。
+
+### 启动页
+
+- **只保留 Compose 启动页**：恢复 5.4 的液态玻璃品牌启动页（`fpa/ui/SplashScreen.kt` 与 `FpaSplashHost`），主题系统 Splash 改为同色背景 + 透明图标，冷启动只看到 Compose 启动页；停留与淡出总时长缩短到约 700ms（最低 460ms，等待首屏数据最多至 700ms，淡出 240ms）
+
+### 主页长按与卸载
+
+- 主页长按已修补应用菜单底部新增 **卸载应用**：先弹出确认框，确认后优先通过 Shizuku 静默卸载；无权限或卸载失败时自动回退系统卸载确认框；卸载成功或从系统卸载界面返回后自动刷新应用列表
+- `PMUtils.uninstallApk` 改为返回是否成功拉起卸载界面并记录异常，新增 `MainActions.uninstallApp`
+
+### 工具页导出
+
+- 工具页新增「导出」分区与 **导出最近修补的应用** 条目：每次修补成功后把产物留存到私有 `filesDir/last_patch`（单 APK 或 split 打包成 `.apks`），显示应用名与时间，点击打开系统保存框自选目录导出
+- 清理缓存不会删除该导出源，下一次成功修补覆盖，清理数据随 filesDir 一并清除；`LastPatchExport.save` 在 Patch 成功回调内、缓存被清理前完成持久化
+
+### 全局动效（适配 Android 17）
+
+- **Tab 切换过渡**：`MainScreen` 内容区改用 `AnimatedContent`，根据左右切换方向做淡入淡出 + 轻微水平位移
+- **二级页面转场**：所有 FPA 页面统一轻推 + 淡入转场；Android 14+ 在 `FpaActivity` 通过 `overrideActivityTransition` 设置并保留 `enableOnBackInvokedCallback` 以兼容 Android 17 预测性返回，低版本由主题 `FpaWindowAnimation` 兜底
+- **弹窗与浮层动效**：全局加载遮罩加入淡入 + 缩放动效；`FpaSheet` 增加淡入 + 上浮入场与延迟关闭退场动画，关闭被拒绝时自动恢复显示
+- **列表与按压反馈**：应用列表项目加入 `animateItem()` 增删/位移动画；主页应用卡片与工具页条目统一加入 `fpaPressFeedback` 弹性按压缩放（只观察事件不拦截点击，尊重系统动画缩放）
+
+### 过签增强与修补提速
+
+- **同步上游最新状态**：NPatch 最新 SeccompV 同步（`624973e3`）已核对仍为最新；XPatch 最新修复中，dobby 重定向返回 false 时不再当作成功，dobby 档失败自动用 PLT 重定向兜底，mix 档改为同时尝试 dobby + PLT（新增 `enable_io_redirect_xp_mix`）
+- FPA 引擎 Level 2 的 dobby 失败时自动回退 seccomp 重定向；NPatch basic/high/extreme 的 dobby 失败时自动回退 SeccompV
+- **修补提速**：`AppPatchHandler` 缓存源 APK 的 `PackageInfo`，一次解析同时用于包名、版本号与签名读取；split 签名密钥库只加载一次并最多 4 路并行签名，保持产物顺序与失败汇总
+
+### 问题修复
+
+- `PMUtils.getApkSign` / `getInstallSign` 增加 `signingInfo` 与签名数组为空时的防护；`getApkSignHash` 改用 `getPackageArchiveInfo` 修复传入路径永远取不到签名的问题
+
 ## [5.5.2] - 2027-01-01
 
 修复版本：重构 Shizuku 连接与 DexOpt、补齐主页长按操作、增强签名管理与工具页存储清理。

@@ -6,6 +6,14 @@ import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -30,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +79,8 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import `fun`.fpa.R
 
 /** 二级页面的主题宿主：读取外观设置并注入 Miuix 主题、强调色与间距令牌。 */
@@ -136,40 +149,59 @@ object FpaLoading {
 /** 加载遮罩：半透明底 + 居中卡片，拦截下层点击。 */
 @Composable
 fun FpaLoadingOverlay() {
-    if (!FpaLoading.visible) return
+    val visible = FpaLoading.visible
     val colors = MiuixTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            ),
-        contentAlignment = Alignment.Center
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140)),
+        modifier = Modifier.fillMaxSize()
     ) {
-        Card(modifier = Modifier.padding(horizontal = 44.dp)) {
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(200)),
+                exit = scaleOut(
+                    targetScale = 0.95f,
+                    animationSpec = tween(140)
+                ) + fadeOut(tween(120))
             ) {
-                Text(
-                    text = stringResource(R.string.common_please_wait),
-                    style = MiuixTheme.textStyles.subtitle,
-                    color = colors.onSurface
-                )
-                val msg = FpaLoading.message
-                if (!msg.isNullOrEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = msg,
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = colors.onSurfaceVariantSummary
-                    )
+                Card(modifier = Modifier.padding(horizontal = 44.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_please_wait),
+                            style = MiuixTheme.textStyles.subtitle,
+                            color = colors.onSurface
+                        )
+                        val msg = FpaLoading.message
+                        if (!msg.isNullOrEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = msg,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        LinearProgressIndicator(modifier = Modifier.width(160.dp))
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
-                LinearProgressIndicator(modifier = Modifier.width(160.dp))
             }
         }
     }
@@ -295,13 +327,36 @@ fun FpaSheet(
     onClose: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    BackHandler(onBack = onClose)
     val colors = MiuixTheme.colorScheme
     val backdrop = rememberLayerBackdrop()
+    val appear = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val offsetPx = with(LocalDensity.current) { 28.dp.toPx() }
+    LaunchedEffect(Unit) {
+        appear.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+    }
+    val dismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                appear.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
+                onClose()
+                // 如果父级暂时不允许关闭（例如 Patch 进度还在跑），恢复显示而不是卡死
+                closing = false
+                appear.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    BackHandler(onBack = dismiss)
     Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    alpha = appear.value
+                    translationY = (1f - appear.value) * offsetPx
+                }
                 .layerBackdrop(backdrop)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -316,10 +371,11 @@ fun FpaSheet(
         PageTopBar(
             title = title,
             subtitle = subtitle,
-            onBack = onClose,
+            onBack = dismiss,
             backdrop = backdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .graphicsLayer { alpha = appear.value }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         )
     }

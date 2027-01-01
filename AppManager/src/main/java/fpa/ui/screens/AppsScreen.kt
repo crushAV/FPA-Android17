@@ -53,6 +53,8 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import `fun`.fpa.BuildConfig
 import `fun`.fpa.R
 import fpa.ui.MainActions
+import fpa.ui.anim.fpaPressFeedback
+import fpa.ui.pages.FpaMessageDialog
 import fpa.ui.MainUiState
 import fpa.ui.PatchedAppItem
 import androidx.compose.ui.res.stringResource
@@ -63,6 +65,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
     val accent = LocalAccentColor.current
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var opsTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
+    var uninstallTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
 
     val visibleApps by remember {
         derivedStateOf {
@@ -190,6 +193,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                 items(items = visibleApps, key = { it.packageName }) { item ->
                     AppCard(
                         item = item,
+                        modifier = Modifier.animateItem(),
                         onClick = { actions.openScope(item) },
                         onLongClick = { opsTarget = item }
                     )
@@ -300,8 +304,31 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                         actions.rePatch(target)
                     }
                 )
+                BasicComponent(
+                    title = stringResource(R.string.apps_op_uninstall),
+                    summary = stringResource(R.string.apps_op_uninstall_summary),
+                    onClick = {
+                        opsTarget = null
+                        uninstallTarget = target
+                    }
+                )
             }
         }
+    }
+
+    val pendingUninstall = uninstallTarget
+    if (pendingUninstall != null) {
+        FpaMessageDialog(
+            title = stringResource(R.string.apps_op_uninstall),
+            message = stringResource(R.string.apps_uninstall_confirm_message, pendingUninstall.appName),
+            confirmText = stringResource(R.string.apps_op_uninstall),
+            dismissText = stringResource(R.string.dialog_cancel),
+            onConfirm = {
+                uninstallTarget = null
+                actions.uninstallApp(pendingUninstall)
+            },
+            onDismiss = { uninstallTarget = null }
+        )
     }
 }
 
@@ -383,11 +410,11 @@ private fun AllFilesBanner(onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppCard(item: PatchedAppItem, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppCard(item: PatchedAppItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val accent = LocalAccentColor.current
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().fpaPressFeedback(),
         onClick = onClick,
         onLongPress = onLongClick
     ) {

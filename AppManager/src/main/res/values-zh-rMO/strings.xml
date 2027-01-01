@@ -395,4 +395,23 @@
     <string name="tools_clean_cache_failed_format">缓存猫毛没扫动喵：%1$s</string>
     <string name="tools_clear_data_done">猫窝数据清空啦，应用要重新醒一下喵</string>
     <string name="tools_clear_data_failed_format">猫窝数据没清动喵：%1$s</string>
+
+    <!-- 5.6: Compose 启动页（恢复） -->
+    <string name="splash_tagline">Android 17 · Miuix · 液态玻璃喵</string>
+    <string name="splash_loading">正在叼出界面喵…</string>
+    <string name="splash_version_format">v%1$s · Android 17 喵</string>
+    <!-- 5.6: 卸载与导出 -->
+    <string name="apps_op_uninstall">卸载掉喵</string>
+    <string name="apps_op_uninstall_summary">把这个打过补丁的应用从爪机上搬走喵</string>
+    <string name="apps_op_uninstall_running">正在搬走喵…</string>
+    <string name="apps_uninstall_confirm_message">真的要把「%1$s」卸载掉喵？窝里的数据也会一起搬走喵。</string>
+    <string name="apps_uninstall_done_format">已经卸载掉 %1$s 啦喵</string>
+    <string name="apps_uninstall_failed_format">没卸载掉喵：%1$s</string>
+    <string name="tools_section_export">导出猫包</string>
+    <string name="tools_export_title">导出刚补好的应用喵</string>
+    <string name="tools_export_summary_available_format">%1$s · %2$s</string>
+    <string name="tools_export_summary_empty">还没有可导出的战利品喵，先补一个应用吧</string>
+    <string name="tools_export_saving">正在叼去导出喵…</string>
+    <string name="tools_export_done_format">已经导出 %1$s 啦喵</string>
+    <string name="tools_export_failed_format">导出没成功喵：%1$s</string>
 </resources>

@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.5.2**（versionCode 59）：重构 Shizuku 连接管理与自动重连，修复「已授权 · 正在连接」卡住及 DexOpt 的 DeadObjectException，DexOpt 改用 `speed` 编译；主页长按已修补应用新增启动 / 立即停止 / 重新启动；签名管理支持密钥库校验、按签名 ID 保存选择与列表焕新；工具页新增清理缓存与清理数据。
+当前版本 **5.6**（versionCode 60）：恢复液态玻璃 Compose 启动页并缩短到约 700ms；主页长按应用菜单底部新增卸载（Shizuku 优先、失败回退系统卸载）；工具页新增导出最近一次修补产物（APK / `.apks`）；全局升级 Tab、二级页、弹窗浮层与按压缩放动效；同步 XPatch 过签兜底并优化修补时 APK 解析与多 split 并行签名。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

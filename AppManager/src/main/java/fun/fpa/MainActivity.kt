@@ -34,11 +34,13 @@ import `fun`.fpa.scope.ModuleScopeProvider
 import `fun`.fpa.utils.AppDataCleaner
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
+import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
 import `fun`.fpa.utils.UserUtils
 import `fun`.fpa.utils.async.Async
 import fpa.ui.FpaActivity
+import fpa.ui.FpaSplashHost
 import fpa.ui.MainActions
 import fpa.ui.MainScreen
 import fpa.ui.MainUiState
@@ -91,6 +93,10 @@ class MainActivity : FpaActivity() {
 
     @Volatile
     private var reloadingApps = false
+    /** 回退到系统卸载界面后，返回本页时刷新列表。 */
+    private var pendingUninstallRefresh = false
+
+    override val usePageTransitions: Boolean = false
 
     private val shizukuListener = object : DaemonServiceController.Listener {
         override fun onServiceStateChanged(connected: Boolean) {
@@ -129,6 +135,7 @@ class MainActivity : FpaActivity() {
             rePatch = { item ->
                 Patcher_PrePatch.doProcess(this, item.apkPath, item.splitPath, true)
             },
+            uninstallApp = { item -> uninstallPatchedApp(item) },
             openRepo = { startActivity(Intent(this, RepoAct::class.java)) },
             openSignatures = { startActivity(Intent(this, SignatureActivity::class.java)) },
             openUsers = {
@@ -189,6 +196,8 @@ class MainActivity : FpaActivity() {
                             onDismiss = { showVersionDialog = false }
                         )
                     }
+                    // 液态玻璃品牌启动页：覆盖在首屏之上，约 700ms 后淡出
+                    FpaSplashHost(state = uiState, settings = themeSettings)
                 }
             }
         }
@@ -223,6 +232,10 @@ class MainActivity : FpaActivity() {
         refreshSystemState()
         if (Environment.isExternalStorageManager()) {
             syncPatchedAppScopes()
+        }
+        if (pendingUninstallRefresh) {
+            pendingUninstallRefresh = false
+            reloadPatchedAppList()
         }
     }
 
@@ -456,6 +469,43 @@ class MainActivity : FpaActivity() {
                 runOnUiThread { toast(getString(R.string.apps_op_failed_format, message)) }
             }
         }
+    }
+
+    private fun uninstallPatchedApp(item: PatchedAppItem) {
+        if (ShizukuHelper.isEnabled() && ShizukuHelper.hasPermission()) {
+            Async.runLoading(this) { operator ->
+                operator.setText(getString(R.string.apps_op_uninstall_running))
+                try {
+                    DaemonServiceController.callWithReconnect<Unit>(10) { service ->
+                        service.uninstallApk(item.packageName)
+                    }
+                    runOnUiThread {
+                        toast(getString(R.string.apps_uninstall_done_format, item.appName))
+                        reloadPatchedAppList()
+                    }
+                } catch (t: Throwable) {
+                    Log.e("FPA_UNINSTALL", "shizuku uninstall failed, fallback to system uninstaller", t)
+                    runOnUiThread {
+                        if (!fallbackSystemUninstall(item)) {
+                            toast(getString(R.string.apps_uninstall_failed_format, friendlyShizukuError(t)))
+                        }
+                    }
+                }
+            }
+        } else {
+            if (!fallbackSystemUninstall(item)) {
+                toast(getString(R.string.apps_uninstall_failed_format, getString(R.string.shizuku_disabled)))
+            }
+        }
+    }
+
+    private fun fallbackSystemUninstall(item: PatchedAppItem): Boolean {
+        pendingUninstallRefresh = true
+        val started = PMUtils.uninstallApk(this, item.packageName)
+        if (!started) {
+            pendingUninstallRefresh = false
+        }
+        return started
     }
 
     private fun friendlyShizukuError(t: Throwable): String {

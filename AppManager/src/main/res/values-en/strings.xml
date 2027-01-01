@@ -396,5 +396,24 @@ Alias: %2$s</string>
     <string name="tools_clean_cache_failed_format">Failed to clear cache: %1$s</string>
     <string name="tools_clear_data_done">Data cleared; the app will reload</string>
     <string name="tools_clear_data_failed_format">Failed to clear data: %1$s</string>
+
+    <!-- 5.6: restored Compose splash -->
+    <string name="splash_tagline">Android 17 · Miuix · Liquid Glass</string>
+    <string name="splash_loading">Preparing the interface…</string>
+    <string name="splash_version_format">v%1$s · Android 17</string>
+    <!-- 5.6: uninstall and export -->
+    <string name="apps_op_uninstall">Uninstall app</string>
+    <string name="apps_op_uninstall_summary">Remove this patched app from the device</string>
+    <string name="apps_op_uninstall_running">Uninstalling…</string>
+    <string name="apps_uninstall_confirm_message">Uninstall “%1$s”? App data will be removed as well.</string>
+    <string name="apps_uninstall_done_format">Uninstalled %1$s</string>
+    <string name="apps_uninstall_failed_format">Uninstall failed: %1$s</string>
+    <string name="tools_section_export">Export</string>
+    <string name="tools_export_title">Export last patched app</string>
+    <string name="tools_export_summary_available_format">%1$s · %2$s</string>
+    <string name="tools_export_summary_empty">No recent patch output yet. Patch an app to export it here.</string>
+    <string name="tools_export_saving">Exporting…</string>
+    <string name="tools_export_done_format">Exported %1$s</string>
+    <string name="tools_export_failed_format">Export failed: %1$s</string>
 </resources>
 

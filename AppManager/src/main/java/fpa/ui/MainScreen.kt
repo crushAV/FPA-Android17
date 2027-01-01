@@ -1,5 +1,13 @@
 package fpa.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -104,11 +112,31 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                         )
                 ) {
-                    when (selectedTab) {
-                        0 -> AppsScreen(state = state, actions = actions)
-                        1 -> ToolsScreen(state = state, actions = actions)
-                        2 -> AppearanceScreen(settings = themeSettings, onUpdate = actions.updateTheme)
-                        else -> AboutScreen(actions = actions)
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            val enter = fadeIn(
+                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                            ) + slideInHorizontally(
+                                animationSpec = tween(280, easing = FastOutSlowInEasing)
+                            ) { width -> if (forward) width / 7 else -width / 7 }
+                            val exit = fadeOut(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing)
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                            ) { width -> if (forward) -width / 10 else width / 10 }
+                            enter togetherWith exit
+                        },
+                        label = "fpaTabContent"
+                    ) { tab ->
+                        when (tab) {
+                            0 -> AppsScreen(state = state, actions = actions)
+                            1 -> ToolsScreen(state = state, actions = actions)
+                            2 -> AppearanceScreen(settings = themeSettings, onUpdate = actions.updateTheme)
+                            else -> AboutScreen(actions = actions)
+                        }
                     }
                 }
             }

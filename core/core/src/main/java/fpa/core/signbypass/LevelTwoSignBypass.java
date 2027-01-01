@@ -10,8 +10,16 @@ import fpa.hook.FPAHook;
 class LevelTwoSignBypass extends BaseNativeSignBypass {
     @Override
     public void enable() throws Exception {
-        boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, getRedirectTarget());
-        FPAHook.log0("FPA", "io redirect(dobby) ok=" + ok + " " + AppEnv.selfApk + " -> " + getRedirectTarget());
+        String target = getRedirectTarget();
+        boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+        if (!ok) {
+            // 与上游最新一致：dobby 没挂上时不再假装成功，回退 seccomp 重定向。
+            boolean fallback = NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
+            FPAHook.log0("FPA", "io redirect(dobby) failed, fallback seccomp ok=" + fallback
+                    + " " + AppEnv.selfApk + " -> " + target);
+        } else {
+            FPAHook.log0("FPA", "io redirect(dobby) ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+        }
         PMSignBypass.enableSignBypassByHook();
     }
 }

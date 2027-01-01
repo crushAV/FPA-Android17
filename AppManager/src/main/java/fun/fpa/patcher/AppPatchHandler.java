@@ -34,10 +34,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.security.KeyStore;
+import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Collections;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -81,6 +86,33 @@ public class AppPatchHandler {
     private final PatchProgressListener progressListener;
     private ZipFile zf;
     private int currentStage = STAGE_PREPARE_APK;
+    /** 同一个 APK 只解析一次 PackageInfo，避免修补时重复解析整包。 */
+    private PackageInfo archiveInfoCache;
+    private String archiveInfoPath;
+
+    private PackageInfo getArchiveInfo(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return null;
+        }
+        if (archiveInfoCache != null && path.equals(archiveInfoPath)) {
+            return archiveInfoCache;
+        }
+        try {
+            PackageManager manager = FPAApp.appContext.getPackageManager();
+            PackageInfo info = manager.getPackageArchiveInfo(
+                    path,
+                    PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES
+            );
+            if (info != null) {
+                archiveInfoCache = info;
+                archiveInfoPath = path;
+            }
+            return info;
+        } catch (Throwable t) {
+            Log.w(TAG, "getArchiveInfo failed: " + t);
+            return null;
+        }
+    }
 
     /**
      * 初始化AppPatchHandler实例。
@@ -108,12 +140,20 @@ public class AppPatchHandler {
             config.bypass_sign_type = PatchConfig.coerceBypassType(config.bypass_sign_engine, config.bypass_sign_type);
             updateStage(STAGE_PREPARE_APK, STAGE_STATUS_RUNNING, "正在准备 apk");
             reloadSourceApk();
-            updateStage(STAGE_PREPARE_APK, STAGE_STATUS_SUCCESS, "准备完成");
-
-            long r_version_code = PMUtils.getApkVersionCode(FPAApp.appContext,config.sourceApkPath);
-            if (r_version_code > 0){
-                config.real_version_code = r_version_code;
+            PackageInfo sourceInfo = getArchiveInfo(config.sourceApkPath);
+            if (sourceInfo != null) {
+                if (!TextUtils.isEmpty(sourceInfo.packageName)) {
+                    config.packageName = sourceInfo.packageName;
+                }
+                long r_version_code = sourceInfo.getLongVersionCode();
+                if (r_version_code > 0) {
+                    config.real_version_code = r_version_code;
+                }
             }
+            if (TextUtils.isEmpty(config.packageName)) {
+                config.packageName = PMUtils.getApkPackageName(FPAApp.appContext, config.sourceApkPath);
+            }
+            updateStage(STAGE_PREPARE_APK, STAGE_STATUS_SUCCESS, "准备完成");
             zf = new ZipFile(config.sourceApkPath);
 
             updateStage(STAGE_PATCH_MANIFEST, STAGE_STATUS_RUNNING, "正在修改 AndroidManifest");
@@ -166,7 +206,6 @@ public class AppPatchHandler {
      */
     private void reloadSourceApk() throws IOException {
         log_print.println("正在准备apk...");
-        config.packageName = PMUtils.getApkPackageName(FPAApp.appContext,config.sourceApkPath);
 
         try (ZipFile zf = new ZipFile(config.sourceApkPath)) {
             if(zf.getEntry("fpa/source.apk") == null && zf.getEntry("fpa/core.so") != null){
@@ -224,37 +263,67 @@ public class AppPatchHandler {
         log_print.println("正在对split apk进行签名...");
         ArrayList<String> new_split_apk_paths = new ArrayList<>();
         ArrayList<String> failedSplitNames = new ArrayList<>();
-        new File(FPAApp.appContext.getCacheDir() + "/split_cache/").mkdirs();
-        for (String split_apk_path : config.splitApkPaths){
+        File splitCacheDir = new File(FPAApp.appContext.getCacheDir(), "split_cache");
+        if (!splitCacheDir.exists()) {
+            splitCacheDir.mkdirs();
+        }
+        // 密钥库只加载一次；旧实现每个 split 都重新解析一次密钥库。
+        final PrivateKey privateKey;
+        final X509Certificate certificate;
+        try {
+            KeyStore keyStore = loadSignatureKeyStore(config.signaturePath);
+            KeyStore.PrivateKeyEntry privateKeyEntry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(
+                    config.signaturePath.alias,
+                    new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray())
+            );
+            if (privateKeyEntry == null || privateKeyEntry.getPrivateKey() == null
+                    || !(privateKeyEntry.getCertificate() instanceof X509Certificate cert)) {
+                throw new IllegalStateException("签名别名不存在或密钥无效: " + config.signaturePath.alias);
+            }
+            privateKey = privateKeyEntry.getPrivateKey();
+            certificate = cert;
+        } catch (Exception e) {
+            throw new IllegalStateException("读取签名密钥失败: " + e.getMessage(), e);
+        }
+
+        List<String> splits = new ArrayList<>(config.splitApkPaths);
+        if (splits.size() <= 1) {
+            for (String splitPath : splits) {
+                try {
+                    log_print.println("正在签名 " + new File(splitPath).getName());
+                    new_split_apk_paths.add(signSplitApk(splitPath, splitCacheDir, privateKey, certificate).getAbsolutePath());
+                } catch (Exception e) {
+                    failedSplitNames.add(new File(splitPath).getName());
+                    logError("对split apk签名失败:" + splitPath, e);
+                }
+            }
+        } else {
+            // split 之间互不依赖，最多 4 路并行签名，缩短多 split 应用的修补耗时。
+            int threads = Math.min(4, splits.size());
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            List<Future<String>> futures = new ArrayList<>(splits.size());
             try {
-                log_print.println("正在签名 " + new File(split_apk_path).getName());
-                File temp_signed_apk = new File(FPAApp.appContext.getCacheDir() + "/split_cache/" + new File(split_apk_path).getName());
-
-                //获取key签名
-                var keyStore = loadSignatureKeyStore(config.signaturePath);
-
-                var privateKeyEntry =  (KeyStore.PrivateKeyEntry) keyStore.getEntry(config.signaturePath.alias, new KeyStore.PasswordProtection(config.signaturePath.aliasKey.toCharArray()));
-                DefaultApkSignerEngine.SignerConfig signerConfig =
-                        new DefaultApkSignerEngine.SignerConfig.Builder(
-                                "CERT", privateKeyEntry.getPrivateKey(), Collections.singletonList((X509Certificate) privateKeyEntry.getCertificate()))
-                                .build();
-                var signer = new ApkSigner.Builder(new DefaultApkSignerEngine.Builder(ImmutableList.of(signerConfig), 29)
-                        .setOtherSignersSignaturesPreserved(false)
-                        .setV1SigningEnabled(true)
-                        .setV2SigningEnabled(true)
-                        .setV3SigningEnabled(true)
-                        .setCreatedBy("1.0 (Android)")
-                        .build())
-                        .setInputApk(new File(split_apk_path))
-                        .setOutputApk(temp_signed_apk)
-                        .build();
-
-                signer.sign();
-
-                new_split_apk_paths.add(temp_signed_apk.getAbsolutePath());
-            }catch (Exception e){
-                failedSplitNames.add(new File(split_apk_path).getName());
-                logError("对split apk签名失败:" + split_apk_path, e);
+                for (String splitPath : splits) {
+                    log_print.println("正在签名 " + new File(splitPath).getName());
+                    futures.add(pool.submit(() ->
+                            signSplitApk(splitPath, splitCacheDir, privateKey, certificate).getAbsolutePath()));
+                }
+                for (int i = 0; i < futures.size(); i++) {
+                    String splitPath = splits.get(i);
+                    try {
+                        new_split_apk_paths.add(futures.get(i).get());
+                    } catch (ExecutionException e) {
+                        failedSplitNames.add(new File(splitPath).getName());
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        logError("对split apk签名失败:" + splitPath,
+                                cause instanceof Exception ex ? ex : new Exception(cause));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("split apk 签名被中断", e);
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
             }
         }
 
@@ -266,6 +335,27 @@ public class AppPatchHandler {
         log_print.println("split apk签名完成");
     }
 
+    private File signSplitApk(String splitApkPath, File splitCacheDir,
+                              PrivateKey privateKey, X509Certificate certificate) throws Exception {
+        File tempSignedApk = new File(splitCacheDir, new File(splitApkPath).getName());
+        DefaultApkSignerEngine.SignerConfig signerConfig =
+                new DefaultApkSignerEngine.SignerConfig.Builder(
+                        "CERT", privateKey, Collections.singletonList(certificate))
+                        .build();
+        ApkSigner signer = new ApkSigner.Builder(
+                new DefaultApkSignerEngine.Builder(ImmutableList.of(signerConfig), 29)
+                        .setOtherSignersSignaturesPreserved(false)
+                        .setV1SigningEnabled(true)
+                        .setV2SigningEnabled(true)
+                        .setV3SigningEnabled(true)
+                        .setCreatedBy("1.0 (Android)")
+                        .build())
+                .setInputApk(new File(splitApkPath))
+                .setOutputApk(tempSignedApk)
+                .build();
+        signer.sign();
+        return tempSignedApk;
+    }
 
     private static final ZFileOptions Z_FILE_OPTIONS = new ZFileOptions().setAlignmentRule(AlignmentRules.compose(
             // resources.arsc 在 R+ 上要求 4 字节对齐（配合 STORED 才能被直接映射）
@@ -594,9 +684,7 @@ public class AppPatchHandler {
                 ? config.sourceApkPath : config.extra_app_apk_path;
         log_print.println("正在获取App签名信息...");
 
-        PackageManager manager = FPAApp.appContext.getPackageManager();
-        PackageInfo info = manager.getPackageArchiveInfo(apkPath,
-                PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES);
+        PackageInfo info = getArchiveInfo(apkPath);
         if (info == null) {
             throw new IOException("无法解析 APK 以读取签名: " + apkPath);
         }

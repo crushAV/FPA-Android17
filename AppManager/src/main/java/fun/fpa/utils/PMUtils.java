@@ -87,6 +87,10 @@ public class PMUtils {
         try {
             PackageManager manager = context.getPackageManager();
             PackageInfo info = manager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info.signingInfo == null || info.signingInfo.getApkContentsSigners() == null
+                    || info.signingInfo.getApkContentsSigners().length == 0) {
+                return "";
+            }
             return info.signingInfo.getApkContentsSigners()[0].toCharsString();
         }catch (Exception e){
             return "";
@@ -100,6 +104,11 @@ public class PMUtils {
         try {
             PackageManager manager = context.getPackageManager();
             PackageInfo info = manager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info == null || info.signingInfo == null
+                    || info.signingInfo.getApkContentsSigners() == null
+                    || info.signingInfo.getApkContentsSigners().length == 0) {
+                return "";
+            }
             return info.signingInfo.getApkContentsSigners()[0].toCharsString();
         }catch (Exception e){
             return "";
@@ -124,7 +133,12 @@ public class PMUtils {
     public static int getApkSignHash(Context context,String apkPath){
         try {
             PackageManager manager = context.getPackageManager();
-            PackageInfo info = manager.getPackageInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+            PackageInfo info = manager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+            if (info == null || info.signingInfo == null
+                    || info.signingInfo.getApkContentsSigners() == null
+                    || info.signingInfo.getApkContentsSigners().length == 0) {
+                return 0;
+            }
             return info.signingInfo.getApkContentsSigners()[0].hashCode();
         }catch (Exception e){
             return 0;
@@ -133,14 +147,16 @@ public class PMUtils {
     /**
      * 处理uninstallApk相关逻辑。
      */
-    public static void uninstallApk(Context context,String packageName){
+    public static boolean uninstallApk(Context context,String packageName){
         try {
             Uri packageURI = Uri.parse("package:" + packageName);
             Intent uninstallIntent = new Intent(Intent.ACTION_DELETE, packageURI);
             uninstallIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(uninstallIntent);
-        }catch (Exception ignored){
-
+            return true;
+        }catch (Exception e){
+            Log.w("PMUtils", "start system uninstall failed: " + e);
+            return false;
         }
     }
 

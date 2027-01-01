@@ -39,16 +39,25 @@ class XpSignBypass extends BaseNativeSignBypass {
         }
         switch (type) {
             case AppEnv.BYPASS_SIGN_SECCOMP -> {
-                NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
-                FPAHook.log0("FPA", "xp seccomp redirect " + AppEnv.selfApk + " -> " + target);
+                boolean ok = NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
+                FPAHook.log0("FPA", "xp seccomp redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
             }
             case AppEnv.BYPASS_SIGN_HOOK -> {
                 boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
-                FPAHook.log0("FPA", "xp dobby redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+                if (!ok) {
+                    // 同步上游最新：dobby 返回 false 时明确失败，并用 PLT 重定向兜底。
+                    boolean fallback = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);
+                    FPAHook.log0("FPA", "xp dobby redirect failed, fallback plt ok=" + fallback
+                            + " " + AppEnv.selfApk + " -> " + target);
+                } else {
+                    FPAHook.log0("FPA", "xp dobby redirect ok=true " + AppEnv.selfApk + " -> " + target);
+                }
             }
             case AppEnv.BYPASS_SIGN_MIX -> {
-                NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
-                FPAHook.log0("FPA", "xp mix redirect " + AppEnv.selfApk + " -> " + target);
+                // 同步上游最新：mix 同时尝试 dobby 与 PLT，任一成功即生效。
+                boolean ok = NativeCalls.enable_io_redirect_xp_mix(AppEnv.selfApk, target);
+                FPAHook.log0("FPA", "xp mix redirect (dobby+plt) ok=" + ok + " "
+                        + AppEnv.selfApk + " -> " + target);
             }
             case AppEnv.BYPASS_SIGN_PLT -> {
                 boolean ok = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);

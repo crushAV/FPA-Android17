@@ -13,6 +13,10 @@ public class NativeCalls {
      */
     public static native boolean enable_io_redirect_dobby(String source, String target);
     /**
+     * XPatch mix 档：dobby 完整重定向 + GOT/PLT 兜底（与上游最新一致）。
+     */
+    public static native boolean enable_io_redirect_xp_mix(String source, String target);
+    /**
      * XPatch 引擎的 GOT/PLT 重定向。
      */
     public static native boolean enable_io_redirect_plt(String source, String target);

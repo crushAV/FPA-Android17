@@ -33,8 +33,10 @@
         <item name="colorControlHighlight">@color/fpa_primary_container</item>
 
         <item name="android:windowBackground">@color/fpa_background</item>
+        <item name="android:windowAnimationStyle">@style/FpaWindowAnimation</item>
         <item name="android:windowSplashScreenBackground">@color/fpa_splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/app_icon</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/fpa_splash_icon_blank</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -46,4 +48,12 @@
     </style>
 
     <style name="Theme.FPA" parent="Base.Theme.FPA" />
+
+    <!-- 二级页面转场：右侧轻推 + 淡入，返回时反向退出；尊重系统动画缩放 -->
+    <style name="FpaWindowAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/fpa_page_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/fpa_page_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/fpa_page_pop_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/fpa_page_pop_exit</item>
+    </style>
 </resources>

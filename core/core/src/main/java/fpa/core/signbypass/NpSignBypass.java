@@ -91,7 +91,11 @@ class NpSignBypass extends BaseNativeSignBypass {
         } else {
             boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
             if (!ok) {
-                FPAHook.log0("FPA", "np io redirect not installed (dobby)");
+                boolean fallback = NativeCalls.enable_io_redirect_seccomp_np(AppEnv.selfApk, target);
+                if (fallback) {
+                    NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
+                }
+                FPAHook.log0("FPA", "np dobby failed, fallback seccomp-v ok=" + fallback);
             }
         }
         FPAHook.log0("FPA", "np bypass enabled level=" + type);

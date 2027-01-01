@@ -1,6 +1,13 @@
 package fpa.ui.screens
 
 import android.app.Activity
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,16 +35,22 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import fpa.ui.anim.fpaPressFeedback
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import `fun`.fpa.utils.AppLanguage
+import `fun`.fpa.utils.LastPatchExport
+import `fun`.fpa.utils.async.Async
 import fpa.ui.MainActions
 import fpa.ui.MainUiState
 import fpa.ui.pages.FpaActionListDialog
 import fpa.ui.pages.FpaMessageDialog
 import androidx.compose.ui.res.stringResource
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ToolsScreen(state: MainUiState, actions: MainActions) {
@@ -48,8 +61,36 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     val context = LocalContext.current
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
+    var exportInfo by remember { mutableStateOf(LastPatchExport.read(context)) }
     val languageTag = AppLanguage.read(context)
     val systemLanguageLabel = stringResource(R.string.language_system)
+    val exportTimeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        val info = exportInfo
+        if (result.resultCode == Activity.RESULT_OK && uri != null && info != null) {
+            Async.runLoading(context) { operator ->
+                operator.setText(context.getString(R.string.tools_export_saving))
+                val ok = try {
+                    LastPatchExport.exportTo(context.applicationContext, info, uri)
+                } catch (t: Throwable) {
+                    Log.w("ToolsScreen", "export failed", t)
+                    false
+                }
+                Handler(Looper.getMainLooper()).post {
+                    val message = if (ok) {
+                        context.getString(R.string.tools_export_done_format, info.fileName)
+                    } else {
+                        context.getString(R.string.tools_export_failed_format, info.fileName)
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
@@ -74,6 +115,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
                     title = stringResource(R.string.repo_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = stringResource(R.string.tools_repo_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_repo)
@@ -82,6 +124,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.signature_manage_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = stringResource(R.string.tools_signature_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_signature)
@@ -90,6 +133,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.tools_user_manage_title),
+                    modifier = Modifier.fpaPressFeedback(enabled = state.userManageAvailable),
                     summary = if (state.userManageAvailable) stringResource(R.string.tools_user_manage_summary) else stringResource(R.string.tools_user_manage_disabled_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_user_manage)
@@ -108,6 +152,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
                     title = stringResource(R.string.tools_language_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = AppLanguage.displayName(context, languageTag, systemLanguageLabel),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_language)
@@ -116,6 +161,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.tools_all_files_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = if (state.allFilesGranted) stringResource(R.string.tools_all_files_granted_summary) else stringResource(R.string.tools_all_files_denied_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_folder)
@@ -124,6 +170,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.tools_shizuku_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = when {
                         !state.shizukuEnabled -> stringResource(R.string.tools_shizuku_not_detected)
                         !state.shizukuGranted -> stringResource(R.string.tools_shizuku_unauthorized)
@@ -137,11 +184,56 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.tools_logs_where),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = stringResource(R.string.main_logs_hint),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_tab_about)
                     },
                     onClick = actions.openLogsHint
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.tools_section_export),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                BasicComponent(
+                    title = stringResource(R.string.tools_export_title),
+                    summary = exportInfo?.let {
+                        stringResource(
+                            R.string.tools_export_summary_available_format,
+                            it.appName,
+                            exportTimeFormat.format(Date(it.savedAt))
+                        )
+                    } ?: stringResource(R.string.tools_export_summary_empty),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_export)
+                    },
+                    modifier = Modifier.fpaPressFeedback(enabled = exportInfo != null),
+                    enabled = exportInfo != null,
+                    onClick = {
+                        val info = exportInfo
+                        if (info == null) {
+                            Toast.makeText(context, context.getString(R.string.tools_export_summary_empty), Toast.LENGTH_SHORT).show()
+                        } else {
+                            try {
+                                exportLauncher.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = info.mimeType
+                                    putExtra(Intent.EXTRA_TITLE, info.fileName)
+                                })
+                            } catch (t: Throwable) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.tools_export_failed_format, t.message ?: t.toString()),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
                 )
             }
 
@@ -154,6 +246,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
                     title = stringResource(R.string.tools_clean_cache_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = stringResource(R.string.tools_clean_cache_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_clean_cache)
@@ -162,6 +255,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 )
                 BasicComponent(
                     title = stringResource(R.string.tools_clear_data_title),
+                    modifier = Modifier.fpaPressFeedback(),
                     summary = stringResource(R.string.tools_clear_data_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_clear_data)

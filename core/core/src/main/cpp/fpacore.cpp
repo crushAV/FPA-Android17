@@ -261,6 +261,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"enable_io_redirect", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect)},
             {"enable_io_redirect_mix", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_mix)},
             {"enable_io_redirect_dobby", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_dobby)},
+            {"enable_io_redirect_xp_mix", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_xp_mix)},
             {"enable_io_redirect_plt", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_enable_io_redirect_plt)},
             {"enable_io_redirect_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_np)},
             {"enable_io_redirect_seccomp_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_seccomp_np)},

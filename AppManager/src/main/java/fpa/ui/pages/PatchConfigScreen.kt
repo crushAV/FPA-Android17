@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.util.Log
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
@@ -33,6 +34,7 @@ import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.provider.SignatureProvider
 import `fun`.fpa.utils.ConfigUtils
 import `fun`.fpa.utils.DataUtils
+import `fun`.fpa.utils.LastPatchExport
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.SystemFileSelector
 import `fun`.fpa.utils.async.Async
@@ -198,7 +200,15 @@ fun PatchConfigScreen(
                     }
                 }
                 val handler = AppPatchHandler(pc, PrintWriter(writer), listener)
-                handler.startPatch()
+                val ok = handler.startPatch()
+                if (ok) {
+                    try {
+                        LastPatchExport.save(context.applicationContext, pc)
+                    } catch (t: Throwable) {
+                        Log.w("PatchConfig", "save last patch failed", t)
+                    }
+                }
+                ok
             }
             patchRunning = false
             patchDone = true
