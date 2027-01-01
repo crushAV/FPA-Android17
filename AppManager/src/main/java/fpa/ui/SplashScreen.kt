@@ -55,7 +55,7 @@ import `fun`.fpa.R
 
 /**
  * 液态玻璃品牌启动页的宿主：只保留 Compose 启动页作为可见启动页，
- * 系统启动画面用同色无图标衔接；总停留/淡出时间约 700ms。
+ * 系统启动画面用同色无图标衔接；总停留/淡出时间约 850ms。
  *
  * 只覆盖在 MainScreen 之上，不阻塞 Activity 的初始化逻辑。
  */
@@ -63,13 +63,13 @@ import `fun`.fpa.R
 fun FpaSplashHost(state: MainUiState, settings: ThemeSettings) {
     var visible by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
-        // 先让启动动画播放一段，再等首屏数据加载完成（最多多等 240ms）
-        delay(460)
-        var waited = 460L
-        while (state.loading && waited < 700L) {
+        // 总时长约 850ms：淡出前停留约 610ms（期间最多等首屏数据到 610ms），淡出 240ms
+        var waited = 0L
+        while (state.loading && waited < 610L) {
             delay(32)
             waited += 32
         }
+        if (waited < 610L) delay(610L - waited)
         visible = false
     }
     AnimatedVisibility(
@@ -84,7 +84,7 @@ fun FpaSplashHost(state: MainUiState, settings: ThemeSettings) {
 @Composable
 private fun SplashContent(settings: ThemeSettings) {
     val isLight = !settings.isDarkTheme(isSystemInDarkTheme())
-    val accent = if (settings.dynamicColor) MiuixTheme.colorScheme.primary else settings.accent.color
+    val accent = if (settings.dynamicColor) MiuixTheme.colorScheme.primary else settings.accentColor
     val onSurface = if (isLight) Color(0xFF12161C) else Color(0xFFF4F6FA)
     val onSurfaceVariant = if (isLight) Color(0xFF5A6472) else Color(0xFF9AA4B2)
     val bgTop = if (isLight) Color(0xFFF7F9FC) else Color(0xFF0A0C10)

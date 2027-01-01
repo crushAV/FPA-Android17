@@ -2,6 +2,7 @@ package fpa.ui.pages
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.setValue
 import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
@@ -17,7 +18,9 @@ internal class PatchStage(val id: Int, val title: String, initialStatus: Int) {
 internal data class ModuleChoice(
     val info: AppHelper.ModuleAppInfo,
     val label: String,
-    val version: String
+    val version: String,
+    val recommended: Boolean = false,
+    val icon: ImageBitmap? = null
 )
 
 internal fun clampSignIndex(index: Int, size: Int): Int {

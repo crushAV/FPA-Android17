@@ -1,17 +1,23 @@
 package fun.fpa.helper;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.text.TextUtils;
 import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -71,6 +77,12 @@ public class AppHelper {
         public String desc;
         public String apkPath;
         public String packageName;
+        /** 模块声明的推荐作用域应用包名（legacy xposedscope / modern scope.list）。 */
+        public Set<String> recommendedScope = new LinkedHashSet<>();
+
+        public boolean isRecommendedFor(String targetPackage) {
+            return !TextUtils.isEmpty(targetPackage) && recommendedScope.contains(targetPackage);
+        }
 
         /**
          * 汇总模块声明中可选的 API level 列表。
@@ -176,32 +188,93 @@ public class AppHelper {
                 }
                 info.is_modern_module = info.modern_min_api_ver >= 100;
                 info.api_ver = info.modern_min_api_ver;
-                info.desc = appInfo.desc;
+                String propDesc = properties.getProperty("description");
+                info.desc = !TextUtils.isEmpty(propDesc) && !propDesc.trim().isEmpty()
+                        ? propDesc.trim() : appInfo.desc;
                 info.apkPath = appInfo.apkPath;
                 info.packageName = appInfo.packageName;
             }
 
             PackageManager pm = FPAApp.appContext.getPackageManager();
-            var applicationInfo = pm.getApplicationInfo(appInfo.packageName, PackageManager.GET_META_DATA);
+            ApplicationInfo applicationInfo = pm.getApplicationInfo(appInfo.packageName, PackageManager.GET_META_DATA);
             if (applicationInfo.metaData != null){
                 int minApiVersion = applicationInfo.metaData.getInt("xposedminversion");
-                if (minApiVersion == 0) return info;
-                if (info == null) {
-                    info = new ModuleAppInfo();
+                if (minApiVersion != 0) {
+                    if (info == null) {
+                        info = new ModuleAppInfo();
+                    }
+                    info.is_modern_module = info.modern_min_api_ver >= 100;
+                    String legacyDesc = applicationInfo.metaData.getString("xposeddescription");
+                    // module.prop 的 description 优先；只有现代模块没有描述时才回退到 legacy xposeddescription。
+                    if ((info.desc == null || info.desc.trim().isEmpty())
+                            && !TextUtils.isEmpty(legacyDesc) && !legacyDesc.trim().isEmpty()) {
+                        info.desc = legacyDesc.trim();
+                    }
+                    info.apkPath = appInfo.apkPath;
+                    info.api_ver = minApiVersion;
+                    info.legacy_api_ver = minApiVersion;
+                    info.packageName = appInfo.packageName;
                 }
-                info.is_modern_module = info.modern_min_api_ver >= 100;
-                info.desc = applicationInfo.metaData.getString("xposeddescription");
-                info.apkPath = appInfo.apkPath;
-                info.api_ver = minApiVersion;
-                info.legacy_api_ver = minApiVersion;
-                info.packageName = appInfo.packageName;
-                return info;
             }
 
+            if (info != null) {
+                collectRecommendedScope(pm, appInfo.packageName, applicationInfo, zf, info);
+            }
             return info;
         }catch (Exception e){
             Log.e("AppHelper", "Failed to parse module info", e);
             return null;
+        }
+    }
+
+    /**
+     * 参考 XPatch 的作用域推荐逻辑：
+     * 1. legacy 模块从 AndroidManifest 的 xposedscope 字符串数组资源读取；
+     * 2. modern 模块从 APK 内 META-INF/xposed/scope.list 逐行读取。
+     */
+    private static void collectRecommendedScope(
+            PackageManager pm,
+            String modulePackage,
+            ApplicationInfo applicationInfo,
+            ZipFile zf,
+            ModuleAppInfo info
+    ) {
+        Set<String> scope = info.recommendedScope;
+        try {
+            if (applicationInfo.metaData != null) {
+                int scopeResId = applicationInfo.metaData.getInt("xposedscope", 0);
+                if (scopeResId != 0) {
+                    Resources res = pm.getResourcesForApplication(modulePackage);
+                    String[] declared = res.getStringArray(scopeResId);
+                    if (declared != null) {
+                        for (String pkg : declared) {
+                            if (pkg != null) {
+                                String trimmed = pkg.trim();
+                                if (!trimmed.isEmpty()) scope.add(trimmed);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("AppHelper", "Read legacy xposedscope failed: " + modulePackage, t);
+        }
+        try {
+            ZipEntry scopeEntry = zf.getEntry("META-INF/xposed/scope.list");
+            if (scopeEntry != null) {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(zf.getInputStream(scopeEntry), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        String trimmed = line.trim();
+                        if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
+                            scope.add(trimmed);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("AppHelper", "Read modern scope.list failed: " + modulePackage, t);
         }
     }
 

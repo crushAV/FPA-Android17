@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,36 +45,117 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/** Hook 核心选择器（LSPlant / LSPlant 无内联 / Pine），供配置页卡片与悬浮玻璃胶囊共用。 */
+@Composable
+internal fun HookCoreSelector(
+    hookCore: Int,
+    onHookCoreChange: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    SegmentedControl(
+        options = listOf(
+            context.getString(R.string.patch_hook_core_lsplant),
+            context.getString(R.string.patch_hook_core_lsplant_noinline),
+            context.getString(R.string.patch_hook_core_pine)
+        ),
+        selectedIndex = when (hookCore) {
+            PatchConfig.HOOK_CORE_PINE -> 2
+            PatchConfig.HOOK_CORE_LSPLANT_NOINLINE -> 1
+            else -> 0
+        },
+        onSelect = { index ->
+            onHookCoreChange(
+                when (index) {
+                    2 -> PatchConfig.HOOK_CORE_PINE
+                    1 -> PatchConfig.HOOK_CORE_LSPLANT_NOINLINE
+                    else -> PatchConfig.HOOK_CORE_LSPLANT
+                }
+            )
+        }
+    )
+}
+
 /** Hook 核心选择卡片（LSPlant / LSPlant 无内联 / Pine）。 */
 @Composable
 internal fun HookCoreSection(
     hookCore: Int,
     onHookCoreChange: (Int) -> Unit
 ) {
-    val context = LocalContext.current
     SettingsSectionCard(title = R.string.patch_hook_core, hint = R.string.patch_core_section_hint) {
-        SegmentedControl(
-            options = listOf(
-                context.getString(R.string.patch_hook_core_lsplant),
-                context.getString(R.string.patch_hook_core_lsplant_noinline),
-                context.getString(R.string.patch_hook_core_pine)
-            ),
-            selectedIndex = when (hookCore) {
-                PatchConfig.HOOK_CORE_PINE -> 2
-                PatchConfig.HOOK_CORE_LSPLANT_NOINLINE -> 1
-                else -> 0
-            },
-            onSelect = { index ->
-                onHookCoreChange(
-                    when (index) {
-                        2 -> PatchConfig.HOOK_CORE_PINE
-                        1 -> PatchConfig.HOOK_CORE_LSPLANT_NOINLINE
-                        else -> PatchConfig.HOOK_CORE_LSPLANT
-                    }
-                )
-            }
-        )
+        HookCoreSelector(hookCore = hookCore, onHookCoreChange = onHookCoreChange)
     }
+}
+
+/** 过签方案选择器：引擎、说明与档位，供配置页卡片与悬浮玻璃胶囊共用。 */
+@Composable
+internal fun BypassSelector(
+    engine: Int,
+    bypassType: Int,
+    onEngineChange: (Int) -> Unit,
+    onBypassTypeChange: (Int) -> Unit,
+    compact: Boolean = false
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val levels = engineLevels(engine)
+    val levelLabels = levels.map { context.getString(it.second) }
+    val levelIndex = levels.indexOfFirst { it.first == bypassType }.let { if (it < 0) 0 else it }
+    if (!compact) {
+        Text(
+            text = context.getString(R.string.patch_bypass_engine),
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary
+        )
+        Spacer(Modifier.height(6.dp))
+    }
+    SegmentedControl(
+        options = listOf(
+            context.getString(R.string.patch_bypass_engine_fpa),
+            context.getString(R.string.patch_bypass_engine_npatch),
+            context.getString(R.string.patch_bypass_engine_xpatch),
+            context.getString(R.string.patch_bypass_engine_gotbinder)
+        ),
+        selectedIndex = when (engine) {
+            PatchConfig.BYPASS_ENGINE_NPATCH -> 1
+            PatchConfig.BYPASS_ENGINE_XPATCH -> 2
+            PatchConfig.BYPASS_ENGINE_GOTBINDER -> 3
+            else -> 0
+        },
+        onSelect = { index ->
+            val newEngine = when (index) {
+                1 -> PatchConfig.BYPASS_ENGINE_NPATCH
+                2 -> PatchConfig.BYPASS_ENGINE_XPATCH
+                3 -> PatchConfig.BYPASS_ENGINE_GOTBINDER
+                else -> PatchConfig.BYPASS_ENGINE_FPA
+            }
+            onEngineChange(newEngine)
+        }
+    )
+    if (!compact) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = context.getString(engineHintRes(engine)),
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary
+        )
+        Spacer(Modifier.height(12.dp))
+    } else {
+        Spacer(Modifier.height(8.dp))
+    }
+    Text(
+        text = context.getString(R.string.patch_bypass_level),
+        style = MiuixTheme.textStyles.footnote2,
+        color = colors.onSurfaceVariantSummary
+    )
+    Spacer(Modifier.height(6.dp))
+    SegmentedControl(
+        options = levelLabels,
+        selectedIndex = levelIndex,
+        onSelect = { index ->
+            val picked = levels.getOrNull(index)?.first ?: return@SegmentedControl
+            onBypassTypeChange(picked)
+        }
+    )
 }
 
 /** 过签方案卡片：引擎选择、引擎说明与档位选择。 */
@@ -84,61 +166,13 @@ internal fun BypassSection(
     onEngineChange: (Int) -> Unit,
     onBypassTypeChange: (Int) -> Unit
 ) {
-    val context = LocalContext.current
-    val colors = MiuixTheme.colorScheme
-    val levels = engineLevels(engine)
-    val levelLabels = levels.map { context.getString(it.second) }
-    val levelIndex = levels.indexOfFirst { it.first == bypassType }.let { if (it < 0) 0 else it }
     SettingsSectionCard(title = R.string.patch_bypass_scheme, hint = R.string.patch_bypass_section_hint) {
-        Text(
-            text = context.getString(R.string.patch_bypass_engine),
-            style = MiuixTheme.textStyles.footnote2,
-            color = colors.onSurfaceVariantSummary
-        )
-        Spacer(Modifier.height(6.dp))
-        SegmentedControl(
-            options = listOf(
-                context.getString(R.string.patch_bypass_engine_fpa),
-                context.getString(R.string.patch_bypass_engine_npatch),
-                context.getString(R.string.patch_bypass_engine_xpatch),
-                context.getString(R.string.patch_bypass_engine_gotbinder)
-            ),
-            selectedIndex = when (engine) {
-                PatchConfig.BYPASS_ENGINE_NPATCH -> 1
-                PatchConfig.BYPASS_ENGINE_XPATCH -> 2
-                PatchConfig.BYPASS_ENGINE_GOTBINDER -> 3
-                else -> 0
-            },
-            onSelect = { index ->
-                val newEngine = when (index) {
-                    1 -> PatchConfig.BYPASS_ENGINE_NPATCH
-                    2 -> PatchConfig.BYPASS_ENGINE_XPATCH
-                    3 -> PatchConfig.BYPASS_ENGINE_GOTBINDER
-                    else -> PatchConfig.BYPASS_ENGINE_FPA
-                }
-                onEngineChange(newEngine)
-            }
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = context.getString(engineHintRes(engine)),
-            style = MiuixTheme.textStyles.footnote2,
-            color = colors.onSurfaceVariantSummary
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = context.getString(R.string.patch_bypass_level),
-            style = MiuixTheme.textStyles.footnote2,
-            color = colors.onSurfaceVariantSummary
-        )
-        Spacer(Modifier.height(6.dp))
-        SegmentedControl(
-            options = levelLabels,
-            selectedIndex = levelIndex,
-            onSelect = { index ->
-                val picked = levels.getOrNull(index)?.first ?: return@SegmentedControl
-                onBypassTypeChange(picked)
-            }
+        BypassSelector(
+            engine = engine,
+            bypassType = bypassType,
+            onEngineChange = onEngineChange,
+            onBypassTypeChange = onBypassTypeChange,
+            compact = false
         )
     }
 }
@@ -435,10 +469,14 @@ internal fun EmbedModulesSheet(
                 } else null
             )
             val trimmedQuery = query.trim()
+            val orderedChoices = choices.sortedWith(
+                compareByDescending<ModuleChoice> { it.recommended }
+                    .thenBy { it.label.lowercase() }
+            )
             val visibleChoices = if (trimmedQuery.isEmpty()) {
-                choices
+                orderedChoices
             } else {
-                choices.filter {
+                orderedChoices.filter {
                     it.label.contains(trimmedQuery, ignoreCase = true) ||
                         it.info.packageName.contains(trimmedQuery, ignoreCase = true) ||
                         it.version.contains(trimmedQuery, ignoreCase = true)
@@ -461,32 +499,16 @@ internal fun EmbedModulesSheet(
                 visibleChoices.forEach { choice ->
                     val pkg = choice.info.packageName
                     val checked = picked.contains(pkg)
-                    // 与模块作用域保持一致：点卡片打开模块设置页/主页，右侧开关负责勾选
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                        onClick = { launchSpecificActivityOrMain(context, pkg) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = choice.label,
-                                    style = MiuixTheme.textStyles.subtitle,
-                                    color = colors.onSurface
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "$pkg · ${choice.version}",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = colors.onSurfaceVariantSummary
-                                )
-                            }
+                    // 与模块作用域页共用卡片样式：点卡片打开模块设置页/主页，右侧开关负责勾选
+                    ModuleListCard(
+                        icon = choice.icon,
+                        title = choice.label,
+                        infoText = "$pkg · ${choice.version}",
+                        description = choice.info.desc,
+                        recommended = choice.recommended,
+                        onClick = { launchSpecificActivityOrMain(context, pkg) },
+                        modifier = Modifier.padding(bottom = 6.dp),
+                        trailing = {
                             Switch(
                                 checked = checked,
                                 onCheckedChange = { enable ->
@@ -498,7 +520,7 @@ internal fun EmbedModulesSheet(
                                 }
                             )
                         }
-                    }
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))

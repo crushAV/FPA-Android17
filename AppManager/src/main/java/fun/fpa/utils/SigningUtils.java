@@ -12,6 +12,10 @@ import java.io.InputStream;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.UnrecoverableKeyException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -110,6 +114,37 @@ public final class SigningUtils {
             return "store_invalid";
         }
         return validateLoadedKeyStore(keyStore, alias, aliasKey);
+    }
+
+
+    /**
+     * 读取密钥库内可用的私钥别名列表（按字典序排列）。
+     */
+    public static List<String> listAliases(String path, String storePassword) throws Exception {
+        return collectAliases(loadKeyStore(path, storePassword));
+    }
+
+    /**
+     * 从内存字节读取密钥库内可用的私钥别名列表（按字典序排列）。
+     */
+    public static List<String> listAliases(byte[] data, String storePassword) throws Exception {
+        return collectAliases(loadKeyStore(data, storePassword));
+    }
+
+    private static List<String> collectAliases(KeyStore keyStore) throws Exception {
+        List<String> aliases = new ArrayList<>();
+        Enumeration<String> enumeration = keyStore.aliases();
+        while (enumeration.hasMoreElements()) {
+            String alias = enumeration.nextElement();
+            try {
+                if (keyStore.isKeyEntry(alias)) {
+                    aliases.add(alias);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        Collections.sort(aliases, String.CASE_INSENSITIVE_ORDER);
+        return aliases;
     }
 
     private static String validateLoadedKeyStore(KeyStore keyStore, String alias, String aliasKey) {

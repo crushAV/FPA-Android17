@@ -1,28 +1,46 @@
 package fpa.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fpa.ui.anim.FpaEaseOut
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.ThemeSettings
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -33,6 +51,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import androidx.compose.ui.res.stringResource
+import kotlin.math.roundToInt
 
 /** 分组小标题，统一左侧缩进与配色。 */
 @Composable
@@ -98,7 +117,7 @@ fun SwitchRow(
     )
 }
 
-/** 段落式分段选择器，用于两到四档的紧凑选项。 */
+/** 段落式分段选择器：液态玻璃选中胶囊，可点击或横向拖动滑动切换。 */
 @Composable
 fun SegmentedControl(
     options: List<String>,
@@ -106,34 +125,117 @@ fun SegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (options.isEmpty()) return
     val colors = MiuixTheme.colorScheme
     val accent = LocalAccentColor.current
-    Row(
+    val outerShape = RoundedCornerShape(14.dp)
+    val itemShape = RoundedCornerShape(11.dp)
+    val index = selectedIndex.coerceIn(0, options.lastIndex)
+    val density = LocalDensity.current
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceContainerHigh.copy(alpha = 0.55f))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .clip(outerShape)
+            .background(colors.surfaceContainerHigh.copy(alpha = 0.42f))
     ) {
-        options.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(
-                        if (selected) colors.background.copy(alpha = 0.92f) else Color.Transparent
-                    )
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = if (selected) accent else colors.onSurfaceVariantSummary
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp)
+        ) {
+            val itemWidth = maxWidth / options.size.toFloat()
+            val itemWidthPx = with(density) { itemWidth.toPx() }
+            var dragging by remember { mutableStateOf(false) }
+            var dragOffsetPx by remember { mutableStateOf(0f) }
+            val dragOffset = with(density) { dragOffsetPx.toDp() }
+            val indicatorX by animateDpAsState(
+                targetValue = itemWidth * index.toFloat() + dragOffset,
+                animationSpec = if (dragging) tween(0) else tween(320, easing = FpaEaseOut),
+                label = "segmentedIndicator"
+            )
+            Box(modifier = Modifier.matchParentSize()) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorX)
+                        .width(itemWidth)
+                        .fillMaxHeight()
+                        .shadow(if (dragging) 8.dp else 3.dp, itemShape, clip = false)
+                        .clip(itemShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    colors.background.copy(alpha = if (dragging) 0.98f else 0.92f),
+                                    colors.background.copy(alpha = if (dragging) 0.90f else 0.82f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.72f),
+                                    Color.White.copy(alpha = 0.12f)
+                                )
+                            ),
+                            shape = itemShape
+                        )
                 )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(options.size, itemWidthPx, index) {
+                        if (options.size <= 1 || itemWidthPx <= 0f) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                dragOffsetPx = 0f
+                            },
+                            onDragEnd = {
+                                val total = index.toFloat() + dragOffsetPx / itemWidthPx
+                                val target = total.roundToInt().coerceIn(0, options.lastIndex)
+                                dragging = false
+                                dragOffsetPx = 0f
+                                if (target != index) onSelect(target)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                dragOffsetPx = 0f
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val minOffset = -index * itemWidthPx
+                                val maxOffset = (options.lastIndex - index) * itemWidthPx
+                                dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(minOffset, maxOffset)
+                            }
+                        )
+                    }
+            ) {
+                options.forEachIndexed { i, label ->
+                    val selected = i == index
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) accent else colors.onSurfaceVariantSummary,
+                        animationSpec = tween(220, easing = FpaEaseOut),
+                        label = "segmentedTextColor"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(itemShape)
+                            .clickable { onSelect(i) }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         }
     }

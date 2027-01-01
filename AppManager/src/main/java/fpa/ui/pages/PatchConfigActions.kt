@@ -10,6 +10,7 @@ import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
+import `fun`.fpa.utils.LastPatchExport
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.async.Async
 import java.io.File
@@ -111,61 +112,40 @@ internal fun doUninstall(context: Context, config: PatchConfig, onFailure: (Stri
 
 private val downloadStampFormat = SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault())
 
-/** 把 Patch 产物复制到 Download/FPA（split 包打成 .apks zip）。 */
-internal fun copyPatchToDownload(context: Context, config: PatchConfig, onFailure: (String) -> Unit) {
-    try {
-        Async.runLoading(context) { operator ->
-            operator.setText(context.getString(R.string.patch_writing_file))
-            val download = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "FPA"
-            )
-            if (!download.exists() && !download.mkdirs()) {
-                throw java.io.IOException("Failed to create download directory")
+/** 把 Patch 产物导出到已保存的导出目录（未设置时回退应用专属输出目录；split 包打成 .apks zip）。 */
+internal fun copyPatchToDownload(
+    context: Context,
+    config: PatchConfig,
+    onFailure: (String) -> Unit
+) {
+    Async.runLoading(context) { operator ->
+        operator.setText(context.getString(R.string.patch_writing_file))
+        val appContext = context.applicationContext
+        val info = try {
+            LastPatchExport.read(appContext) ?: LastPatchExport.save(appContext, config)
+        } catch (t: Throwable) {
+            null
+        }
+        if (info == null) {
+            Async.runOnUi {
+                onFailure(context.getString(R.string.tools_export_summary_empty))
             }
-            val stamp = downloadStampFormat.format(Date(System.currentTimeMillis()))
-            val splits = config.splitApkPaths
-            if (splits == null || splits.isEmpty()) {
-                val fileName = "FPA_Patch_$stamp.apk"
-                val targetFile = File(download, fileName)
-                try {
-                    FileInputStream(config.targetApkPath).use { ins ->
-                        FileOutputStream(targetFile).use { fos -> DataUtils.copyStream(ins, fos) }
-                    }
-                } catch (t: Throwable) {
-                    targetFile.delete()
-                    throw t
-                }
-                FPAApp.toast(context.getString(R.string.patch_saved_to_download_format, fileName))
-            } else {
-                val fileName = "FPA_Patch_$stamp.apks"
-                val targetFile = File(download, fileName)
-                try {
-                    ZipOutputStream(FileOutputStream(targetFile)).use { zOut ->
-                        zOut.putNextEntry(ZipEntry("base.apk"))
-                        FileInputStream(config.targetApkPath).use { baseIns ->
-                            DataUtils.copyStream(baseIns, zOut)
-                        }
-                        zOut.closeEntry()
-                        for (splitPath in splits) {
-                            val splitName = File(splitPath).name
-                            zOut.putNextEntry(ZipEntry(splitName))
-                            FileInputStream(splitPath).use { splitIns ->
-                                DataUtils.copyStream(splitIns, zOut)
-                            }
-                            zOut.closeEntry()
-                        }
-                    }
-                } catch (t: Throwable) {
-                    targetFile.delete()
-                    throw t
-                }
+        } else {
+            try {
+                val result = LastPatchExport.exportToConfigured(appContext, info)
                 Async.runOnUi {
-                    FPAApp.toast(context.getString(R.string.patch_saved_to_download_format, fileName))
+                    FPAApp.toast(context.getString(R.string.tools_export_done_path_format, result.path))
+                }
+            } catch (t: Throwable) {
+                Async.runOnUi {
+                    onFailure(
+                        context.getString(
+                            R.string.tools_export_failed_format,
+                            t.message ?: t.toString()
+                        )
+                    )
                 }
             }
         }
-    } catch (t: Throwable) {
-        onFailure(context.getString(R.string.patch_save_failed_format, t.toString()))
     }
 }

@@ -1,7 +1,10 @@
 package `fun`.fpa.utils
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.util.Log
 import `fun`.fpa.patcher.PatchConfig
 import org.json.JSONObject
@@ -30,11 +33,27 @@ data class LastPatchInfo(
     val split: Boolean
 )
 
+/** XPatch 风格的导出目录（持久化 SAF tree URI）。 */
+data class ExportTarget(
+    val uri: String,
+    val label: String,
+    val path: String
+)
+
+/** 一次导出结果，path 用于 toast 展示完整保存位置。 */
+data class ExportResult(
+    val fileName: String,
+    val path: String,
+    val locationLabel: String,
+    val uri: String,
+    val size: Long
+)
+
 /**
- * 把最近一次成功修补的产物留一份到 filesDir/last_patch：
- * - 不放在 cacheDir，清理缓存不会把它删掉；
- * - 下次成功修补会整体覆盖，清理数据会随 filesDir 一起清除；
- * - 单 APK 直接复制，split 包按 base.apk + split 名称打包成 .apks。
+ * 最近一次成功修补产物的持久化与导出：
+ * - 产物留在 filesDir/last_patch，清理缓存不删，下次成功修补覆盖，清理数据随 filesDir 清除；
+ * - 导出目录参考 XPatch：用户可用系统目录选择器持久化一个 SAF 目录，导出时直接写入该目录；
+ *   未设置或权限失效时回退到应用专属输出目录（Android/data/<pkg>/files/输出）。
  */
 object LastPatchExport {
     private const val TAG = "LastPatchExport"
@@ -44,6 +63,11 @@ object LastPatchExport {
     private const val BUFFER_SIZE = 64 * 1024
     private const val MIME_APK = "application/vnd.android.package-archive"
     private const val MIME_APKS = "application/zip"
+
+    private const val PREF_NAME = "fpa_export"
+    private const val KEY_TREE_URI = "export_tree_uri"
+    private const val KEY_TREE_LABEL = "export_tree_label"
+    private const val OUTPUT_DIR_NAME = "输出"
 
     private val lock = Any()
 
@@ -201,19 +225,141 @@ object LastPatchExport {
         }
     }
 
-    /** 把持久化的产物写入用户通过系统保存框选择的 Uri（IO 线程调用）。 */
+    // ---------------- 导出目录（SAF tree） ----------------
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun storedTargetLabel(context: Context): String =
+        prefs(context).getString(KEY_TREE_LABEL, "").orEmpty()
+
+    fun hasStoredTarget(context: Context): Boolean =
+        !prefs(context).getString(KEY_TREE_URI, "").orEmpty().isBlank()
+
+    fun hasPersistedAccess(context: Context, treeUri: String): Boolean {
+        if (treeUri.isBlank()) return false
+        return try {
+            context.applicationContext.contentResolver.persistedUriPermissions.any { permission ->
+                permission.uri.toString() == treeUri && permission.isReadPermission && permission.isWritePermission
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** 返回仍具权限的已保存导出目录；未设置或权限已失效返回 null。 */
+    fun savedTarget(context: Context): ExportTarget? {
+        val appContext = context.applicationContext
+        val uri = prefs(appContext).getString(KEY_TREE_URI, "").orEmpty()
+        if (uri.isBlank() || !hasPersistedAccess(appContext, uri)) return null
+        val label = prefs(appContext).getString(KEY_TREE_LABEL, "").orEmpty()
+            .ifBlank { queryTreeLabel(appContext, uri) }
+            .ifBlank { uri }
+        return ExportTarget(uri = uri, label = label, path = pathOfTree(uri))
+    }
+
+    /** 保存用户选择的 SAF 目录并持久化读写权限。 */
+    fun saveTarget(context: Context, uri: Uri): ExportTarget? {
+        val appContext = context.applicationContext
+        val treeUri = uri.toString()
+        if (treeUri.isBlank()) return null
+        val resolver = appContext.contentResolver
+        val granted = try {
+            resolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "takePersistableUriPermission failed: $t")
+            hasPersistedAccess(appContext, treeUri)
+        }
+        if (!granted) return null
+        val previous = prefs(appContext).getString(KEY_TREE_URI, "").orEmpty()
+        if (previous.isNotBlank() && previous != treeUri) {
+            runCatching {
+                resolver.releasePersistableUriPermission(
+                    Uri.parse(previous),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        val label = queryTreeLabel(appContext, treeUri).ifBlank { pathOfTree(treeUri) }.ifBlank { treeUri }
+        prefs(appContext).edit()
+            .putString(KEY_TREE_URI, treeUri)
+            .putString(KEY_TREE_LABEL, label)
+            .apply()
+        return ExportTarget(uri = treeUri, label = label, path = pathOfTree(treeUri))
+    }
+
+    /** 清除已保存导出目录，恢复默认输出目录。 */
+    fun clearTarget(context: Context) {
+        val appContext = context.applicationContext
+        val previous = prefs(appContext).getString(KEY_TREE_URI, "").orEmpty()
+        if (previous.isNotBlank()) {
+            runCatching {
+                appContext.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(previous),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        prefs(appContext).edit().remove(KEY_TREE_URI).remove(KEY_TREE_LABEL).apply()
+    }
+
+    private fun queryTreeLabel(context: Context, treeUri: String): String = try {
+        val uri = Uri.parse(treeUri)
+        val document = DocumentsContract.buildDocumentUriUsingTree(
+            uri,
+            DocumentsContract.getTreeDocumentId(uri)
+        )
+        queryDisplayName(context, document).orEmpty()
+    } catch (_: Throwable) {
+        ""
+    }
+
+    private fun queryDisplayName(context: Context, documentUri: Uri): String? = try {
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        context.contentResolver.query(documentUri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun pathOfTree(treeUri: String): String = try {
+        val uri = Uri.parse(treeUri)
+        val documentId = DocumentsContract.getTreeDocumentId(uri)
+        val volume = documentId.substringBefore(':')
+        val tail = documentId.substringAfter(':', "")
+        val root = when (volume) {
+            "primary" -> "/storage/emulated/0"
+            "home" -> "/storage/emulated/0/Documents"
+            "downloads" -> "/storage/emulated/0/Download"
+            "raw" -> ""
+            else -> if (volume.isBlank()) "" else "/storage/$volume"
+        }
+        when {
+            tail.isBlank() -> root.ifBlank { "/" }
+            root.isBlank() -> tail
+            else -> "$root/$tail"
+        }
+    } catch (_: Throwable) {
+        ""
+    }
+
+    // ---------------- 兼容旧调用的主动保存框导出 ----------------
+
+    /** 写入单个系统保存框 Uri（保留以兼容旧入口）。 */
     fun exportTo(context: Context, info: LastPatchInfo, uri: Uri): Boolean {
         synchronized(lock) {
             val appContext = context.applicationContext
             val payload = File(storeDir(appContext), info.payloadName)
             if (!payload.isFile) return false
-            val resolver = appContext.contentResolver
-            val output = try {
-                resolver.openOutputStream(uri, "wt")
-            } catch (_: Throwable) {
-                null
-            } ?: resolver.openOutputStream(uri, "w") ?: return false
             return try {
+                val output = appContext.contentResolver.openOutputStream(uri, "wt")
+                    ?: appContext.contentResolver.openOutputStream(uri, "w")
+                    ?: return false
                 BufferedOutputStream(output).use { out ->
                     BufferedInputStream(FileInputStream(payload)).use { input ->
                         copy(input, out)
@@ -222,9 +368,169 @@ object LastPatchExport {
                 }
                 true
             } catch (t: Throwable) {
-                Log.w(TAG, "export failed: $t")
+                Log.w(TAG, "exportTo failed: $t")
                 false
             }
+        }
+    }
+
+    // ---------------- XPatch 风格目录导出 ----------------
+
+    private fun defaultOutputDir(context: Context): File {
+        val preferred = File(
+            Environment.getExternalStorageDirectory(),
+            "Android/data/${context.packageName}/files/$OUTPUT_DIR_NAME"
+        )
+        try {
+            if (preferred.mkdirs() || preferred.isDirectory) {
+                if (preferred.canWrite()) return preferred
+            }
+        } catch (_: Throwable) {
+        }
+        val fallback = File(context.getExternalFilesDir(null) ?: context.filesDir, OUTPUT_DIR_NAME)
+        if (fallback.mkdirs() || fallback.isDirectory) return fallback
+        throw java.io.IOException("Failed to create export directory")
+    }
+
+    private fun uniqueLocalFile(dir: File, fileName: String): File {
+        var candidate = File(dir, fileName)
+        if (!candidate.exists()) return candidate
+        val dot = fileName.lastIndexOf('.')
+        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+        val ext = if (dot > 0) fileName.substring(dot) else ""
+        var index = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$stem($index)$ext")
+            index++
+        }
+        return candidate
+    }
+
+    private fun uniqueSafName(context: Context, treeUri: String, desired: String): String {
+        return try {
+            val uri = Uri.parse(treeUri)
+            val treeDoc = DocumentsContract.getTreeDocumentId(uri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, treeDoc)
+            val existing = HashSet<String>()
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { existing.add(it) }
+                }
+            }
+            if (!existing.contains(desired)) return desired
+            val dot = desired.lastIndexOf('.')
+            val stem = if (dot > 0) desired.substring(0, dot) else desired
+            val ext = if (dot > 0) desired.substring(dot) else ""
+            var index = 1
+            var name = desired
+            while (existing.contains(name)) {
+                name = "$stem($index)$ext"
+                index++
+            }
+            name
+        } catch (_: Throwable) {
+            desired
+        }
+    }
+
+    private fun exportToSafTree(
+        context: Context,
+        payload: File,
+        info: LastPatchInfo,
+        target: ExportTarget
+    ): ExportResult {
+        val resolver = context.contentResolver
+        val treeUri = Uri.parse(target.uri)
+        val parentDocument = DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri)
+        )
+        val finalName = uniqueSafName(context, target.uri, info.fileName)
+        val documentUri = DocumentsContract.createDocument(
+            resolver, parentDocument, info.mimeType, finalName
+        ) ?: throw java.io.IOException("Failed to create document")
+        var written = 0L
+        try {
+            val output = resolver.openOutputStream(documentUri, "w")
+                ?: throw java.io.IOException("Failed to open output stream")
+            BufferedOutputStream(output).use { out ->
+                BufferedInputStream(FileInputStream(payload)).use { input ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        written += read
+                    }
+                }
+                out.flush()
+            }
+        } catch (t: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(resolver, documentUri) }
+            throw t
+        }
+        if (written <= 0L) {
+            runCatching { DocumentsContract.deleteDocument(resolver, documentUri) }
+            throw java.io.IOException("Exported file is empty")
+        }
+        val savedName = queryDisplayName(context, documentUri) ?: finalName
+        val location = target.path.ifBlank { target.label }.trimEnd('/')
+        return ExportResult(
+            fileName = savedName,
+            path = if (location.isBlank()) savedName else "$location/$savedName",
+            locationLabel = target.label,
+            uri = documentUri.toString(),
+            size = written
+        )
+    }
+
+    private fun exportToLocal(context: Context, payload: File, info: LastPatchInfo): ExportResult {
+        val dir = defaultOutputDir(context)
+        val target = uniqueLocalFile(dir, info.fileName)
+        try {
+            BufferedInputStream(FileInputStream(payload)).use { input ->
+                BufferedOutputStream(FileOutputStream(target)).use { out ->
+                    copy(input, out)
+                    out.flush()
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { target.delete() }
+            throw t
+        }
+        return ExportResult(
+            fileName = target.name,
+            path = target.absolutePath,
+            locationLabel = dir.absolutePath,
+            uri = Uri.fromFile(target).toString(),
+            size = target.length()
+        )
+    }
+
+    /**
+     * 导出最近一次修补产物（IO 线程）：
+     * 优先写到已保存的 SAF 导出目录；不可用或写入失败时回退到应用专属输出目录。
+     */
+    fun exportToConfigured(context: Context, info: LastPatchInfo): ExportResult {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            val payload = File(storeDir(appContext), info.payloadName)
+            if (!payload.isFile || payload.length() <= 0L) {
+                throw java.io.IOException("Last patch payload missing")
+            }
+            val saved = savedTarget(appContext)
+            if (saved != null) {
+                try {
+                    return exportToSafTree(appContext, payload, info, saved)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "export to saved directory failed, falling back", t)
+                }
+            }
+            return exportToLocal(appContext, payload, info)
         }
     }
 }

@@ -5,6 +5,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -43,7 +45,9 @@ import fpa.ui.screens.AboutScreen
 import fpa.ui.screens.AppearanceScreen
 import fpa.ui.screens.AppsScreen
 import fpa.ui.screens.ToolsScreen
+import fpa.ui.anim.FpaEaseOut
 import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalAnimationColor
 import fpa.ui.theme.LocalUiSpacing
 import fpa.ui.theme.ThemeSettings
 import fpa.ui.theme.UiSpacing
@@ -75,7 +79,7 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
     )
 
     val isLightTheme = !themeSettings.isDarkTheme(isSystemInDarkTheme())
-    val accent = if (themeSettings.dynamicColor) colors.primary else themeSettings.accent.color
+    val accent = if (themeSettings.dynamicColor) colors.primary else themeSettings.accentColor
     // 底栏内容色：浅色主题用近黑，深色主题用近白，保证在玻璃表面上有足够对比
     val barContentColor = if (isLightTheme) Color(0xFF1B1B1B) else Color(0xFFF6F6F6)
     val containerColor = if (isLightTheme) {
@@ -96,7 +100,11 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
         }
     }
 
-    CompositionLocalProvider(LocalAccentColor provides accent, LocalUiSpacing provides spacing) {
+    CompositionLocalProvider(
+        LocalAccentColor provides accent,
+        LocalUiSpacing provides spacing,
+        LocalAnimationColor provides themeSettings.animationColor
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 被底栏采样为背景的内容层：列表会滚到液态玻璃底下并实时模糊
             Box(
@@ -118,15 +126,21 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                         transitionSpec = {
                             val forward = targetState > initialState
                             val enter = fadeIn(
-                                animationSpec = tween(240, easing = FastOutSlowInEasing)
+                                animationSpec = tween(280, easing = FpaEaseOut)
                             ) + slideInHorizontally(
-                                animationSpec = tween(280, easing = FastOutSlowInEasing)
-                            ) { width -> if (forward) width / 7 else -width / 7 }
+                                animationSpec = tween(360, easing = FpaEaseOut)
+                            ) { width -> if (forward) width / 6 else -width / 6 } + scaleIn(
+                                initialScale = 0.985f,
+                                animationSpec = tween(360, easing = FpaEaseOut)
+                            )
                             val exit = fadeOut(
-                                animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                animationSpec = tween(200, easing = FpaEaseOut)
                             ) + slideOutHorizontally(
-                                animationSpec = tween(220, easing = FastOutSlowInEasing)
-                            ) { width -> if (forward) -width / 10 else width / 10 }
+                                animationSpec = tween(300, easing = FpaEaseOut)
+                            ) { width -> if (forward) -width / 9 else width / 9 } + scaleOut(
+                                targetScale = 0.985f,
+                                animationSpec = tween(300, easing = FpaEaseOut)
+                            )
                             enter togetherWith exit
                         },
                         label = "fpaTabContent"

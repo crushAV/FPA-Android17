@@ -23,7 +23,7 @@ fun ThemeSettings.isDarkTheme(systemDark: Boolean): Boolean = when (mode) {
 /** FPA 的 Miuix 主题，支持浅色 / 深色 / 跟随系统以及按强调色生成的 Monet 配色。 */
 @Composable
 fun FpaTheme(settings: ThemeSettings, content: @Composable () -> Unit) {
-    val controller = remember(settings.mode, settings.dynamicColor, settings.accent) {
+    val controller = remember(settings.mode, settings.dynamicColor, settings.accent, settings.customAccentArgb) {
         val mode = when {
             settings.dynamicColor -> when (settings.mode) {
                 ThemeMode.System -> ColorSchemeMode.MonetSystem
@@ -39,7 +39,7 @@ fun FpaTheme(settings: ThemeSettings, content: @Composable () -> Unit) {
         ThemeController(
             colorSchemeMode = mode,
             // 强调色作为 Monet 种子色；未开启动态配色时沿用 Miuix 默认配色
-            keyColor = if (settings.dynamicColor) settings.accent.color else null,
+            keyColor = if (settings.dynamicColor) settings.accentColor else null,
             colorSpec = ThemeColorSpec.Spec2025,
             paletteStyle = ThemePaletteStyle.TonalSpot
         )

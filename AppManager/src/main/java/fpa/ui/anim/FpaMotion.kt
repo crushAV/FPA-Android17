@@ -1,5 +1,6 @@
 package fpa.ui.anim
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,6 +13,12 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+
+/** iOS 风格缓出曲线：起步快、收尾柔，用于 Tab 与浮层转场。 */
+val FpaEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/** iOS 风格标准曲线，用于色彩与透明度过渡。 */
+val FpaEaseStandard = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 /**
  * 统一按压反馈：按下时轻微缩放，松手/取消时弹簧回弹。

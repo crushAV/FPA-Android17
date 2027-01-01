@@ -2,9 +2,13 @@ package fpa.ui.pages
 
 import android.os.Bundle
 import fpa.ui.FpaActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,17 +26,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fpa.ui.anim.FpaEaseOut
+import fpa.ui.components.SwitchRow
 import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalAnimationColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
 import `fun`.fpa.patcher.SignConfig
@@ -48,6 +61,11 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 签名管理页（原来的 SignatureEditDialog）。 */
 @Composable
@@ -55,15 +73,60 @@ fun SignatureScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
     val accent = LocalAccentColor.current
+    val animationColor = LocalAnimationColor.current
     val spacing = LocalUiSpacing.current
 
     var signatures by remember { mutableStateOf(SignatureProvider.getSignatures()) }
     var form by remember { mutableStateOf<SignatureForm?>(null) }
     var deleteTarget by remember { mutableStateOf<SignConfig?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val formBack = remember { Animatable(0f) }
 
     fun reload() {
         signatures = SignatureProvider.getSignatures()
+    }
+
+    fun loadAliases(editing: SignatureForm) {
+        val storeKey = editing.key.trim()
+        if (storeKey.isEmpty()) {
+            editing.aliases = emptyList()
+            editing.aliasesError = context.getString(R.string.signature_error_store_key_empty)
+            return
+        }
+        editing.loadingAliases = true
+        editing.aliasesError = null
+        val requestId = editing.aliasRequestId + 1
+        editing.aliasRequestId = requestId
+        val requestKey = storeKey
+        scope.launch {
+            val aliasesResult: List<String>? = withContext(Dispatchers.IO) {
+                try {
+                    if (editing.existing != null) {
+                        SigningUtils.listAliases(editing.existing.path, requestKey)
+                    } else {
+                        SigningUtils.listAliases(editing.jksBytes ?: ByteArray(0), requestKey)
+                    }
+                } catch (t: Throwable) {
+                    null
+                }
+            }
+            // 只接受最新一次请求的结果，避免旧密码的结果覆盖新状态。
+            if (editing.aliasRequestId != requestId) return@launch
+            editing.loadingAliases = false
+            if (aliasesResult == null) {
+                editing.aliases = emptyList()
+                editing.aliasesError = context.getString(R.string.signature_error_store_invalid)
+            } else {
+                editing.aliases = aliasesResult
+                editing.aliasesLoaded = true
+                editing.aliasesError = if (aliasesResult.isEmpty()) {
+                    context.getString(R.string.signature_aliases_empty)
+                } else {
+                    null
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -180,8 +243,62 @@ fun SignatureScreen(onBack: () -> Unit) {
 
         val editing = form
         if (editing != null) {
-            BackHandler { form = null }
-            FpaPage(title = context.getString(R.string.signature_edit_title), onBack = { form = null }) {
+            LaunchedEffect(editing) {
+                formBack.snapTo(0f)
+            }
+            // 密钥库密码稳定后自动读取别名列表；保留输入框右侧按钮用于手动刷新。
+            LaunchedEffect(editing, editing.key, editing.aliasFollowsName) {
+                if (editing.aliasFollowsName || editing.key.isBlank()) return@LaunchedEffect
+                delay(600)
+                if (!editing.loadingAliases && !editing.aliasesLoaded && editing.aliasesError == null) {
+                    loadAliases(editing)
+                }
+            }
+            val closeForm: () -> Unit = {
+                scope.launch {
+                    formBack.animateTo(1f, tween(160, easing = FpaEaseOut))
+                    form = null
+                    formBack.snapTo(0f)
+                }
+            }
+            PredictiveBackHandler(enabled = true) { backEvents ->
+                try {
+                    backEvents.collect { event ->
+                        formBack.snapTo(event.progress.coerceIn(0f, 1f))
+                    }
+                    closeForm()
+                } catch (c: CancellationException) {
+                    scope.launch {
+                        formBack.animateTo(
+                            0f,
+                            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                        )
+                    }
+                    throw c
+                }
+            }
+            val backP = formBack.value
+            if (backP > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(animationColor.copy(alpha = 0.22f * backP))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = formBack.value
+                        alpha = 1f - p * 0.15f
+                        translationX = p * size.width * 0.2f
+                        val scale = 1f - p * 0.05f
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+            ) {
+            FpaPage(title = context.getString(R.string.signature_edit_title), onBack = closeForm) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -197,28 +314,155 @@ fun SignatureScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     SettingsField(
                         value = editing.key,
-                        onValueChange = { editing.key = it },
-                        label = context.getString(R.string.signature_label_store_key)
+                        onValueChange = {
+                            editing.key = it
+                            editing.aliasRequestId += 1
+                            editing.loadingAliases = false
+                            editing.aliases = emptyList()
+                            editing.aliasesLoaded = false
+                            editing.aliasesError = null
+                        },
+                        label = context.getString(R.string.signature_label_store_key),
+                        visualTransformation = if (editing.showStoreKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            Text(
+                                text = stringResource(
+                                    if (editing.showStoreKey) R.string.signature_hide_password
+                                    else R.string.signature_show_password
+                                ),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = accent,
+                                modifier = Modifier
+                                    .clickable { editing.showStoreKey = !editing.showStoreKey }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     )
                     Spacer(Modifier.height(8.dp))
                     SettingsField(
-                        value = editing.alias,
-                        onValueChange = { editing.alias = it },
-                        label = context.getString(R.string.signature_label_alias)
+                        value = if (editing.aliasFollowsName) editing.name else editing.alias,
+                        onValueChange = { if (!editing.aliasFollowsName) editing.alias = it },
+                        label = context.getString(R.string.signature_label_alias),
+                        readOnly = editing.aliasFollowsName,
+                        trailingIcon = if (!editing.aliasFollowsName) {
+                            {
+                                Text(
+                                    text = stringResource(
+                                        if (editing.loadingAliases) R.string.signature_loading_aliases_short
+                                        else R.string.signature_load_aliases
+                                    ),
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = accent,
+                                    modifier = Modifier
+                                        .clickable(enabled = !editing.loadingAliases) { loadAliases(editing) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else null
+                    )
+                    if (editing.loadingAliases) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.signature_loading_aliases),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.onSurfaceVariantSummary
+                        )
+                    }
+                    editing.aliasesError?.let { error ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = error,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.error
+                        )
+                    }
+                    if (!editing.aliasFollowsName && editing.aliases.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                editing.aliases.forEach { item ->
+                                    val selected = editing.alias == item
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { editing.alias = item }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item,
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = if (selected) accent else colors.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (selected) {
+                                            Text(
+                                                text = "✓",
+                                                style = MiuixTheme.textStyles.subtitle,
+                                                color = accent
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SwitchRow(
+                        title = stringResource(R.string.signature_alias_follow_name),
+                        summary = stringResource(R.string.signature_alias_follow_name_summary),
+                        checked = editing.aliasFollowsName,
+                        onCheckedChange = { checked ->
+                            editing.aliasFollowsName = checked
+                            if (checked) editing.alias = editing.name
+                        }
                     )
                     Spacer(Modifier.height(8.dp))
                     SettingsField(
-                        value = editing.aliasKey,
-                        onValueChange = { editing.aliasKey = it },
-                        label = context.getString(R.string.signature_label_alias_key)
+                        value = if (editing.aliasKeyFollowsKey) editing.key else editing.aliasKey,
+                        onValueChange = { if (!editing.aliasKeyFollowsKey) editing.aliasKey = it },
+                        label = context.getString(R.string.signature_label_alias_key),
+                        readOnly = editing.aliasKeyFollowsKey,
+                        visualTransformation = if (editing.showAliasKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            Text(
+                                text = stringResource(
+                                    if (editing.showAliasKey) R.string.signature_hide_password
+                                    else R.string.signature_show_password
+                                ),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = accent,
+                                modifier = Modifier
+                                    .clickable { editing.showAliasKey = !editing.showAliasKey }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SwitchRow(
+                        title = stringResource(R.string.signature_alias_key_follow_store),
+                        summary = stringResource(R.string.signature_alias_key_follow_store_summary),
+                        checked = editing.aliasKeyFollowsKey,
+                        onCheckedChange = { checked ->
+                            editing.aliasKeyFollowsKey = checked
+                            if (checked) editing.aliasKey = editing.key
+                        }
                     )
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = {
                             val name = editing.name.trim()
                             val storeKey = editing.key.trim()
-                            val alias = editing.alias.trim()
-                            val aliasKey = editing.aliasKey.trim()
+                            val alias = if (editing.aliasFollowsName) name else editing.alias.trim()
+                            val aliasKey = if (editing.aliasKeyFollowsKey) storeKey else editing.aliasKey.trim()
                             editing.name = name
                             editing.key = storeKey
                             editing.alias = alias
@@ -289,6 +533,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                     )
                 }
             }
+            }
         }
 
         val deleting = deleteTarget
@@ -326,16 +571,35 @@ private class SignatureForm(val existing: SignConfig?, val jksBytes: ByteArray?)
     var key by mutableStateOf(existing?.key ?: "")
     var alias by mutableStateOf(existing?.alias ?: "")
     var aliasKey by mutableStateOf(existing?.aliasKey ?: "")
+    var showStoreKey by mutableStateOf(false)
+    var showAliasKey by mutableStateOf(false)
+    var aliasFollowsName by mutableStateOf(false)
+    var aliasKeyFollowsKey by mutableStateOf(false)
+    var aliases by mutableStateOf<List<String>>(emptyList())
+    var loadingAliases by mutableStateOf(false)
+    var aliasRequestId by mutableStateOf(0)
+    var aliasesLoaded by mutableStateOf(false)
+    var aliasesError by mutableStateOf<String?>(null)
 }
 
 @Composable
-private fun SettingsField(value: String, onValueChange: (String) -> Unit, label: String) {
+private fun SettingsField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    readOnly: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
     TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
         label = label,
-        singleLine = true
+        singleLine = true,
+        readOnly = readOnly,
+        visualTransformation = visualTransformation,
+        trailingIcon = trailingIcon
     )
 }
 

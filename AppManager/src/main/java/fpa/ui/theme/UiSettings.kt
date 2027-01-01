@@ -81,8 +81,18 @@ data class ThemeSettings(
     val glass: GlassIntensity = GlassIntensity.Standard,
     val density: DensityLevel = DensityLevel.Standard,
     val showTabLabels: Boolean = true,
-    val haptics: Boolean = true
-)
+    val haptics: Boolean = true,
+    /** 0 表示未启用自定义强调色，否则为保存的 ARGB。 */
+    val customAccentArgb: Int = 0,
+    /** 预见性返回/转场动画默认跟随强调色，也可单独覆盖。 */
+    val animationFollowsAccent: Boolean = true,
+    val animationArgb: Int = 0
+) {
+    val hasCustomAccent: Boolean get() = customAccentArgb != 0
+    val accentColor: Color get() = if (customAccentArgb != 0) Color(customAccentArgb) else accent.color
+    val animationColor: Color
+        get() = if (!animationFollowsAccent && animationArgb != 0) Color(animationArgb) else accentColor
+}
 
 /** 页面内可用的间距集合，由 MainScreen 按密度注入，各页面不再写死数值。 */
 data class UiSpacing(val gap: Dp, val horizontal: Dp, val listGap: Dp)
@@ -96,6 +106,8 @@ data class GlassStyle(
 )
 
 val LocalAccentColor = staticCompositionLocalOf { AccentPreset.Blue.color }
+
+val LocalAnimationColor = staticCompositionLocalOf { AccentPreset.Blue.color }
 
 val LocalUiSpacing = staticCompositionLocalOf { UiSpacing(gap = 14.dp, horizontal = 16.dp, listGap = 10.dp) }
 
@@ -118,7 +130,10 @@ class ThemePreferences(context: Context) {
             density = DensityLevel.entries.firstOrNull { it.name == prefs.getString(KEY_DENSITY, null) }
                 ?: DensityLevel.Standard,
             showTabLabels = prefs.getBoolean(KEY_TAB_LABELS, true),
-            haptics = prefs.getBoolean(KEY_HAPTICS, true)
+            haptics = prefs.getBoolean(KEY_HAPTICS, true),
+            customAccentArgb = prefs.getInt(KEY_CUSTOM_ACCENT, 0),
+            animationFollowsAccent = prefs.getBoolean(KEY_ANIM_FOLLOWS_ACCENT, true),
+            animationArgb = prefs.getInt(KEY_ANIMATION_COLOR, 0)
         )
     }
 
@@ -131,6 +146,9 @@ class ThemePreferences(context: Context) {
             .putString(KEY_DENSITY, settings.density.name)
             .putBoolean(KEY_TAB_LABELS, settings.showTabLabels)
             .putBoolean(KEY_HAPTICS, settings.haptics)
+            .putInt(KEY_CUSTOM_ACCENT, settings.customAccentArgb)
+            .putBoolean(KEY_ANIM_FOLLOWS_ACCENT, settings.animationFollowsAccent)
+            .putInt(KEY_ANIMATION_COLOR, settings.animationArgb)
             .apply()
     }
 
@@ -145,5 +163,8 @@ class ThemePreferences(context: Context) {
         const val KEY_DENSITY = "density_level"
         const val KEY_TAB_LABELS = "show_tab_labels"
         const val KEY_HAPTICS = "haptics_enabled"
+        const val KEY_CUSTOM_ACCENT = "custom_accent_argb"
+        const val KEY_ANIM_FOLLOWS_ACCENT = "animation_follows_accent"
+        const val KEY_ANIMATION_COLOR = "animation_color_argb"
     }
 }

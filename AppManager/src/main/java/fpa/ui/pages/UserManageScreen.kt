@@ -35,9 +35,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
@@ -152,75 +156,101 @@ fun UserManageScreen(
             subtitle = context.getString(if (tab == TAB_MODULES) R.string.user_manage_tab_modules else R.string.user_manage_tab_apps),
             onBack = onBack
         ) {
-            SegmentedControl(
-                options = listOf(
-                    context.getString(R.string.user_manage_tab_modules),
-                    context.getString(R.string.user_manage_tab_apps)
-                ),
-                selectedIndex = tab,
-                onSelect = { onTabChange(it) },
-                modifier = Modifier.padding(horizontal = spacing.horizontal, vertical = 4.dp)
-            )
-            if (loading) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.horizontal, vertical = 6.dp)
-                )
-            }
+            val listBackdrop = rememberLayerBackdrop()
+            var barHeightPx by remember { mutableStateOf(0) }
+            val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val error = errorMessage
-            if (error != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = spacing.horizontal)
-                        .padding(bottom = bottomInset + 20.dp),
-                    contentAlignment = Alignment.Center
+                        .layerBackdrop(listBackdrop)
                 ) {
-                    Text(
-                        text = error,
-                        style = MiuixTheme.textStyles.body2,
-                        color = colors.onSurfaceVariantSummary
-                    )
-                }
-            } else if (!loading && items.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = bottomInset + 20.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = context.getString(
-                            if (tab == TAB_MODULES) R.string.user_manage_empty_modules else R.string.user_manage_empty_apps
-                        ),
-                        style = MiuixTheme.textStyles.body2,
-                        color = colors.onSurfaceVariantSummary
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = spacing.horizontal,
-                        end = spacing.horizontal,
-                        top = 6.dp,
-                        bottom = bottomInset + 24.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(spacing.listGap)
-                ) {
-                    items(items = items, key = { it.packageName }) { item ->
-                        UserManageCard(
-                            item = item,
-                            formatUser = { formatUserLabel(it) },
-                            onClick = {
-                                if (item.missingUsers.isNotEmpty()) {
-                                    installTarget = item to item.missingUsers
+                    val error = errorMessage
+                    if (error != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = barHeight + 12.dp)
+                                .padding(horizontal = spacing.horizontal)
+                                .padding(bottom = bottomInset + 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = error,
+                                style = MiuixTheme.textStyles.body2,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
+                    } else if (!loading && items.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = barHeight + 12.dp)
+                                .padding(horizontal = spacing.horizontal)
+                                .padding(bottom = bottomInset + 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = context.getString(
+                                    if (tab == TAB_MODULES) R.string.user_manage_empty_modules else R.string.user_manage_empty_apps
+                                ),
+                                style = MiuixTheme.textStyles.body2,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = spacing.horizontal,
+                                end = spacing.horizontal,
+                                top = barHeight + 12.dp,
+                                bottom = bottomInset + 24.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(spacing.listGap)
+                        ) {
+                            if (loading) {
+                                item(key = "user_manage_loading") {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                    )
                                 }
                             }
-                        )
+                            items(items = items, key = { it.packageName }) { item ->
+                                UserManageCard(
+                                    item = item,
+                                    formatUser = { formatUserLabel(it) },
+                                    onClick = {
+                                        if (item.missingUsers.isNotEmpty()) {
+                                            installTarget = item to item.missingUsers
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
+                }
+
+                // 固定悬浮液态玻璃胶囊：模块 / App 切换
+                FpaFloatingGlassBar(
+                    backdrop = listBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.horizontal)
+                        .onSizeChanged { barHeightPx = it.height }
+                ) {
+                    SegmentedControl(
+                        options = listOf(
+                            context.getString(R.string.user_manage_tab_modules),
+                            context.getString(R.string.user_manage_tab_apps)
+                        ),
+                        selectedIndex = tab,
+                        onSelect = { onTabChange(it) }
+                    )
                 }
             }
         }

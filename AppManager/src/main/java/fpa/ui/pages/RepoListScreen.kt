@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,13 +32,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fpa.ui.components.SectionHeader
 import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import `fun`.fpa.repo.RepoCache
 import `fun`.fpa.repo.RepoData
 import `fun`.fpa.provider.IAppInfoProvider
@@ -113,85 +119,134 @@ fun RepoListScreen(onBack: () -> Unit) {
             subtitle = stringResource(R.string.repo_subtitle_count_format, filtered.size, modules.size),
             onBack = onBack
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.horizontal)
-            ) {
-                TextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = stringResource(R.string.repo_search_hint),
-                    singleLine = true
-                )
-                Spacer(Modifier.height(8.dp))
-                SegmentedControl(
-                    options = listOf(
-                        stringResource(R.string.repo_sort_default),
-                        stringResource(R.string.repo_sort_updated)
-                    ),
-                    selectedIndex = if (sortByTime) 1 else 0,
-                    onSelect = { sortByTime = it == 1 }
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val filter = scopeFilter
-                    Text(
-                        text = if (filter.isNullOrEmpty()) stringResource(R.string.repo_filter_by_app) else stringResource(R.string.repo_filter_active_format, filter ?: ""),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = if (filter.isNullOrEmpty()) colors.onSurfaceVariantSummary else LocalAccentColor.current,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!filter.isNullOrEmpty()) {
-                        TextButton(text = stringResource(R.string.common_clear), onClick = { scopeFilter = null })
-                    }
-                    TextButton(text = stringResource(R.string.common_choose_app), onClick = { showScopeSheet = true })
-                }
-            }
-            if (loading) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.horizontal, vertical = 4.dp)
-                )
-            }
+            val accent = LocalAccentColor.current
+            val listBackdrop = rememberLayerBackdrop()
+            var barHeightPx by remember { mutableStateOf(0) }
+            val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = bottomInset + 24.dp),
-                    contentAlignment = Alignment.Center
+                        .layerBackdrop(listBackdrop)
                 ) {
-                    Text(
-                        text = if (loading) stringResource(R.string.repo_loading) else stringResource(R.string.repo_empty),
-                        style = MiuixTheme.textStyles.body2,
-                        color = colors.onSurfaceVariantSummary
-                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = spacing.horizontal,
+                            end = spacing.horizontal,
+                            top = barHeight + 12.dp,
+                            bottom = bottomInset + 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(spacing.listGap)
+                    ) {
+                        item(key = "repo_search") {
+                            TextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = stringResource(R.string.repo_search_hint),
+                                singleLine = true
+                            )
+                        }
+                        if (loading) {
+                            item(key = "repo_loading") {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (filtered.isEmpty()) {
+                            item(key = "repo_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 72.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (loading) stringResource(R.string.repo_loading) else stringResource(R.string.repo_empty),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = colors.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        } else {
+                            items(items = filtered, key = { it.pkg }) { info ->
+                                RepoModuleCard(
+                                    info = info,
+                                    onClick = {
+                                        RepoItemAct.sModuleCache[info.pkg] = info
+                                        RepoItemAct.start(context, info.pkg)
+                                    },
+                                    onShowApps = { appListModule = info }
+                                )
+                            }
+                        }
+                    }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = spacing.horizontal,
-                        end = spacing.horizontal,
-                        top = 6.dp,
-                        bottom = bottomInset + 24.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(spacing.listGap)
+
+                val filter = scopeFilter
+                val filterActive = !filter.isNullOrEmpty()
+                FpaFloatingGlassBar(
+                    backdrop = listBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.horizontal)
+                        .onSizeChanged { barHeightPx = it.height }
                 ) {
-                    items(items = filtered, key = { it.pkg }) { info ->
-                        RepoModuleCard(
-                            info = info,
-                            onClick = {
-                                RepoItemAct.sModuleCache[info.pkg] = info
-                                RepoItemAct.start(context, info.pkg)
-                            },
-                            onShowApps = { appListModule = info }
+                    SegmentedControl(
+                        options = listOf(
+                            stringResource(R.string.repo_sort_default),
+                            stringResource(R.string.repo_sort_updated)
+                        ),
+                        selectedIndex = if (sortByTime) 1 else 0,
+                        onSelect = { sortByTime = it == 1 },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (filterActive) accent.copy(alpha = 0.16f)
+                                else colors.surfaceContainerHigh.copy(alpha = 0.55f)
+                            )
+                            .clickable { showScopeSheet = true }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (filterActive) filter.orEmpty() else stringResource(R.string.repo_filter_by_app),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (filterActive) accent else colors.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 96.dp)
                         )
+                    }
+                    if (filterActive) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { scopeFilter = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "×",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
                     }
                 }
             }

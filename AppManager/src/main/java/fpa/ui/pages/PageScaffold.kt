@@ -6,15 +6,20 @@ import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +41,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,10 +51,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -62,9 +73,11 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
+import fpa.ui.anim.FpaEaseOut
 import fpa.ui.theme.FpaTheme
 import fpa.ui.theme.GlassStyle
 import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalAnimationColor
 import fpa.ui.theme.LocalGlassStyle
 import fpa.ui.theme.LocalUiSpacing
 import fpa.ui.theme.ThemePreferences
@@ -78,6 +91,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,7 +104,7 @@ fun FpaPageTheme(content: @Composable () -> Unit) {
     val settings = remember { ThemePreferences(context).load() }
     FpaTheme(settings = settings) {
         val colors = MiuixTheme.colorScheme
-        val accent = if (settings.dynamicColor) colors.primary else settings.accent.color
+        val accent = if (settings.dynamicColor) colors.primary else settings.accentColor
         val spacing = remember(settings.density) {
             with(settings.density) {
                 UiSpacing(gap = gapDp.dp, horizontal = horizontalDp.dp, listGap = listGapDp.dp)
@@ -104,6 +118,7 @@ fun FpaPageTheme(content: @Composable () -> Unit) {
         )
         CompositionLocalProvider(
             LocalAccentColor provides accent,
+            LocalAnimationColor provides settings.animationColor,
             LocalUiSpacing provides spacing,
             LocalGlassStyle provides glassStyle
         ) {
@@ -153,8 +168,8 @@ fun FpaLoadingOverlay() {
     val colors = MiuixTheme.colorScheme
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(160)),
-        exit = fadeOut(tween(140)),
+        enter = fadeIn(tween(200, easing = FpaEaseOut)),
+        exit = fadeOut(tween(160, easing = FpaEaseOut)),
         modifier = Modifier.fillMaxSize()
     ) {
         Box(
@@ -171,13 +186,16 @@ fun FpaLoadingOverlay() {
             AnimatedVisibility(
                 visible = visible,
                 enter = scaleIn(
-                    initialScale = 0.92f,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ) + fadeIn(tween(200)),
+                    initialScale = 0.94f,
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(tween(180, easing = FpaEaseOut)),
                 exit = scaleOut(
-                    targetScale = 0.95f,
-                    animationSpec = tween(140)
-                ) + fadeOut(tween(120))
+                    targetScale = 0.96f,
+                    animationSpec = tween(140, easing = FpaEaseOut)
+                ) + fadeOut(tween(120, easing = FpaEaseOut))
             ) {
                 Card(modifier = Modifier.padding(horizontal = 44.dp)) {
                     Column(
@@ -319,7 +337,46 @@ fun PageTopBar(
     }
 }
 
-/** 全屏二级浮层（选择器、选择弹窗等），铺满当前页面并接管返回键；顶栏同样使用液态玻璃材质。 */
+/** 悬浮液态玻璃胶囊栏：置于内容层之上，实时模糊与提亮下方滚动内容。 */
+@Composable
+fun FpaFloatingGlassBar(
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(28.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val glass = LocalGlassStyle.current
+    val surface = if (glass.isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
+    val rim = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (glass.isLight) 0.72f else 0.24f),
+            Color.White.copy(alpha = 0.03f)
+        )
+    )
+    Row(
+        modifier = modifier
+            .animateContentSize()
+            .shadow(8.dp, shape, clip = false)
+            .clip(shape)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(glass.blurDp.toPx())
+                },
+                onDrawSurface = {
+                    drawRect(surface.copy(alpha = glass.surfaceAlpha))
+                }
+            )
+            .border(1.dp, rim, shape)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/** 全屏二级浮层（选择器、选择弹窗等），铺满当前页面并接管返回键与预测性返回手势。 */
 @Composable
 fun FpaSheet(
     title: String,
@@ -328,60 +385,120 @@ fun FpaSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
+    val animationColor = LocalAnimationColor.current
     val backdrop = rememberLayerBackdrop()
     val appear = remember { Animatable(0f) }
+    val backProgress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val offsetPx = with(LocalDensity.current) { 28.dp.toPx() }
     LaunchedEffect(Unit) {
-        appear.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+        appear.animateTo(1f, tween(300, easing = FpaEaseOut))
+    }
+    fun resetAfterClose() {
+        closing = false
+        scope.launch {
+            backProgress.snapTo(0f)
+            appear.snapTo(0f)
+            appear.animateTo(1f, tween(240, easing = FpaEaseOut))
+        }
     }
     val dismiss: () -> Unit = {
         if (!closing) {
             closing = true
             scope.launch {
-                appear.animateTo(0f, tween(160, easing = FastOutSlowInEasing))
+                appear.animateTo(0f, tween(180, easing = FpaEaseOut))
                 onClose()
                 // 如果父级暂时不允许关闭（例如 Patch 进度还在跑），恢复显示而不是卡死
-                closing = false
-                appear.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                resetAfterClose()
             }
         }
     }
-    BackHandler(onBack = dismiss)
-    Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
-        Column(
+    val settleCommittedBack: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                backProgress.animateTo(1f, tween(160, easing = FpaEaseOut))
+                onClose()
+                resetAfterClose()
+            }
+        }
+    }
+    PredictiveBackHandler(enabled = !closing) { backEvents ->
+        try {
+            backEvents.collect { event ->
+                val progress = event.progress.coerceIn(0f, 1f)
+                backProgress.snapTo(progress)
+            }
+            // 手势正常结束：提交返回
+            settleCommittedBack()
+        } catch (c: CancellationException) {
+            // 手势取消：弹簧回弹到原位置
+            scope.launch {
+                backProgress.animateTo(
+                    0f,
+                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+            throw c
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 返回手势进行时，底层页面被动画色轻微染色，突出层级
+        val backP = backProgress.value
+        if (backP > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(animationColor.copy(alpha = 0.22f * backP))
+            )
+        }
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = appear.value
-                    translationY = (1f - appear.value) * offsetPx
+                    val p = backProgress.value
+                    val a = appear.value
+                    alpha = a * (1f - p * 0.12f)
+                    translationX = p * size.width * 0.22f
+                    translationY = (1f - a) * offsetPx
+                    val scale = 1f - p * 0.055f
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    shape = RoundedCornerShape((28f * p).dp)
+                    clip = p > 0.001f
                 }
-                .layerBackdrop(backdrop)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         ) {
-            Spacer(Modifier.height(PageTopBarHeight))
-            content()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background)
+                    .layerBackdrop(backdrop)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            ) {
+                Spacer(Modifier.height(PageTopBarHeight))
+                content()
+            }
+            PageTopBar(
+                title = title,
+                subtitle = subtitle,
+                onBack = dismiss,
+                backdrop = backdrop,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            )
         }
-        PageTopBar(
-            title = title,
-            subtitle = subtitle,
-            onBack = dismiss,
-            backdrop = backdrop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .graphicsLayer { alpha = appear.value }
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        )
     }
 }
 
-/** 简单提示弹窗（确认 / 取消）。 */
+/** 简单提示弹窗（确认 / 取消）。Miuix 0.9.4 的 WindowDialog 已内置预测性返回手势跟手动画。 */
 @Composable
 fun FpaMessageDialog(
     title: String,
@@ -422,7 +539,7 @@ fun FpaMessageDialog(
     }
 }
 
-/** 动作选择弹窗：一个标题 + 若干可选项。 */
+/** 动作选择弹窗：一个标题 + 若干可选项。Miuix WindowDialog 自带预测性返回跟手动画。 */
 @Composable
 fun FpaActionListDialog(
     title: String,

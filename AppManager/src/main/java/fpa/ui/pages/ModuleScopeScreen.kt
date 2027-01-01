@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
@@ -65,6 +67,7 @@ private class ScopeRow(
     val scope: ModuleScopeProvider.ModuleScopeInfo,
     val availableApiLevels: List<Int>,
     val icon: ImageBitmap?,
+    val recommended: Boolean,
     enabled: Boolean,
     useApiLevel: Int
 ) {
@@ -92,6 +95,7 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var apiTarget by remember { mutableStateOf<ScopeRow?>(null) }
     var query by remember { mutableStateOf("") }
+    var scopeFilter by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(targetApp) {
         val loaded = withContext(Dispatchers.IO) {
@@ -136,6 +140,7 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                             scope = moduleScope,
                             availableApiLevels = available,
                             icon = drawableToImageBitmap(provider.getAppIconByPackageName(app.packageName)),
+                            recommended = moduleInfo.isRecommendedFor(targetApp),
                             enabled = moduleScope.globalEnable,
                             useApiLevel = moduleScope.useApiLevel
                         )
@@ -143,7 +148,10 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                 }
                 ModuleScopeProvider.writeAppScope(targetApp, scopeInfoLoaded)
                 scope = scopeInfoLoaded
-                result = rowsResult
+                result = rowsResult.sortedWith(
+                    compareByDescending<ScopeRow> { it.recommended }
+                        .thenBy { (it.app.name ?: it.app.packageName).lowercase() }
+                )
             } catch (t: Throwable) {
                 Log.e("ModuleScopeScreen", "load scope failed", t)
             }
@@ -222,15 +230,32 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                             }
                         } else null
                     )
+                    val enabledCount = rows.count { it.enabled }
+                    val recommendedCount = rows.count { it.recommended }
+                    SegmentedControl(
+                        options = listOf(
+                            stringResource(R.string.module_scope_filter_all, rows.size),
+                            stringResource(R.string.module_scope_filter_enabled, enabledCount),
+                            stringResource(R.string.module_scope_filter_recommended, recommendedCount)
+                        ),
+                        selectedIndex = scopeFilter,
+                        onSelect = { scopeFilter = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.horizontal, vertical = 4.dp)
+                    )
                 }
                 val trimmedQuery = query.trim()
-                val visibleRows = if (trimmedQuery.isEmpty()) {
-                    rows
-                } else {
-                    rows.filter {
-                        (it.app.name ?: "").contains(trimmedQuery, ignoreCase = true) ||
-                            it.app.packageName.contains(trimmedQuery, ignoreCase = true)
+                val visibleRows = rows.filter { row ->
+                    val matchesQuery = trimmedQuery.isEmpty() ||
+                        (row.app.name ?: "").contains(trimmedQuery, ignoreCase = true) ||
+                        row.app.packageName.contains(trimmedQuery, ignoreCase = true)
+                    val matchesFilter = when (scopeFilter) {
+                        1 -> row.enabled
+                        2 -> row.recommended
+                        else -> true
                     }
+                    matchesQuery && matchesFilter
                 }
                 if (!loading && visibleRows.isEmpty()) {
                     Box(
@@ -302,81 +327,41 @@ private fun ScopeModuleCard(
     onPickApi: () -> Unit,
     onOpenModule: () -> Unit
 ) {
-    val colors = MiuixTheme.colorScheme
-    val accent = LocalAccentColor.current
     val context = LocalContext.current
-    Card(modifier = Modifier.fillMaxWidth(), onClick = onOpenModule) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val icon = row.icon
-            if (icon != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = icon,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {}
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = row.app.name ?: row.app.packageName,
-                    style = MiuixTheme.textStyles.subtitle,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val infoText = row.moduleInfo.buildModuleInfoText(context, row.app.versionName)
-                if (infoText.isNotEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = infoText,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.onSurfaceVariantSummary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (row.availableApiLevels.size > 1) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = context.getString(R.string.module_scope_selected_api_format, row.useApiLevel),
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onPickApi)
-                            .padding(vertical = 2.dp, horizontal = 4.dp)
-                    )
-                }
-                val desc = row.moduleInfo.desc
-                if (!desc.isNullOrEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = desc,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.onSurfaceVariantSummary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Switch(checked = row.enabled, onCheckedChange = onToggle)
+    val accent = LocalAccentColor.current
+    val moduleInfoText = row.moduleInfo.buildModuleInfoText(context, row.app.versionName)
+    val infoText = buildString {
+        append(row.app.packageName)
+        if (moduleInfoText.isNotEmpty()) {
+            append(" · ")
+            append(moduleInfoText)
         }
     }
+    ModuleListCard(
+        icon = row.icon,
+        title = row.app.name ?: row.app.packageName,
+        infoText = infoText,
+        description = row.moduleInfo.desc,
+        recommended = row.recommended,
+        onClick = onOpenModule,
+        trailing = {
+            Switch(checked = row.enabled, onCheckedChange = onToggle)
+        },
+        extra = {
+            if (row.availableApiLevels.size > 1) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = context.getString(R.string.module_scope_selected_api_format, row.useApiLevel),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onPickApi)
+                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                )
+            }
+        }
+    )
 }
 
 private fun resolveUseApiLevel(savedApiLevel: Int, availableApiLevels: List<Int>, defaultApiLevel: Int): Int {

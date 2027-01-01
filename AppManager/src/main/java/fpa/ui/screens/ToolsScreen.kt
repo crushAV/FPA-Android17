@@ -41,6 +41,8 @@ import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import `fun`.fpa.utils.AppLanguage
+import `fun`.fpa.utils.ExportTarget
+import `fun`.fpa.utils.LastPatchInfo
 import `fun`.fpa.utils.LastPatchExport
 import `fun`.fpa.utils.async.Async
 import fpa.ui.MainActions
@@ -61,33 +63,55 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     val context = LocalContext.current
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
+    var showExportDirActions by remember { mutableStateOf(false) }
     var exportInfo by remember { mutableStateOf(LastPatchExport.read(context)) }
+    var exportDir by remember { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(context)) }
+    var exportDirStoredLabel by remember { mutableStateOf(LastPatchExport.storedTargetLabel(context)) }
     val languageTag = AppLanguage.read(context)
     val systemLanguageLabel = stringResource(R.string.language_system)
     val exportTimeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        val info = exportInfo
-        if (result.resultCode == Activity.RESULT_OK && uri != null && info != null) {
-            Async.runLoading(context) { operator ->
-                operator.setText(context.getString(R.string.tools_export_saving))
-                val ok = try {
-                    LastPatchExport.exportTo(context.applicationContext, info, uri)
-                } catch (t: Throwable) {
-                    Log.w("ToolsScreen", "export failed", t)
-                    false
+    val exportDirPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val target = LastPatchExport.saveTarget(context.applicationContext, uri)
+            if (target != null) {
+                exportDir = target
+                exportDirStoredLabel = target.label
+            } else {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.tools_export_dir_unwritable),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    fun doExport(info: LastPatchInfo?) {
+        if (info == null) {
+            Toast.makeText(context, context.getString(R.string.tools_export_summary_empty), Toast.LENGTH_SHORT).show()
+            return
+        }
+        Async.runLoading(context) { operator ->
+            operator.setText(context.getString(R.string.tools_export_saving))
+            var savedPath: String? = null
+            var errorMessage: String? = null
+            try {
+                savedPath = LastPatchExport.exportToConfigured(context.applicationContext, info).path
+            } catch (t: Throwable) {
+                errorMessage = t.message ?: t.toString()
+            }
+            Handler(Looper.getMainLooper()).post {
+                val finalPath = savedPath
+                val finalError = errorMessage
+                val message = if (finalPath != null) {
+                    context.getString(R.string.tools_export_done_path_format, finalPath)
+                } else {
+                    context.getString(R.string.tools_export_failed_format, finalError ?: "unknown")
                 }
-                Handler(Looper.getMainLooper()).post {
-                    val message = if (ok) {
-                        context.getString(R.string.tools_export_done_format, info.fileName)
-                    } else {
-                        context.getString(R.string.tools_export_failed_format, info.fileName)
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -200,6 +224,44 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 modifier = Modifier.padding(start = 12.dp)
             )
             Card(modifier = Modifier.fillMaxWidth()) {
+                val currentDir = exportDir
+                val dirSummary = when {
+                    currentDir != null -> {
+                        if (currentDir.path.isNotBlank() && currentDir.path != currentDir.label) {
+                            stringResource(R.string.tools_export_dir_current_format, currentDir.label, currentDir.path)
+                        } else {
+                            currentDir.label
+                        }
+                    }
+                    exportDirStoredLabel.isNotBlank() -> stringResource(R.string.tools_export_dir_lost)
+                    else -> stringResource(R.string.tools_export_dir_default)
+                }
+                BasicComponent(
+                    title = stringResource(R.string.tools_export_dir_title),
+                    summary = dirSummary,
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_folder)
+                    },
+                    modifier = Modifier.fpaPressFeedback(),
+                    onClick = {
+                        val target = LastPatchExport.savedTarget(context)
+                        exportDir = target
+                        exportDirStoredLabel = LastPatchExport.storedTargetLabel(context)
+                        if (LastPatchExport.hasStoredTarget(context)) {
+                            showExportDirActions = true
+                        } else {
+                            try {
+                                exportDirPicker.launch(null)
+                            } catch (t: Throwable) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.tools_export_failed_format, t.message ?: t.toString()),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                )
                 BasicComponent(
                     title = stringResource(R.string.tools_export_title),
                     summary = exportInfo?.let {
@@ -215,24 +277,9 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                     modifier = Modifier.fpaPressFeedback(enabled = exportInfo != null),
                     enabled = exportInfo != null,
                     onClick = {
-                        val info = exportInfo
-                        if (info == null) {
-                            Toast.makeText(context, context.getString(R.string.tools_export_summary_empty), Toast.LENGTH_SHORT).show()
-                        } else {
-                            try {
-                                exportLauncher.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                    addCategory(Intent.CATEGORY_OPENABLE)
-                                    type = info.mimeType
-                                    putExtra(Intent.EXTRA_TITLE, info.fileName)
-                                })
-                            } catch (t: Throwable) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.tools_export_failed_format, t.message ?: t.toString()),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
+                        val info = LastPatchExport.read(context)
+                        exportInfo = info
+                        doExport(info)
                     }
                 )
             }
@@ -277,6 +324,39 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 actions.clearData()
             },
             onDismiss = { showClearDataConfirm = false }
+        )
+    }
+
+    if (showExportDirActions) {
+        FpaActionListDialog(
+            title = stringResource(R.string.tools_export_dir_dialog_title),
+            options = listOf(
+                stringResource(R.string.tools_export_dir_pick),
+                stringResource(R.string.tools_export_dir_reset)
+            ),
+            onSelect = { index ->
+                if (index == 0) {
+                    try {
+                        exportDirPicker.launch(null)
+                    } catch (t: Throwable) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.tools_export_failed_format, t.message ?: t.toString()),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    LastPatchExport.clearTarget(context.applicationContext)
+                    exportDir = null
+                    exportDirStoredLabel = ""
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.tools_export_dir_reset_done),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDismiss = { showExportDirActions = false }
         )
     }
 

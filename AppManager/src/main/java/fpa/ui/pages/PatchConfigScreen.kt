@@ -1,5 +1,12 @@
 package fpa.ui.pages
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +27,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.util.Log
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import fpa.ui.anim.FpaEaseOut
+import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
@@ -113,6 +126,7 @@ fun PatchConfigScreen(
     var showPrebuiltPicker by remember { mutableStateOf(false) }
     var noticeMessage by remember { mutableStateOf<String?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var capsulePage by remember { mutableStateOf(0) }
 
     // 模块选择
     var moduleChoices by remember { mutableStateOf<List<ModuleChoice>?>(null) }
@@ -343,7 +357,13 @@ fun PatchConfigScreen(
                                 ModuleChoice(
                                     info = info,
                                     label = appInfo2?.name ?: info.packageName,
-                                    version = "${appInfo2?.versionName ?: ""} (${appInfo2?.versionCode ?: 0})"
+                                    version = "${appInfo2?.versionName ?: ""} (${appInfo2?.versionCode ?: 0})",
+                                    recommended = info.isRecommendedFor(packageInfo.packageName),
+                                    icon = try {
+                                        drawableToImageBitmap(provider.getAppIconByPackageName(app.packageName))
+                                    } catch (t: Throwable) {
+                                        null
+                                    }
                                 )
                             )
                         }
@@ -363,7 +383,10 @@ fun PatchConfigScreen(
                 } else {
                     pickedModules.clear()
                     for (module in embedded) pickedModules.add(module.packageName)
-                    moduleChoices = result
+                    moduleChoices = result.sortedWith(
+                        compareByDescending<ModuleChoice> { it.recommended }
+                            .thenBy { it.label.lowercase() }
+                    )
                 }
             }
         }
@@ -378,79 +401,128 @@ fun PatchConfigScreen(
                 if (!patchRunning) showExitConfirm = true
             }
         ) {
-            Column(
+            val capsuleBackdrop = rememberLayerBackdrop()
+            var capsuleHeightPx by remember { mutableStateOf(0) }
+            val capsuleHeight = with(LocalDensity.current) { capsuleHeightPx.toDp() }
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(scroll)
-                    .padding(horizontal = spacing.horizontal)
             ) {
-                // Hook 核心
-                HookCoreSection(
-                    hookCore = hookCore,
-                    onHookCoreChange = { hookCore = it }
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(capsuleBackdrop)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scroll)
+                            .padding(horizontal = spacing.horizontal)
+                    ) {
+                        Spacer(Modifier.height(capsuleHeight + 12.dp))
 
-                Spacer(Modifier.height(spacing.listGap))
+                        // 签名与打包
+                        SigningSection(
+                            selectedSignName = selectedSignName,
+                            extraApkPath = extraApkPath,
+                            versionCodeText = versionCodeText,
+                            versionCodeError = versionCodeError,
+                            onVersionCodeChange = {
+                                versionCodeText = it
+                                versionCodeError = null
+                            },
+                            onPickSign = { showSignPicker = true },
+                            onPickPrebuilt = { showPrebuiltPicker = true }
+                        )
 
-                // 过签方案
-                BypassSection(
-                    engine = engine,
-                    bypassType = bypassType,
-                    onEngineChange = { newEngine ->
-                        engine = newEngine
-                        bypassType = PatchConfig.coerceBypassType(newEngine, bypassType)
-                        ConfigUtils.writeInt("bypassSignEngine", newEngine)
-                    },
-                    onBypassTypeChange = { bypassType = it }
-                )
+                        Spacer(Modifier.height(spacing.listGap))
 
-                Spacer(Modifier.height(spacing.listGap))
+                        // 高级选项
+                        AdvancedSection(
+                            expanded = advancedExpanded,
+                            onToggle = { advancedExpanded = !advancedExpanded },
+                            useDynamicLoader = dynamicLoaderEnabled,
+                            onUseDynamicLoaderChange = { dynamicLoaderEnabled = it },
+                            injectFileProvider = injectFileProvider,
+                            onInjectFileProviderChange = { injectFileProvider = it }
+                        )
 
-                // 签名与打包
-                SigningSection(
-                    selectedSignName = selectedSignName,
-                    extraApkPath = extraApkPath,
-                    versionCodeText = versionCodeText,
-                    versionCodeError = versionCodeError,
-                    onVersionCodeChange = {
-                        versionCodeText = it
-                        versionCodeError = null
-                    },
-                    onPickSign = { showSignPicker = true },
-                    onPickPrebuilt = { showPrebuiltPicker = true }
-                )
+                        Spacer(Modifier.height(spacing.listGap))
 
-                Spacer(Modifier.height(spacing.listGap))
+                        // 补丁形态
+                        StandaloneSection(
+                            standalone = standaloneMode,
+                            onStandaloneChange = { checked ->
+                                standaloneMode = checked
+                                if (!checked) {
+                                    embedded.clear()
+                                    pickedModules.clear()
+                                }
+                            },
+                            embedSummary = embedSummary,
+                            embeddedEmpty = embedded.isEmpty(),
+                            onScanModules = { scanModules() }
+                        )
 
-                // 高级选项
-                AdvancedSection(
-                    expanded = advancedExpanded,
-                    onToggle = { advancedExpanded = !advancedExpanded },
-                    useDynamicLoader = dynamicLoaderEnabled,
-                    onUseDynamicLoaderChange = { dynamicLoaderEnabled = it },
-                    injectFileProvider = injectFileProvider,
-                    onInjectFileProviderChange = { injectFileProvider = it }
-                )
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
 
-                Spacer(Modifier.height(spacing.listGap))
-
-                // 补丁形态
-                StandaloneSection(
-                    standalone = standaloneMode,
-                    onStandaloneChange = { checked ->
-                        standaloneMode = checked
-                        if (!checked) {
-                            embedded.clear()
-                            pickedModules.clear()
+                // 固定悬浮液态玻璃胶囊：Hook核心 / 过签方案，切换时内容左右滑动
+                FpaFloatingGlassBar(
+                    backdrop = capsuleBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.horizontal)
+                        .onSizeChanged { capsuleHeightPx = it.height }
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedControl(
+                            options = listOf(
+                                context.getString(R.string.patch_hook_core),
+                                context.getString(R.string.patch_bypass_scheme)
+                            ),
+                            selectedIndex = capsulePage,
+                            onSelect = { capsulePage = it }
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        AnimatedContent(
+                            targetState = capsulePage,
+                            transitionSpec = {
+                                val forward = targetState > initialState
+                                val enter = fadeIn(tween(200, easing = FpaEaseOut)) + slideInHorizontally(
+                                    animationSpec = tween(280, easing = FpaEaseOut)
+                                ) { width -> if (forward) width / 3 else -width / 3 }
+                                val exit = fadeOut(tween(160, easing = FpaEaseOut)) + slideOutHorizontally(
+                                    animationSpec = tween(240, easing = FpaEaseOut)
+                                ) { width -> if (forward) -width / 3 else width / 3 }
+                                enter togetherWith exit
+                            },
+                            label = "patchCapsulePanel"
+                        ) { page ->
+                            if (page == 0) {
+                                HookCoreSelector(
+                                    hookCore = hookCore,
+                                    onHookCoreChange = { hookCore = it }
+                                )
+                            } else {
+                                BypassSelector(
+                                    engine = engine,
+                                    bypassType = bypassType,
+                                    onEngineChange = { newEngine ->
+                                        engine = newEngine
+                                        bypassType = PatchConfig.coerceBypassType(newEngine, bypassType)
+                                        ConfigUtils.writeInt("bypassSignEngine", newEngine)
+                                    },
+                                    onBypassTypeChange = { bypassType = it },
+                                    compact = true
+                                )
+                            }
                         }
-                    },
-                    embedSummary = embedSummary,
-                    embeddedEmpty = embedded.isEmpty(),
-                    onScanModules = { scanModules() }
-                )
-
-                Spacer(Modifier.height(24.dp))
+                    }
+                }
             }
 
             // 底部摘要 + 开始按钮
