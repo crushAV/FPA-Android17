@@ -158,11 +158,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Release 说明直接取 CHANGELOG 里对应版本段落，缺失时退回一行标题
-          awk -v ver="## [${VERSION}]" '
-            index($0, ver) == 1 { flag = 1; next }
-            flag && /^## \[/ { exit }
-            flag { print }
-          ' CHANGELOG.md > /tmp/notes.md
+          # 本次版本 + 上一个版本段落一起带上，升级用户能看到完整改动
+          awk '/^## \[/ { n++ } n >= 1 && n <= 2' CHANGELOG.md > /tmp/notes.md
           if [ ! -s /tmp/notes.md ]; then
             echo "FPA ${VERSION}（Android 17）" > /tmp/notes.md
           fi
