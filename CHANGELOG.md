@@ -2,6 +2,27 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.2] - 2027-01-01
+
+以 5.1 为基线的主界面重构：引入 Miuix Compose 设计语言，并用 AndroidLiquidGlass 的 Backdrop 实现悬浮液态玻璃底栏。5.1 的全部运行时、过签、打包器修复完整保留。
+
+### 界面
+
+- 主界面由 XML/RecyclerView 重写为 Jetpack Compose 单 Activity，使用 Miuix 0.9.4 组件与主题体系
+- 四栏底部导航：应用 / 工具 / 外观 / 关于；底栏为 AndroidLiquidGlass（Backdrop 2.0.2）实时模糊 + 折射的悬浮胶囊，滚动列表与卡片会从玻璃下方穿过并被模糊
+- 应用列表支持搜索、下拉/刷新、卡片标签（内核与补丁版本），点击进入模块作用域，长按执行 DexOpt / 查看日志 / 重新 Patch
+- 「工具」页整合模块仓库、签名管理、多用户管理、所有文件权限与 Shizuku 服务状态
+- 「外观」页支持跟随系统 / 浅色 / 深色与 Monet 动态配色，设置持久化到 SharedPreferences
+- 「关于」页包含版本与构建信息、官方社区入口，以及 Miuix / Backdrop (Android Liquid Glass) / Shapes 的开源许可「公告」弹窗
+- 适配 Android 17 边到边显示：状态栏 / 刘海 / 手势条使用 WindowInsets 安全区，界面图标按深浅色自动切换系统栏图标颜色
+
+### 构建
+
+- 引入 Kotlin 2.4.21 与 Compose Compiler 插件（`android.builtInKotlin=false`、`android.newDsl=false`），以便消费 Miuix / Backdrop 的 Kotlin 2.4 元数据
+- AppManager 的 compileSdk 提升至 Android 37.2（Compose 1.13 需要 37.1+，Backdrop 2.0.2 需要 37.2+），targetSdk 保持 37
+- 新增依赖：`top.yukonga.miuix.kmp:miuix-ui:0.9.4`、`io.github.kyant0:backdrop:2.0.2`、`io.github.kyant0:shapes:1.2.1`、`androidx.activity:activity-compose:1.13.0`
+- 版本号 5.2（versionCode 53）
+
 ## [5.1] - 2027-01-01
 
 以 v5.0-android17 为基线做的一轮全面缺陷修复，覆盖核心运行时、各过签引擎、打包器与 UI。完整分析与影响面见 `docs/BUGFIX_5.1.md`。
