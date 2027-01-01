@@ -5,17 +5,36 @@
 [![Android](https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?logo=android&logoColor=white)](#)
 [![Build APK](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml/badge.svg)](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml)
 
- FPA 免root xposed框架
-开源仅供参考,BUG反馈请移步FunBox群组
- https://t.me/QToolC
+**FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-## 下载
+当前版本 **5.2.1**（versionCode 54）：在 5.1 的全量修复之上，主界面改用 Miuix Compose，并加入液态玻璃悬浮底栏。
 
-最新版在 [Releases](https://github.com/crushAV/FPA-Android17/releases/latest) 页面，直接下载 `FPA-<版本>-android17-fixed.apk` 即可安装。
+## 下载与安装
 
-> 仅支持 arm64-v8a（minSdk 32 / targetSdk 37）。签名证书与官方旧版不同，覆盖安装前请先卸载旧版。变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
+最新版见 [Releases](https://github.com/crushAV/FPA-Android17/releases/latest)，直接下载 `FPA-<版本>-android17.apk` 安装。
 
-详细编译与打包说明见 [BUILD.md](./BUILD.md)。
+- 仅提供 **arm64-v8a** 构建；`minSdk 32`（Android 12）起可安装，针对 `targetSdk 37`（Android 17）适配
+- 签名证书与官方旧版不同，**覆盖安装前请先卸载旧版**，否则会报签名冲突
+- Release 只提供 APK，源码归档由 GitHub 自动生成（`archive/refs/tags/<版本>.zip`、`.tar.gz`），不额外提供校验文件
+- 变更记录见 [CHANGELOG.md](./CHANGELOG.md)，编译细节见 [BUILD.md](./BUILD.md)
+
+---
+
+## 界面
+
+主界面是单 Activity 的 Compose 实现，四个标签页：
+
+| 页面 | 内容 |
+| --- | --- |
+| 应用 | 已 Patch 应用列表、搜索、添加应用（APK / 系统文件选择）、模块作用域、长按执行 DexOpt / 查看日志 / 重新 Patch |
+| 工具 | 模块仓库、签名管理、多用户管理、所有文件访问权限、Shizuku 授权与服务状态、日志入口 |
+| 外观 | 跟随系统 / 浅色 / 深色，Monet 动态取色（种子色 `#2F7BFF`），设置持久化 |
+| 关于 | 版本与构建信息、官方社区、开源许可「公告」弹窗 |
+
+- 底栏是基于 **AndroidLiquidGlass（Backdrop）** 的悬浮胶囊：内容层由 `layerBackdrop` 录制，底栏用 `drawBackdrop` 在胶囊内实时绘制模糊、折射、高光与阴影，列表与卡片会从玻璃下方穿过并被模糊；支持按下放大与拖动换栏
+- 组件与配色来自 **Miuix**，深浅色切换时状态栏图标自动反向
+- 边到边显示：状态栏、刘海、手势条统一走 `WindowInsets` 安全区
+- 实现细节见 [docs/UI_5.2.md](./docs/UI_5.2.md)
 
 ---
 
@@ -23,14 +42,16 @@
 
 本仓库基于 [fun.fpa](https://github.com/fun-fpa/FPAPublic) 二次开发，主要面向 Android 17（API 37）。原版仅支持单一过签方案，本分支在此基础上完成了 Android 17 适配、多过签引擎与打包链路的修正。
 
-### 与上游的主要差异
+### Android 17 适配
 
-**Android 17 适配**
 - native 层在 `sdk_int >= 37` 时跳过 ART 内部 hook（`ClassLinker`、`Class::SetStatus`、JIT），只保留 `ArtMethod` 入口替换
 - `BaseDexClassLoader` 内存构造器已被移除，`FPAClassLoader` 改为组合 `InMemoryDexClassLoader`
-- 符号缺失时降级而非让 `JNI_OnLoad` 返回 `JNI_ERR`
+- 符号缺失时降级处理，不再让 `JNI_OnLoad` 返回 `JNI_ERR`
+- 打包产物满足 16 KB 页设备要求（`zipalign -P 16`）
 
-**四套过签引擎**（引擎间互斥，每次只启用一个）
+### 四套过签引擎
+
+引擎之间互斥，每次只启用一个。产物内由 `fpa/config.json` 的 `bypass_sign_engine`（引擎）与 `bypass_sign_type`（档位）决定；旧产物缺少 `bypass_sign_engine` 时按 `0`（FPA）处理。各引擎的档位编号含义相互独立。
 
 | 引擎 | 档位 | native 实现 |
 | --- | --- | --- |
@@ -39,28 +60,21 @@
 | XPatch | 1 seccomp / 2 dobby / 3 mix / 4 plt | `xp_plt_redirect.cpp`：ELF 动态段 GOT/PLT 槽改写 |
 | GOTBinder | 单档位 | `got_binder.cpp`：mix 档的修复版，seccomp + 安全的 binder 原位改写 |
 
-GOTBinder 与 FPA mix 档能力一致，区别只在 binder 应答的改写方式。mix 档替换
-`data.ptr.buffer` 指针，而该地址属于应用自己的 binder mmap 区，框架与驱动都按
-它归还 buffer，换掉后 `BC_FREE_BUFFER` 会让驱动找不到对应 buffer 而崩溃。
-GOTBinder 改为只写缓冲区内容、不动指针与长度，最坏情况是不生效，不会崩。
-详见 [docs/GOTBinder.md](./docs/GOTBinder.md)。
+GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写方式：mix 档替换 `data.ptr.buffer` 指针，而该地址属于应用自己的 binder mmap 区，框架与驱动都按它归还 buffer，换掉后 `BC_FREE_BUFFER` 会让驱动找不到对应 buffer 而崩溃；GOTBinder 只写缓冲区内容、不动指针与长度，最坏情况是不生效，不会崩。详见 [docs/GOTBinder.md](./docs/GOTBinder.md)。
 
-各引擎的档位编号含义独立，由产物内 `fpa/config.json` 的 `bypass_sign_engine` 与 `bypass_sign_type` 两个字段决定。旧产物缺少 `bypass_sign_engine` 时按 0（FPA）处理。
+### 签名替换链路
 
-**签名替换链路**
 - `SigningInfo` 是不可变对象，原代码修改的是数组副本，已改为用公开构造器重建
 - 空签名时新建 `SigningInfo`，历史签名与当前保持一致
 - 补齐 `getInstallSourceInfo` 的 `mInitiatingPackageSigningInfo`
 
-**打包链路**
+### 打包链路
+
 - 逐条复制原包条目时保持原有存储方式；`resources.arsc` 保持 STORED 并 4 字节对齐（Android R+ 安装硬性要求）
 - 重签时保留 APK Signing Block 中的渠道块（`0x71777777` / `0x71777775`）
-- `zipalign` 使用 `-P 16`，满足 16 KB 页设备要求
+- `zipalign` 使用 `-P 16`
 
-**界面**
-- 5.2 起主界面使用 Miuix Compose 重写，底部导航为基于 AndroidLiquidGlass（Backdrop）的悬浮液态玻璃栏，支持实时模糊与折射
-- 四栏结构：应用 / 工具 / 外观 / 关于；支持浅色、深色、跟随系统与 Monet 动态配色
-- 日志查看支持清空、导出、选择日志来源
+5.0 以来的运行时、过签与打包器缺陷修复清单见 [docs/BUGFIX_5.1.md](./docs/BUGFIX_5.1.md)。
 
 ### 关于「保留已有过签」
 
@@ -75,7 +89,7 @@ GOTBinder 改为只写缓冲区内容、不动指针与长度，最坏情况是�
 
 ## Gradle 打包
 
-现在完整编译与打包流程已经整合到根工程，可直接在项目根目录执行：
+完整编译与打包流程已整合到根工程，在项目根目录执行即可（Windows 用 `gradlew.bat`，Linux/macOS 用 `./gradlew`）。
 
 ### 生成未签名 APK
 
@@ -83,19 +97,19 @@ GOTBinder 改为只写缓冲区内容、不动指针与长度，最坏情况是�
 .\gradlew.bat packageFpaReleaseUnsigned
 ```
 
-输出文件默认位于：`release/~FPAApp-unsigned.Apk`
+输出：`release/~FPAApp-unsigned.Apk`
 
 ### 生成签名 APK
 
-仓库不附带任何签名密钥与本地配置，请自行准备 keystore：
+仓库不附带可用签名密钥，请自备 keystore：
 
 ```powershell
 .\gradlew.bat packageFpaRelease -PfpaKeystore=<path-to-keystore> -PfpaKeyAlias=<alias> -PfpaKeyPassword=<password>
 ```
 
-输出文件默认位于：`release/~FPAApp.Apk`
+输出：`release/~FPAApp.Apk`；CI 会把它改名为 `release/FPA-<versionName>-android17.apk`。
 
-应用内的默认签名已移除，请在应用内导入自己的 jks 后再使用重打包签名功能。
+应用内不再内置默认签名，请在应用内导入自己的 jks 后再使用重打包签名功能。
 
 ### 可选属性
 
@@ -113,6 +127,16 @@ GOTBinder 改为只写缓冲区内容、不动指针与长度，最坏情况是�
 .\gradlew.bat verifyFpaPackaging
 ```
 
-## 构建工具
+## 构建工具与 CI
 
-仓库不附带 `android.jar`、`d8.jar`、`apksigner.jar`、`zipalign.exe` 等第三方构建工具。请通过上面的 `-Pfpa.tools.*` 属性指向本机 Android SDK 中的对应文件，或自行放置到工程根目录。
+- 仓库不附带 `android.jar`、`d8.jar`、`apksigner.jar`、`zipalign` 等第三方构建工具，请用上面的 `-Pfpa.tools.*` 指向本机 Android SDK，或自行放到工程根目录
+- 工具链：Gradle Wrapper 9.9.1、AGP 9.5.2、Kotlin 2.4.21；`android.builtInKotlin=false` 与 `android.newDsl=false` 用于兼容 Miuix / Backdrop 的 Kotlin 2.4 元数据
+- AppManager 的 `compileSdk` 为 37.2（Compose 1.13 要求 ≥ 37.1，Backdrop 2.0.2 要求 ≥ 37.2），`targetSdk` 仍为 37
+- `.github/workflows/build.yml`：push `main` 只构建并上传 artifact；push `v*` tag 会构建、校验签名证书并自动创建 Release，Release 说明取自 CHANGELOG 的当前与上一版本段落
+
+## 开源许可与致谢
+
+- 上游项目：[fun.fpa / FPAPublic](https://github.com/fun-fpa/FPAPublic)
+- 界面组件：[Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）
+- 液态玻璃底栏：[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）与 [Shapes](https://github.com/Kyant0/AndroidLiquidGlass)（MIT）
+- 本仓库代码遵循 [GPL-3.0](./LICENSE.txt)
