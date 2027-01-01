@@ -1,13 +1,30 @@
-# FPA
+<p align="center">
+  <img src="./docs/assets/banner.png" alt="FPA · Android 17" width="100%">
+</p>
+
+<h1 align="center">FPA</h1>
+
+<p align="center"><b>免 root 的 Xposed 框架 · Android 17 适配 · 四套过签引擎</b></p>
 
 [![Latest Release](https://img.shields.io/github/v/release/crushAV/FPA-Android17?label=release&color=2ea44f)](https://github.com/crushAV/FPA-Android17/releases/latest)
 [![Download APK](https://img.shields.io/badge/download-APK-2ea44f)](https://github.com/crushAV/FPA-Android17/releases/latest)
 [![Android](https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?logo=android&logoColor=white)](#)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)](#)
+[![Compose](https://img.shields.io/badge/UI-Miuix%20Compose-4285F4?logo=jetpackcompose&logoColor=white)](#)
+[![License](https://img.shields.io/github/license/crushAV/FPA-Android17?label=license&color=blue)](./LICENSE.txt)
 [![Build APK](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml/badge.svg)](https://github.com/crushAV/FPA-Android17/actions/workflows/build.yml)
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
 当前版本 **5.2.1**（versionCode 54）：在 5.1 的全量修复之上，主界面改用 Miuix Compose，并加入液态玻璃悬浮底栏。
+
+<p align="center">
+  <a href="#下载与安装">下载安装</a> ·
+  <a href="#界面">界面</a> ·
+  <a href="#二次开发说明fpa-android17">二次开发</a> ·
+  <a href="#gradle-打包">打包</a> ·
+  <a href="./CHANGELOG.md">更新日志</a>
+</p>
 
 ## 下载与安装
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用交流 / 快速答疑
+    url: https://t.me/QToolC
+    about: Telegram FunBox 群组，安装、过签、模块相关的问题优先在这里问
+  - name: 下载最新版
+    url: https://github.com/crushAV/FPA-Android17/releases/latest
+    about: 反馈问题前请先确认已在最新版本复现

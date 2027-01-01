@@ -1,0 +1,57 @@
+name: BUG 反馈 / Bug report
+description: 崩溃、过签失败、打包异常等问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提问前请先搜索已有 issue，并确认问题能在最新 Release（当前 5.2.1）复现。
+        日常交流请走 Telegram 群组：https://t.me/QToolC
+  - type: input
+    id: version
+    attributes:
+      label: FPA 版本
+      description: 设置页「关于」里显示的版本号，或 Release 标签名
+      placeholder: 5.2.1 / versionCode 54
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: 机型 · Android 版本（API）· 是否 Shizuku
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: 过签引擎与档位
+      options:
+        - FPA（none / seccomp / hook / mix）
+        - NPatch
+        - XPatch
+        - GOTBinder
+        - 与过签无关
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 1. 打开 … 2. 点击 … 3. 出现 …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 应用内「工具 → 日志」可导出，崩溃请附完整堆栈
+      render: shell
+    validations:
+      required: false
