@@ -68,22 +68,23 @@ private val openSourceLicenses = listOf(
     )
 )
 
-/** 作者条目：首字母头像 + 名字 + 角色 + 可选联系方式。*/
+/** 作者条目：首字母头像 + 名字 + 角色 + 可选联系方式（url 打开链接，qq 直接跳到对应 QQ 号）。*/
 private data class AuthorEntry(
     val name: String,
     val initial: String,
     val role: String,
     val detail: String? = null,
-    val url: String? = null
+    val url: String? = null,
+    val qq: String? = null
 )
 
 private val authors = listOf(
     AuthorEntry(
-        name = "fun.fpa",
-        initial = "F",
-        role = "上游作者 · FPAPublic",
-        detail = "github.com/fun-fpa/FPAPublic",
-        url = "https://github.com/fun-fpa/FPAPublic"
+        name = "wxichen",
+        initial = "W",
+        role = "上游作者 · FPA-Android17",
+        detail = "github.com/wxichen/FPA-Android17",
+        url = "https://github.com/wxichen/FPA-Android17"
     ),
     AuthorEntry(
         name = "crushAV",
@@ -97,7 +98,7 @@ private val authors = listOf(
         initial = "𝓕",
         role = "作者 · 界面与引擎",
         detail = "QQ 180132763",
-        url = "https://wpa.qq.com/msgrd?v=3&uin=180132763&site=qq&menu=yes"
+        qq = "180132763"
     )
 )
 
@@ -166,12 +167,16 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
             SectionTitle("作者")
             Card(modifier = Modifier.fillMaxWidth()) {
                 authors.forEach { author ->
+                    val qq = author.qq
+                    val url = author.url
                     AuthorRow(
                         author = author,
                         accent = accent,
-                        onClick = if (author.url != null) {
-                            { actions.openLink(author.url!!) }
-                        } else null
+                        onClick = when {
+                            qq != null -> ({ actions.openQq(qq) })
+                            url != null -> ({ actions.openLink(url) })
+                            else -> null
+                        }
                     )
                 }
             }

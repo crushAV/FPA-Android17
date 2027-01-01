@@ -23,8 +23,24 @@
 
 ### 关于页
 
-- 新增「作者」分区：上游 fun.fpa、Android 17 分支维护 crushAV、作者 𝓕𝓵𝓾𝓽𝓽𝓮𝓻（QQ 180132763），圆形渐变首字母头像 + 角色说明，条目可点击跳转主页 / QQ
+- 新增「作者」分区：上游 wxichen（[FPA-Android17](https://github.com/wxichen/FPA-Android17)）、Android 17 分支维护 crushAV、作者 𝓕𝓵𝓾𝓽𝓽𝓮𝓻（QQ 180132763），圆形渐变首字母头像 + 角色说明，条目可点击跳转主页 / QQ
 - 介绍区重做：渐变胶囊特性标签（免 Root · Android 17 · Liquid Glass）+ 一段说明插桩原理的正文，替代原来单行简介
+- 修复 𝓕𝓵𝓾𝓽𝓽𝓮𝓻 的 QQ 点击跳到了 QQ 群：新增 `MainActions.openQq` / `MainActivity.openQqNumber`，优先 `mqqapi://card/show_pslcard` 资料卡深链、其次 `mqqwpa://im/chat`，最后才回退网页，不再写死群号 766234575
+
+### 全局 UI 架构（二级页 Compose 化）
+
+- 「重构 UI 架构应用到全局」：所有剩余的原 XML / AppCompat 二级页与对话框全部重写为 Compose + Miuix，统一读取外观设置（强调色 / 间距 / 深浅色 / 玻璃）
+    - `RepoAct` → `RepoListScreen`：搜索、默认 / 更新时间排序、按适用应用筛选、模块卡片与适用应用列表
+    - `RepoItemAct` → `RepoDetailScreen`：模块信息（WebView）与模块下载两页签、按 tag 分组的版本卡片（Markwon 渲染更新说明）、文件下载安装 / 浏览器下载
+    - `AppPatchConfigActivity` → `PatchConfigScreen`：Hook 核心、过签引擎与档位、签名与打包、高级选项、补丁形态、进度浮层（阶段列表 + 安装 / 复制到 Download）
+    - `UserManagementActivity` → `UserManageScreen`：模块 / App 两页签、多用户安装状态与补装
+    - `LogViewerActivity` + `LogViewerAdapter` → 同包 Compose 重写：来源切换、分页加载、展开 / 收起、复制 / 分享 / 清空
+    - `SignatureEditDialog` → `SignatureScreen`（新 `SignatureActivity`）
+    - `AppSelectDialog` → `AppPickerScreen`（新 `AppPickerActivity`）
+    - `ModuleScopeDialog` → `ModuleScopeScreen`（新 `ModuleScopeActivity`）
+- 新增 `fpa/ui/pages/PageScaffold.kt` 二级页骨架：`FpaPageTheme`（读取 `ThemePreferences` 并注入 Miuix 主题 / `LocalAccentColor` / `LocalUiSpacing`）、`FpaPage`、`PageTopBar`、`FpaSheet`、`FpaMessageDialog`、`FpaActionListDialog`、`FpaLoading` 全局加载遮罩、`drawableToImageBitmap`
+- `Async.runLoading` 不再弹系统 `ProgressDialog`，改由 `FpaLoading` 的 Compose 全局遮罩展示（主界面与所有二级页共用）
+- 删除旧页面 Java 与四个旧 Dialog（`SignatureEditDialog` / `AppSelectDialog` / `AppPatchDialog` / `ModuleScopeDialog`）及 `LogViewerAdapter`；`AndroidManifest` 同步注册新 Activity
 
 ### 构建
 

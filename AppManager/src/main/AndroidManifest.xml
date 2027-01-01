@@ -38,7 +38,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".user.UserManagementActivity" />
+        <activity android:name="fpa.ui.pages.UserManagementActivity" />
+        <activity android:name="fpa.ui.pages.SignatureActivity" />
+        <activity android:name="fpa.ui.pages.AppPickerActivity" />
+        <activity android:name="fpa.ui.pages.ModuleScopeActivity" />
         <activity android:name=".repo.RepoAct"/>
         <activity android:name=".repo.RepoItemAct"/>
         <activity android:name=".patcher.AppPatchConfigActivity" />

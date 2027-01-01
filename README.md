@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.3**（versionCode 55）：在 5.2.1 之上把外观从「两档主题」升级为可配置的外观体系——强调色、玻璃强度、界面密度、底栏标签、触感反馈都可调，并抽出了统一的组件层。
+当前版本 **5.3**（versionCode 55）：在 5.2.1 之上把外观从「两档主题」升级为可配置的外观体系——强调色、玻璃强度、界面密度、底栏标签、触感反馈都可调，并抽出了统一的组件层；同一套 Miuix Compose 架构已铺到**全部二级页面**（仓库、Patch 配置、签名管理、应用选择、模块作用域、多用户管理、日志查看），不再有旧版 XML/Material 页面。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
@@ -39,7 +39,7 @@
 
 ## 界面
 
-主界面是单 Activity 的 Compose 实现，四个标签页：
+应用全部页面（主界面 + 各二级页）都是 Compose + Miuix 实现，共用 `FpaPageTheme` / `FpaPage` / `FpaSheet` / `FpaLoading` 骨架。主界面四个标签页：
 
 | 页面 | 内容 |
 | --- | --- |
@@ -53,13 +53,26 @@
 - 外观走 `LocalAccentColor` / `LocalUiSpacing` 两个 CompositionLocal：强调色与间距由设置统一注入，页面不再写死数值，玻璃强度直接改底栏的模糊与折射半径
 - 设置类页面共用 `fpa/ui/components` 里的 `SectionHeader` / `SettingsCard` / `ChoiceRow` / `SwitchRow` / `SegmentedControl` / `ColorSwatch` / `AppearancePreview`
 - 边到边显示：状态栏、刘海、手势条统一走 `WindowInsets` 安全区
+- 二级页面（同样读取外观设置：强调色 / 密度 / 深浅色）：
+
+| 页面 | 说明 |
+| --- | --- |
+| 模块仓库 | 搜索、默认 / 更新时间排序、按适用应用筛选、模块卡片与适用应用列表 |
+| 模块详情 | 模块信息（WebView 渲染 readme）与模块下载两个页签，版本卡片 + Markwon 渲染更新说明，文件下载安装 / 浏览器下载 |
+| Patch 配置 | Hook 核心、过签引擎与档位、重打包签名与预置官方 APK、打包版本号、高级选项、独立模式与内置模块；进度浮层内嵌阶段列表、安装 / 复制到 Download |
+| 签名管理 | 内置 / 自定义签名列表，增删改自定义签名 |
+| 应用选择 | 搜索已安装应用，点击直接进入 Patch 配置 |
+| 模块作用域 | 为指定应用勾选模块、切换模块 API 版本、跳转模块设置页 |
+| 多用户管理 | 模块 / App 两个页签，展示各用户安装情况并补装到其它用户（Shizuku） |
+| 日志查看 | 来源切换、分页加载更早日志、展开 / 收起单条、复制全部 / 导出分享 / 清空 |
+
 - 实现细节见 [docs/UI_5.3.md](./docs/UI_5.3.md)（5.2 的玻璃底栏说明见 [docs/UI_5.2.md](./docs/UI_5.2.md)）
 
 ---
 
 ## 二次开发说明（FPA-Android17）
 
-本仓库基于 [fun.fpa](https://github.com/fun-fpa/FPAPublic) 二次开发，主要面向 Android 17（API 37）。原版仅支持单一过签方案，本分支在此基础上完成了 Android 17 适配、多过签引擎与打包链路的修正。
+本仓库的上游是 [wxichen / FPA-Android17](https://github.com/wxichen/FPA-Android17)（在 [fun.fpa / FPAPublic](https://github.com/fun-fpa/FPAPublic) 基础上完成 Android 17 适配），本分支继续面向 Android 17（API 37）维护，并叠加了多过签引擎、打包链路修正与 Compose 界面重构。
 
 ### Android 17 适配
 
@@ -155,7 +168,8 @@ GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写�
 
 ## 开源许可与致谢
 
-- 上游项目：[fun.fpa / FPAPublic](https://github.com/fun-fpa/FPAPublic)
+- 上游项目：[wxichen / FPA-Android17](https://github.com/wxichen/FPA-Android17)
+- 原版项目：[fun.fpa / FPAPublic](https://github.com/fun-fpa/FPAPublic)
 - 界面组件：[Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）
 - 液态玻璃底栏：[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）与 [Shapes](https://github.com/Kyant0/AndroidLiquidGlass)（MIT）
 - 本仓库代码遵循 [GPL-3.0](./LICENSE.txt)

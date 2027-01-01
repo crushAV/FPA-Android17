@@ -31,15 +31,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.log.LogViewerActivity
-import `fun`.fpa.patcher.AppSelectDialog
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.repo.RepoAct
 import `fun`.fpa.scope.DaemonServiceController
-import `fun`.fpa.scope.ModuleScopeDialog
 import `fun`.fpa.scope.ModuleScopeProvider
-import `fun`.fpa.user.UserManagementActivity
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
 import `fun`.fpa.utils.SigningUtils
@@ -50,6 +47,11 @@ import fpa.ui.MainActions
 import fpa.ui.MainScreen
 import fpa.ui.MainUiState
 import fpa.ui.PatchedAppItem
+import fpa.ui.pages.AppPickerActivity
+import fpa.ui.pages.FpaLoadingOverlay
+import fpa.ui.pages.ModuleScopeActivity
+import fpa.ui.pages.SignatureActivity
+import fpa.ui.pages.UserManagementActivity
 import fpa.ui.screens.DebugNoticeDialog
 import fpa.ui.screens.PermissionDialog
 import fpa.ui.screens.UserServiceDialog
@@ -124,13 +126,13 @@ class MainActivity : ComponentActivity() {
 
         actions = MainActions(
             refresh = { reloadPatchedAppList() },
-            pickInstalledApp = { AppSelectDialog.createAppSelectDialog(this) },
+            pickInstalledApp = { startActivity(Intent(this, AppPickerActivity::class.java)) },
             pickApkFile = { pickApkFile() },
             openScope = { item ->
                 if (item.patchVersionCode < 36) {
                     toast(getString(R.string.main_scope_requires_core_update))
                 } else {
-                    ModuleScopeDialog.show(this, item.packageName)
+                    startActivity(ModuleScopeActivity.createIntent(this, item.packageName))
                 }
             },
             dexOpt = { item -> dexOpt(item) },
@@ -141,7 +143,7 @@ class MainActivity : ComponentActivity() {
                 Patcher_PrePatch.doProcess(this, item.apkPath, item.splitPath, true)
             },
             openRepo = { startActivity(Intent(this, RepoAct::class.java)) },
-            openSignatures = { SignatureEditDialog.createDialog(this) },
+            openSignatures = { startActivity(Intent(this, SignatureActivity::class.java)) },
             openUsers = {
                 if (shouldShowUserManage()) {
                     startActivity(Intent(this, UserManagementActivity::class.java))
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
             onShizukuClick = { onShizukuStatusBadgeClick() },
             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
             openLink = { url -> openLink(url) },
+            openQq = { qq -> openQqNumber(qq) },
             updateTheme = { settings ->
                 themeSettings = settings
                 themePrefs.save(settings)
@@ -163,6 +166,7 @@ class MainActivity : ComponentActivity() {
             FpaTheme(settings = themeSettings) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     MainScreen(state = uiState, themeSettings = themeSettings, actions = actions)
+                    FpaLoadingOverlay()
 
                     if (showPermissionDialog) {
                         PermissionDialog(
@@ -433,6 +437,24 @@ class MainActivity : ComponentActivity() {
                 toast(getString(R.string.join_qq_group_failed))
             }
         }
+    }
+
+    /** 跳转到指定 QQ 号：优先 QQ 资料卡 / 聊天深链，最后回退到网页。 */
+    private fun openQqNumber(qq: String) {
+        val candidates = listOf(
+            "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$qq&card_type=person&source=qrcode",
+            "mqqwpa://im/chat?chat_type=wpa&version=1&src_type=web&web_src=oicqzone.com&uin=$qq",
+            "https://wpa.qq.com/msgrd?v=3&uin=$qq&site=qq&menu=yes"
+        )
+        for (url in candidates) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                return
+            } catch (e: Exception) {
+                // 尝试下一个跳转方式
+            }
+        }
+        toast(getString(R.string.join_qq_group_failed))
     }
 
     private fun openQqGroup() {

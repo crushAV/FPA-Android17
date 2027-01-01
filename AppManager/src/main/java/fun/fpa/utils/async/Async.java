@@ -32,7 +32,6 @@
 
 package fun.fpa.utils.async;
 
-import android.app.ProgressDialog;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -41,6 +40,7 @@ import android.util.Log;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import fpa.ui.pages.FpaLoading;
 import fun.fpa.FPAApp;
 import fun.fpa.R;
 
@@ -139,22 +139,18 @@ public class Async {
      * 处理runLoading相关逻辑。
      */
     public static void runLoading(Context mContext, LoadingRunnable run){
-        sendToMainHandler(()->{
-            ProgressDialog mDialog = new ProgressDialog(mContext);
-            mDialog.setTitle(mContext.getString(R.string.dialog_loading));
-            mDialog.setCancelable(false);
-            mDialog.show();
-            new Thread(()->{
-                try {
-                    run.run(text -> sendToMainHandler(()-> mDialog.setMessage(text)));
-                }catch (Throwable t){
-                    FPAApp.toast(mContext.getString(R.string.async_error_format, t));
-                    Log.e("AsyncErr", Log.getStackTraceString(t));
-                }finally {
-                    sendToMainHandler(mDialog::dismiss);
-                }
-            },"AsyncRunOnUI").start();
-        });
+        // 统一走 Compose 层的全局加载遮罩，不再使用系统 ProgressDialog
+        FpaLoading.show(mContext.getString(R.string.dialog_loading));
+        new Thread(()->{
+            try {
+                run.run(text -> FpaLoading.setText(text));
+            }catch (Throwable t){
+                FPAApp.toast(mContext.getString(R.string.async_error_format, t));
+                Log.e("AsyncErr", Log.getStackTraceString(t));
+            }finally {
+                FpaLoading.hide();
+            }
+        },"AsyncRunOnUI").start();
     }
     /**
      * 处理runCommon相关逻辑。

@@ -93,3 +93,34 @@ fun LiquidBottomBar(
 - 未引入 `RoundedRectangle` 形状：`com.kyant.shapes` 里该类型的构造签名未能核对，胶囊以外的形状暂不开放
 - 外观设置全部走 SharedPreferences，没有加 DataStore，避免再引一个新的序列化依赖
 - 强调色只影响强调元素（图标 tint、选中态、标签、预览高亮），不改 Miuix 的主题色板，避免破坏组件自身的对比度
+
+## 五、二级页面 Compose 化（全局 UI 架构）
+
+5.3 之前只有主界面是 Compose，仓库、Patch 配置、签名、多用户、日志等仍是 XML + Material3。本轮把剩余页面全部搬到同一套架构：
+
+| 旧实现 | 新实现 |
+| --- | --- |
+| `fun/fpa/repo/RepoAct.java`（XML） | `fpa/ui/pages/RepoListScreen.kt` + `RepoAct.kt`（Compose 宿主） |
+| `fun/fpa/repo/RepoItemAct.java`（XML + WebView） | `RepoDetailScreen.kt` + `RepoItemAct.kt` |
+| `fun/fpa/patcher/AppPatchConfigActivity.java`（XML） | `PatchConfigScreen.kt` + `AppPatchConfigActivity.kt` |
+| `fun/fpa/patcher/AppPatchDialog.java`（全屏 Dialog） | 并入 `PatchConfigScreen.kt` 的进度浮层 |
+| `fun/fpa/user/UserManagementActivity.java`（XML） | `fpa/ui/pages/UserManageScreen.kt` + `UserManagementActivity` |
+| `fun/fpa/log/LogViewerActivity.java` + `LogViewerAdapter` | 同包 `fun/fpa/log/LogViewerActivity.kt`（Compose） |
+| `fun/fpa/SignatureEditDialog.java` | `fpa/ui/pages/SignatureScreen.kt` + `SignatureActivity` |
+| `fun/fpa/patcher/AppSelectDialog.java` | `fpa/ui/pages/AppPickerActivity.kt` |
+| `fun/fpa/scope/ModuleScopeDialog.java` | `fpa/ui/pages/ModuleScopeScreen.kt` + `ModuleScopeActivity` |
+
+共用的骨架在 `fpa/ui/pages/PageScaffold.kt`：
+
+- `FpaPageTheme { }`：二级页的主题宿主，读取 `ThemePreferences` → `FpaTheme` → 注入 `LocalAccentColor` / `LocalUiSpacing`，并在最上层放 `FpaLoadingOverlay`
+- `FpaPage(title, subtitle, onBack) { }`：统一的返回栏 + 内容区，自动吃 `safeDrawing` 的顶部与左右窗口内边距
+- `FpaSheet(title, subtitle, onClose) { }`：全屏二级浮层（选择器、进度层等），`BackHandler` 接管返回键
+- `FpaMessageDialog` / `FpaActionListDialog`：基于 Miuix `WindowDialog` 的提示与动作列表弹窗
+- `FpaLoading` / `FpaLoadingOverlay`：全局加载状态（`show` / `setText` / `hide`，`@JvmStatic` 供 `Async.java` 调用）
+
+`Async.runLoading` 改为调用 `FpaLoading`，原来的 `ProgressDialog` 全部下线；`MainActivity` 的根 `Box` 与 `FpaPageTheme` 都挂载 `FpaLoadingOverlay`，所以旧 Java/Async 调用方无需改动就能拿到新的遮罩。
+
+### 关于页作者区修正
+
+- 上游作者：`wxichen` → <https://github.com/wxichen/FPA-Android17>
+- `AuthorEntry` 新增 `qq` 字段：𝓕𝓵𝓾𝓽𝓽𝓮𝓻 条目改为 `qq = "180132763"`，走 `MainActions.openQq` → `MainActivity.openQqNumber(qq)`：依次尝试 `mqqapi://card/show_pslcard?...&uin=<qq>&card_type=person`、`mqqwpa://im/chat?...&uin=<qq>`、`https://wpa.qq.com/msgrd?v=3&uin=<qq>`，不再被 `openLink` 里的 `qq.com → openQqGroup()` 误判成群链接

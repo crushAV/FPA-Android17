@@ -1,0 +1,362 @@
+package fpa.ui.pages
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.TextView
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import fpa.ui.components.SegmentedControl
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalUiSpacing
+import `fun`.fpa.FPAApp
+import `fun`.fpa.helper.ShizukuHelper
+import `fun`.fpa.repo.RepoData
+import `fun`.fpa.repo.RepoItemAct
+import `fun`.fpa.utils.HttpUtils
+import `fun`.fpa.utils.PMUtils
+import `fun`.fpa.utils.RandomUtils
+import `fun`.fpa.utils.async.Async
+import io.noties.markwon.Markwon
+import io.noties.markwon.SoftBreakAddsNewLinePlugin
+import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
+import io.noties.markwon.ext.tables.TablePlugin
+import io.noties.markwon.ext.tasklist.TaskListPlugin
+import io.noties.markwon.html.HtmlPlugin
+import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val detailTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+
+private const val REPO_FILE_BASE = "https://repo.fpfast.top/repo/file/"
+private const val REPO_INFO_BASE = "https://repo.fpfast.top/repo/info/"
+
+/** 仓库详情页（原来的 RepoItemAct）：模块信息（WebView）与模块下载两个页签。 */
+@Composable
+fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val spacing = LocalUiSpacing.current
+    val info = remember(pkg) { RepoItemAct.sModuleCache[pkg] }
+    if (info == null) {
+        LaunchedEffect(pkg) { onBack() }
+        return
+    }
+
+    val moduleName = if (info.desc.isNullOrEmpty()) info.pkg else info.desc
+    var tab by remember { mutableStateOf(0) }
+    var groups by remember { mutableStateOf<List<RepoVersionGroup>>(emptyList()) }
+    var loadingVersions by remember { mutableStateOf(false) }
+    var versionsLoaded by remember { mutableStateOf(false) }
+    var failureMessage by remember { mutableStateOf<String?>(null) }
+    var actionTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun loadVersions() {
+        if (loadingVersions) return
+        loadingVersions = true
+        Thread {
+            var result: List<RepoVersionGroup> = emptyList()
+            var error: String? = null
+            try {
+                val text = HttpUtils.getString(REPO_INFO_BASE + info.pkg)
+                result = parseRepoGroups(text, info)
+            } catch (t: Throwable) {
+                error = t.message ?: t.toString()
+            }
+            Handler(Looper.getMainLooper()).post {
+                loadingVersions = false
+                versionsLoaded = true
+                groups = result
+                if (error != null) failureMessage = error
+            }
+        }.start()
+    }
+
+    LaunchedEffect(tab) {
+        if (tab == 1 && !versionsLoaded) loadVersions()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        FpaPage(
+            title = "模块($moduleName)",
+            subtitle = info.pkg,
+            onBack = onBack
+        ) {
+            SegmentedControl(
+                options = listOf("模块信息", "模块下载"),
+                selectedIndex = tab,
+                onSelect = { tab = it },
+                modifier = Modifier.padding(horizontal = spacing.horizontal, vertical = 4.dp)
+            )
+
+            if (tab == 0) {
+                RepoReadme(info = info)
+            } else {
+                if (loadingVersions) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.horizontal, vertical = 6.dp)
+                    )
+                }
+                val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                if (groups.isEmpty() && !loadingVersions) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomInset + 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (failureMessage != null) "加载版本列表失败：${failureMessage}" else "暂无可下载版本",
+                            style = MiuixTheme.textStyles.body2,
+                            color = colors.onSurfaceVariantSummary
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = spacing.horizontal,
+                            end = spacing.horizontal,
+                            top = 6.dp,
+                            bottom = bottomInset + 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(spacing.listGap)
+                    ) {
+                        items(items = groups, key = { it.tag }) { group ->
+                            RepoVersionCard(
+                                group = group,
+                                accent = LocalAccentColor.current,
+                                onPickAsset = { fileName ->
+                                    actionTarget = group.tag to fileName
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val target = actionTarget
+        if (target != null) {
+            FpaActionListDialog(
+                title = "选择操作",
+                options = listOf("下载并安装", "浏览器下载"),
+                onSelect = { which ->
+                    val url = REPO_FILE_BASE + info.pkg + "/" + target.first + "/" + target.second
+                    if (which == 0) {
+                        val cachePath = context.getExternalCacheDir().toString() + "/" +
+                            RandomUtils.getRandomString(8) + ".apk"
+                        downloadAndInstall(context, url, cachePath) { message ->
+                            failureMessage = message ?: "Install result is null"
+                        }
+                    } else {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        } catch (t: Throwable) {
+                            failureMessage = "打开失败"
+                        }
+                    }
+                },
+                onDismiss = { actionTarget = null }
+            )
+        }
+
+        val message = failureMessage
+        if (message != null && actionTarget == null) {
+            FpaMessageDialog(
+                title = "提示",
+                message = message,
+                onConfirm = { failureMessage = null },
+                onDismiss = { failureMessage = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RepoReadme(info: RepoData.ModuleInfo) {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                settings.javaScriptEnabled = false
+                loadDataWithBaseURL(null, info.readme_html ?: "", "text/html", "utf-8", null)
+            }
+        }
+    )
+}
+
+@Composable
+private fun RepoVersionCard(group: RepoVersionGroup, accent: androidx.compose.ui.graphics.Color, onPickAsset: (String) -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = group.title,
+                style = MiuixTheme.textStyles.subtitle,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "更新时间：${detailTimeFormat.format(Date(group.versionTime))}",
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary
+            )
+            if (group.descText.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth(),
+                    factory = { ctx ->
+                        TextView(ctx).apply {
+                            textSize = 13f
+                            setTextColor(colors.onSurface.toArgb())
+                            val markwon = Markwon.builder(ctx)
+                                .usePlugin(SoftBreakAddsNewLinePlugin.create())
+                                .usePlugin(HtmlPlugin.create())
+                                .usePlugin(TablePlugin.create(ctx))
+                                .usePlugin(StrikethroughPlugin.create())
+                                .usePlugin(TaskListPlugin.create(ctx))
+                                .build()
+                            markwon.setMarkdown(this, group.descText)
+                        }
+                    }
+                )
+            }
+            group.assets.forEach { asset ->
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "[文件]${asset.fileName}${asset.apiSuffix}",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPickAsset(asset.fileName) }
+                        .padding(vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+private data class RepoAssetRow(val fileName: String, val apiSuffix: String)
+
+private data class RepoVersionGroup(
+    val tag: String,
+    val title: String,
+    val versionTime: Long,
+    val descText: String,
+    val assets: List<RepoAssetRow>
+)
+
+private fun parseRepoGroups(jsonText: String, info: RepoData.ModuleInfo): List<RepoVersionGroup> {
+    val groups = ArrayList<RepoVersionGroup>()
+    val root = JSONObject(jsonText)
+    val versions = root.optJSONArray("modules") ?: return groups
+    val map = LinkedHashMap<String, MutableList<JSONObject>>()
+    for (i in 0 until versions.length()) {
+        val ver = versions.optJSONObject(i) ?: continue
+        val tag = ver.optString("tag")
+        map.getOrPut(tag) { ArrayList() }.add(ver)
+    }
+    for ((tag, list) in map) {
+        if (list.isEmpty()) continue
+        val first = list[0]
+        val title = "${first.optString("updateInfo")} (${first.optString("version")})"
+        val time = first.optLong("version_time")
+        val desc = first.optString("desc_text")
+        val assets = ArrayList<RepoAssetRow>()
+        for (obj in list) {
+            val fileName = obj.optString("file_name")
+            val apiLabel = buildApiLabel(
+                obj.optInt("xplspmax", first.optInt("xplspmax", info.xplspmax)),
+                obj.optInt("xplegacymax", first.optInt("xplegacymax", info.xplegacymax))
+            )
+            assets.add(RepoAssetRow(fileName, if (apiLabel == null) "" else " (Api $apiLabel)"))
+        }
+        groups.add(RepoVersionGroup(tag, title, time, desc, assets))
+    }
+    return groups
+}
+
+private fun buildApiLabel(xplspmax: Int, xplegacymax: Int): String? {
+    val values = ArrayList<String>(2)
+    if (xplspmax > 0) values.add(xplspmax.toString())
+    if (xplegacymax > 0) values.add(xplegacymax.toString())
+    if (values.isEmpty()) return null
+    return values.joinToString(",")
+}
+
+private fun downloadAndInstall(context: Context, url: String, cachePath: String, onError: (String?) -> Unit) {
+    Async.runLoading(context) { operator ->
+        operator.setText("正在下载…")
+        HttpUtils.download(url, cachePath)
+        operator.setText("正在准备安装…")
+        if (ShizukuHelper.hasPermission() && FPAApp.service != null) {
+            val stage = PMUtils.stageForRemoteInstall(context, java.util.Collections.singletonList(cachePath))
+            try {
+                operator.setText("安装中…")
+                val result = FPAApp.service.installApk(stage.stagedPaths[0])
+                if (result == null) {
+                    Async.runOnUi { onError("Install result is null") }
+                } else if (!result.success) {
+                    val msg = result.getDisplayMessage()
+                    Async.runOnUi { onError(msg) }
+                } else {
+                    FPAApp.toast("安装完成")
+                }
+            } finally {
+                stage.cleanup()
+            }
+        } else {
+            Async.runOnUi { PMUtils.installApk(context, cachePath) }
+        }
+    }
+}

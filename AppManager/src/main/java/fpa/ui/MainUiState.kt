@@ -48,5 +48,7 @@ class MainActions(
     val onShizukuClick: () -> Unit,
     val onOpenAllFilesSettings: () -> Unit,
     val openLink: (String) -> Unit,
+    /** 直接跳转到指定 QQ 号的聊天/资料卡，而不是固定 QQ 群。 */
+    val openQq: (String) -> Unit,
     val updateTheme: (ThemeSettings) -> Unit
 )
