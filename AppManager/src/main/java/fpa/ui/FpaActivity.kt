@@ -2,7 +2,7 @@ package fpa.ui
 
 import android.content.Context
 import androidx.activity.ComponentActivity
-import fun.fpa.utils.AppLanguage
+import `fun`.fpa.utils.AppLanguage
 
 /**
  * 所有界面的基类：创建时按语言设置包装 BaseContext，

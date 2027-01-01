@@ -1,4 +1,4 @@
-package fun.fpa.utils
+package `fun`.fpa.utils
 
 import android.content.Context
 import android.content.res.Configuration
