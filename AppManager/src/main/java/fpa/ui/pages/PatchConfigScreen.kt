@@ -1,12 +1,7 @@
 package fpa.ui.pages
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -469,7 +464,7 @@ fun PatchConfigScreen(
                     }
                 }
 
-                // 固定悬浮液态玻璃胶囊：Hook核心 / 过签方案，切换时内容左右滑动
+                // 固定悬浮液态玻璃胶囊：Hook核心 / 过签方案；切换内容仅淡入淡出，内部选项的液态玻璃选中块左右滑动
                 FpaFloatingGlassBar(
                     backdrop = capsuleBackdrop,
                     modifier = Modifier
@@ -488,18 +483,9 @@ fun PatchConfigScreen(
                             onSelect = { capsulePage = it }
                         )
                         Spacer(Modifier.height(6.dp))
-                        AnimatedContent(
+                        Crossfade(
                             targetState = capsulePage,
-                            transitionSpec = {
-                                val forward = targetState > initialState
-                                val enter = fadeIn(tween(200, easing = FpaEaseOut)) + slideInHorizontally(
-                                    animationSpec = tween(280, easing = FpaEaseOut)
-                                ) { width -> if (forward) width / 3 else -width / 3 }
-                                val exit = fadeOut(tween(160, easing = FpaEaseOut)) + slideOutHorizontally(
-                                    animationSpec = tween(240, easing = FpaEaseOut)
-                                ) { width -> if (forward) -width / 3 else width / 3 }
-                                enter togetherWith exit
-                            },
+                            animationSpec = tween(180, easing = FpaEaseOut),
                             label = "patchCapsulePanel"
                         ) { page ->
                             if (page == 0) {
