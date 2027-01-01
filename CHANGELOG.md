@@ -2,6 +2,13 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.2.1] - 2027-01-01
+
+### 修复
+
+- 修复 Compose 启动即崩溃：`ExceptionInInitializerError` / `NoSuchFieldException: No field _value`。R8 full mode 重命名了 `kotlin.SafePublicationLazyImpl._value`，但该类通过 `AtomicReferenceFieldUpdater.newUpdater(..., "_value")` 按名称反射字段；已在 `proguard-rules.pro` 中保留 `kotlin.SafePublicationLazyImpl`
+- 版本号 5.2.1（versionCode 54）
+
 ## [5.2] - 2027-01-01
 
 以 5.1 为基线的主界面重构：引入 Miuix Compose 设计语言，并用 AndroidLiquidGlass 的 Backdrop 实现悬浮液态玻璃底栏。5.1 的全部运行时、过签、打包器修复完整保留。

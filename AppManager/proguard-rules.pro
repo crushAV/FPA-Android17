@@ -24,3 +24,8 @@
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -keep class com.android.apksig.**{ *; }
+
+# kotlin.SafePublicationLazyImpl 在 <clinit> 中用 AtomicReferenceFieldUpdater 按字符串 "_value" 反射字段。
+# R8 full mode 会重命名字段，导致首次使用 PUBLICATION 模式 lazy 时抛:
+#   ExceptionInInitializerError -> NoSuchFieldException: No field _value in class ...
+-keep class kotlin.SafePublicationLazyImpl { *; }
