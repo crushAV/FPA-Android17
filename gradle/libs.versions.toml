@@ -8,6 +8,10 @@ espressoCore = "3.6.1"
 appcompat = "1.8.0"
 material = "1.14.0"
 activity = "1.13.0"
+kotlin = "2.4.21"
+miuix = "0.9.4"
+backdrop = "2.0.2"
+kyantShapes = "1.2.1"
 constraintlayout = "2.1.4"
 r8_annotations = "v0.0.3"
 sun_cleanerstub = "v0.0.3"
@@ -24,6 +28,10 @@ espresso-core = { group = "androidx.test.espresso", name = "espresso-core", vers
 appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 activity = { group = "androidx.activity", name = "activity", version.ref = "activity" }
+activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activity" }
+miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
+backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
+kyant-shapes = { module = "io.github.kyant0:shapes", version.ref = "kyantShapes" }
 constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
 
 r8_annotations = { module = "com.github.vova7878:R8Annotations", version.ref = "r8_annotations" }
@@ -34,4 +42,6 @@ androidmisc = { module = "com.github.vova7878:AndroidMisc", version.ref = "andro
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 raung = { id = "com.v7878.gradle.raung.RaungPlugin",  version = "999" }

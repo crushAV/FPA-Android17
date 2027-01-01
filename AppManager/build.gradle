@@ -4,6 +4,8 @@ import java.util.function.Function
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
     id("org.lsposed.lsparanoid")
 }
 
@@ -16,8 +18,8 @@ android {
         applicationId rootProject.ext.fpaAppId
         minSdk 32
         targetSdk 37
-        versionCode 52
-        versionName "5.1"
+        versionCode 53
+        versionName "5.2"
         buildConfigField "String", "BUILD_NONCE", '"' + rootProject.ext.fpaBuildNonce + '"'
         buildConfigField "boolean", "FPA_DEBUG_SIGNING", rootProject.ext.fpaDebugSigning ? "true" : "false"
         buildConfigField "String", "FPA_DEBUG_CERT_SHA256", '"' + rootProject.ext.fpaDebugCertSha256 + '"'
@@ -50,6 +52,7 @@ android {
         aidl true
         buildConfig true
         viewBinding true
+        compose true
     }
 
     sourceSets {
@@ -114,9 +117,19 @@ lsparanoid {
     variantFilter = { true }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 dependencies {
 
     implementation libs.appcompat
+    implementation libs.activity.compose
+    implementation libs.miuix.ui
+    implementation libs.backdrop
+    implementation libs.kyant.shapes
     implementation libs.material
     implementation libs.activity
     testImplementation libs.junit

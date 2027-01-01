@@ -1,0 +1,513 @@
+@file:Suppress("DEPRECATION")
+
+package `fun`.fpa
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import fpa.ui.MainActions
+import fpa.ui.MainScreen
+import fpa.ui.MainUiState
+import fpa.ui.PatchedAppItem
+import fpa.ui.screens.DebugNoticeDialog
+import fpa.ui.screens.PermissionDialog
+import fpa.ui.screens.UserServiceDialog
+import fpa.ui.theme.FpaTheme
+import fpa.ui.theme.ThemePreferences
+import fpa.ui.theme.ThemeSettings
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import rikka.shizuku.Shizuku
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+
+/**
+ * 应用主页面：基于 Miuix Compose 的应用列表 / 工具 / 外观 / 关于四栏界面，
+ * 底部为 AndroidLiquidGlass 的悬浮液态玻璃导航栏。
+ */
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        private var onAppListChangedCallback: (() -> Unit)? = null
+
+        /** 通知主页面重新加载已处理应用列表。 */
+        @JvmStatic
+        fun callOnAppListChanged() {
+            val callback = onAppListChangedCallback ?: return
+            Handler(Looper.getMainLooper()).post { callback() }
+        }
+    }
+
+    private val uiState = MainUiState()
+    private var themeSettings by mutableStateOf(ThemeSettings())
+    private lateinit var themePrefs: ThemePreferences
+    private lateinit var actions: MainActions
+
+    private var showPermissionDialog by mutableStateOf(false)
+    private var showDebugDialog by mutableStateOf(false)
+    private var showVersionDialog by mutableStateOf(false)
+    private var versionDialogMessage by mutableStateOf("")
+
+    @Volatile
+    private var reloadingApps = false
+
+    private val shizukuServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (service != null && service.pingBinder()) {
+                FPAApp.service = IRemoteService.Stub.asInterface(service)
+                DaemonServiceController.cacheRemoteService(FPAApp.service)
+                try {
+                    FPAApp.service.refreshXposedServices()
+                    runOnUiThread { updateShizukuStatus(true) }
+                } catch (e: Exception) {
+                    Log.e("FPA_SCOPE", "Shizuku service err: ", e)
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            FPAApp.service = null
+            DaemonServiceController.cacheRemoteService(null)
+            DaemonServiceController.connectDaemonInBackground()
+            runOnUiThread { updateShizukuStatus(false) }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        HiddenApiBypass.addHiddenApiExemptions("")
+        enableEdgeToEdge()
+
+        themePrefs = ThemePreferences(this)
+        themeSettings = themePrefs.load()
+
+        actions = MainActions(
+            refresh = { reloadPatchedAppList() },
+            pickInstalledApp = { AppSelectDialog.createAppSelectDialog(this) },
+            pickApkFile = { pickApkFile() },
+            openScope = { item ->
+                if (item.patchVersionCode < 36) {
+                    toast(getString(R.string.main_scope_requires_core_update))
+                } else {
+                    ModuleScopeDialog.show(this, item.packageName)
+                }
+            },
+            dexOpt = { item -> dexOpt(item) },
+            viewLog = { item ->
+                startActivity(LogViewerActivity.createIntent(this, item.packageName, item.appName))
+            },
+            rePatch = { item ->
+                Patcher_PrePatch.doProcess(this, item.apkPath, item.splitPath, true)
+            },
+            openRepo = { startActivity(Intent(this, RepoAct::class.java)) },
+            openSignatures = { SignatureEditDialog.createDialog(this) },
+            openUsers = {
+                if (shouldShowUserManage()) {
+                    startActivity(Intent(this, UserManagementActivity::class.java))
+                } else {
+                    toast(getString(R.string.user_manage_unavailable))
+                }
+            },
+            openLogsHint = { toast("在「应用」页长按任意应用，即可查看运行日志或执行 DexOpt") },
+            onShizukuClick = { onShizukuStatusBadgeClick() },
+            onOpenAllFilesSettings = { openAllFilesAccessSettings() },
+            openLink = { url -> openLink(url) },
+            updateTheme = { settings ->
+                themeSettings = settings
+                themePrefs.save(settings)
+            }
+        )
+
+        setContent {
+            FpaTheme(settings = themeSettings) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    MainScreen(state = uiState, themeSettings = themeSettings, actions = actions)
+
+                    if (showPermissionDialog) {
+                        PermissionDialog(
+                            title = getString(R.string.dialog_hint_title),
+                            message = getString(R.string.main_all_files_access_message),
+                            confirmText = getString(R.string.main_open_settings),
+                            dismissText = getString(android.R.string.cancel),
+                            onConfirm = {
+                                showPermissionDialog = false
+                                openAllFilesAccessSettings()
+                            },
+                            onDismiss = { showPermissionDialog = false }
+                        )
+                    }
+                    if (showDebugDialog) {
+                        DebugNoticeDialog(
+                            title = "调试版本",
+                            message = "当前 FPA 使用内置调试签名，仅供测试使用，请勿用于正式发布。",
+                            onDismiss = { showDebugDialog = false }
+                        )
+                    }
+                    if (showVersionDialog) {
+                        UserServiceDialog(
+                            title = getString(R.string.user_service_version_title),
+                            message = versionDialogMessage,
+                            restartText = getString(R.string.user_service_restart),
+                            onRestart = {
+                                showVersionDialog = false
+                                restartShizukuUserService()
+                            },
+                            onDismiss = { showVersionDialog = false }
+                        )
+                    }
+                }
+            }
+        }
+
+        onAppListChangedCallback = { reloadPatchedAppList() }
+        reloadPatchedAppList()
+
+        ensureAllFilesAccessPermission()
+        if (Environment.isExternalStorageManager()) {
+            syncPatchedAppScopes()
+        }
+
+        if (ShizukuHelper.isEnabled() && ShizukuHelper.hasPermission()) {
+            createBindShizukuService()
+        } else if (ShizukuHelper.isEnabled()) {
+            ShizukuHelper.requestPermission { result ->
+                if (result) {
+                    createBindShizukuService()
+                }
+                runOnUiThread { refreshSystemState() }
+            }
+        }
+        refreshSystemState()
+        showDebugBuildNotice()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSystemState()
+        if (Environment.isExternalStorageManager()) {
+            syncPatchedAppScopes()
+        }
+    }
+
+    override fun onDestroy() {
+        onAppListChangedCallback = null
+        reloadingApps = false
+        super.onDestroy()
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshSystemState() {
+        uiState.allFilesGranted = Environment.isExternalStorageManager()
+        uiState.shizukuEnabled = ShizukuHelper.isEnabled()
+        uiState.shizukuGranted = ShizukuHelper.hasPermission()
+        uiState.shizukuConnected = FPAApp.service != null
+        uiState.userManageAvailable = shouldShowUserManage()
+    }
+
+    private fun shouldShowUserManage(): Boolean {
+        return UserUtils.getSelfUserId() == 0 &&
+            ShizukuHelper.isEnabled() &&
+            ShizukuHelper.hasPermission() &&
+            DaemonServiceController.getCachedRemoteService() != null
+    }
+
+    private fun showDebugBuildNotice() {
+        if (!BuildConfig.FPA_DEBUG_SIGNING) return
+        val expected = BuildConfig.FPA_DEBUG_CERT_SHA256
+        if (expected.isNullOrEmpty()) return
+        val actual = SigningUtils.getSelfCertSha256(this)
+        if (!expected.equals(actual, ignoreCase = true)) return
+        showDebugDialog = true
+    }
+
+    private fun createBindShizukuService() {
+        try {
+            val args = DaemonServiceController.createUserServiceArgs()
+            Shizuku.bindUserService(args, shizukuServiceConnection)
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "bindUserService", t)
+        }
+    }
+
+    private fun onShizukuStatusBadgeClick() {
+        if (!ShizukuHelper.isEnabled()) {
+            toast(getString(R.string.shizuku_disabled))
+            return
+        }
+        if (!ShizukuHelper.hasPermission()) {
+            ShizukuHelper.requestPermission { granted ->
+                if (granted) {
+                    createBindShizukuService()
+                }
+                runOnUiThread { refreshSystemState() }
+            }
+            return
+        }
+        showUserServiceVersionDialog()
+    }
+
+    private fun showUserServiceVersionDialog() {
+        var remoteNonce: String? = null
+        try {
+            val svc = FPAApp.service
+            if (svc != null && svc.asBinder() != null && svc.asBinder().pingBinder()) {
+                remoteNonce = svc.buildNonce
+            }
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "getBuildNonce", t)
+        }
+
+        val remoteDisplay = remoteNonce ?: getString(R.string.user_service_remote_nonce_unknown)
+        val hint = when {
+            remoteNonce == null -> getString(R.string.user_service_nonce_unknown)
+            remoteNonce == BuildConfig.BUILD_NONCE -> getString(R.string.user_service_nonce_match)
+            else -> getString(R.string.user_service_nonce_mismatch)
+        }
+
+        val declaredVersion = DaemonServiceController.getUserServiceVersionCode()
+        versionDialogMessage = getString(
+            R.string.user_service_version_message,
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE,
+            BuildConfig.BUILD_NONCE,
+            remoteDisplay,
+            declaredVersion,
+            hint
+        )
+        showVersionDialog = true
+    }
+
+    private fun restartShizukuUserService() {
+        val args = DaemonServiceController.createUserServiceArgs()
+        try {
+            Shizuku.unbindUserService(args, shizukuServiceConnection, true)
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "unbindUserService", t)
+        }
+        FPAApp.service = null
+        DaemonServiceController.cacheRemoteService(null)
+        updateShizukuStatus(false)
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                Shizuku.bindUserService(args, shizukuServiceConnection)
+            } catch (t: Throwable) {
+                Log.e("MainActivity", "bindUserService after restart", t)
+                toast(getString(R.string.user_service_restart_failed))
+            }
+        }, 400L)
+    }
+
+    private fun updateShizukuStatus(connected: Boolean) {
+        uiState.shizukuConnected = connected
+        uiState.shizukuEnabled = ShizukuHelper.isEnabled()
+        uiState.shizukuGranted = ShizukuHelper.hasPermission()
+        uiState.userManageAvailable = shouldShowUserManage()
+    }
+
+    private fun ensureAllFilesAccessPermission() {
+        if (!Environment.isExternalStorageManager()) {
+            showPermissionDialog = true
+        }
+    }
+
+    private fun openAllFilesAccessSettings() {
+        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+        intent.data = Uri.parse("package:$packageName")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(fallbackIntent)
+        }
+    }
+
+    private fun pickApkFile() {
+        SystemFileSelector.selectFiles(
+            getString(R.string.main_select_apk_file_title),
+            "*/*"
+        ) { file ->
+            try {
+                val uri = file?.uri ?: return@selectFiles
+                val cachePath = cacheDir.absolutePath + "/cached_.apk"
+                FileUtils.delete(File(cachePath))
+                val selected = contentResolver.openInputStream(uri)
+                if (selected == null) {
+                    toast("无法读取所选文件")
+                    return@selectFiles
+                }
+                selected.use { ins ->
+                    FileOutputStream(cachePath).use { out ->
+                        DataUtils.copyStream(ins, out)
+                    }
+                }
+                Patcher_PrePatch.doProcess(this, cachePath, null, false)
+            } catch (e: Exception) {
+                Log.e("SystemFileSelector", Log.getStackTraceString(e))
+                toast("处理所选 APK 失败：${e.message}")
+            }
+        }
+    }
+
+    private fun dexOpt(item: PatchedAppItem) {
+        val service = FPAApp.service
+        if (ShizukuHelper.hasPermission() && service != null) {
+            Async.runLoading(this) { operator ->
+                operator.setText(getString(R.string.main_dexopt_running))
+                service.doDexOpt(item.packageName)
+                runOnUiThread {
+                    Toast.makeText(this, getString(R.string.main_dexopt_complete), Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            toast(getString(R.string.shizuku_disabled))
+        }
+    }
+
+    private fun openLink(url: String) {
+        when {
+            url.contains("t.me/QToolCI") -> openTelegramChannel()
+            url.contains("qq.com") -> openQqGroup()
+            else -> {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: Exception) {
+                    toast("无法打开链接：$url")
+                }
+            }
+        }
+    }
+
+    private fun openTelegramChannel() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=QToolCI")))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/QToolCI")))
+            } catch (ignored: Exception) {
+                toast(getString(R.string.join_qq_group_failed))
+            }
+        }
+    }
+
+    private fun openQqGroup() {
+        val url = getString(R.string.qq_group_url)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast(getString(R.string.join_qq_group_failed))
+        }
+    }
+
+    private fun syncPatchedAppScopes() {
+        Thread({
+            try {
+                val provider = IAppInfoProvider.checkAndGetProvider(applicationContext)
+                val infos = provider.queryAllAppInfo()
+                for (appInfo in infos) {
+                    val patchInfo = AppHelper.checkApkIsPatched(appInfo.apkPath)
+                    if (patchInfo != null) {
+                        ModuleScopeProvider.syncScopeToFile(appInfo.packageName)
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w("MainActivity", "syncPatchedAppScopes failed: $t")
+            }
+        }, "fpa-sync-scopes").start()
+    }
+
+    private fun reloadPatchedAppList() {
+        if (reloadingApps || isFinishing || isDestroyed) return
+        reloadingApps = true
+        uiState.loading = true
+
+        Thread({
+            val items = ArrayList<PatchedAppItem>()
+            try {
+                val provider = IAppInfoProvider.checkAndGetProvider(applicationContext)
+                val infos = provider.queryAllAppInfo()
+                for (appInfo in infos) {
+                    val patchInfo = AppHelper.checkApkIsPatched(appInfo.apkPath) ?: continue
+                    ModuleScopeProvider.syncScopeToFile(appInfo.packageName)
+                    val icon = drawableToImageBitmap(provider.getAppIconByPackageName(appInfo.packageName))
+                    items.add(
+                        PatchedAppItem(
+                            packageName = appInfo.packageName,
+                            appName = appInfo.name ?: appInfo.packageName,
+                            versionName = appInfo.versionName ?: "",
+                            versionCode = appInfo.versionCode,
+                            patchVersionCode = patchInfo.vercode,
+                            coreLabel = hookCoreDesc(patchInfo.core_type),
+                            icon = icon,
+                            apkPath = appInfo.apkPath ?: "",
+                            splitPath = appInfo.splitPath ?: emptyList()
+                        )
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.w("MainActivity", "reloadPatchedAppList failed: $t")
+            } finally {
+                runOnUiThread {
+                    try {
+                        if (!isFinishing && !isDestroyed) {
+                            uiState.apps.clear()
+                            uiState.apps.addAll(items)
+                            uiState.userManageAvailable = shouldShowUserManage()
+                        }
+                    } finally {
+                        uiState.loading = false
+                        reloadingApps = false
+                    }
+                }
+            }
+        }, "fpa-app-list").start()
+    }
+
+    private fun drawableToImageBitmap(drawable: Drawable?): ImageBitmap? {
+        if (drawable == null) return null
+        return try {
+            val size = 128
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private fun hookCoreDesc(hookCore: Int): String = when (hookCore) {
+        PatchConfig.HOOK_CORE_LSPLANT -> "LSPlant"
+        PatchConfig.HOOK_CORE_PINE -> "Pine"
+        PatchConfig.HOOK_CORE_LSPLANT_NOINLINE -> "LSPlantNoInline"
+        else -> "未知"
+    }
+}
