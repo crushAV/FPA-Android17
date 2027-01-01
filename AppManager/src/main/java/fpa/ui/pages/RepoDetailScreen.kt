@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -44,11 +42,12 @@ import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.FPAApp
 import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.repo.RepoData
-import `fun`.fpa.repo.RepoItemAct
 import `fun`.fpa.utils.HttpUtils
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.RandomUtils
 import `fun`.fpa.utils.async.Async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.noties.markwon.Markwon
 import io.noties.markwon.SoftBreakAddsNewLinePlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
@@ -63,6 +62,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import `fun`.fpa.R
 
 private val detailTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
 
@@ -89,10 +90,10 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
     var failureMessage by remember { mutableStateOf<String?>(null) }
     var actionTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    fun loadVersions() {
+    suspend fun loadVersions() {
         if (loadingVersions) return
         loadingVersions = true
-        Thread {
+        val loaded = withContext(Dispatchers.IO) {
             var result: List<RepoVersionGroup> = emptyList()
             var error: String? = null
             try {
@@ -101,13 +102,12 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
             } catch (t: Throwable) {
                 error = t.message ?: t.toString()
             }
-            Handler(Looper.getMainLooper()).post {
-                loadingVersions = false
-                versionsLoaded = true
-                groups = result
-                if (error != null) failureMessage = error
-            }
-        }.start()
+            result to error
+        }
+        loadingVersions = false
+        versionsLoaded = true
+        groups = loaded.first
+        if (loaded.second != null) failureMessage = loaded.second
     }
 
     LaunchedEffect(tab) {
@@ -116,12 +116,15 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         FpaPage(
-            title = "模块($moduleName)",
+            title = stringResource(R.string.repo_detail_title_format, moduleName),
             subtitle = info.pkg,
             onBack = onBack
         ) {
             SegmentedControl(
-                options = listOf("模块信息", "模块下载"),
+                options = listOf(
+                stringResource(R.string.repo_tab_info),
+                stringResource(R.string.repo_tab_download)
+            ),
                 selectedIndex = tab,
                 onSelect = { tab = it },
                 modifier = Modifier.padding(horizontal = spacing.horizontal, vertical = 4.dp)
@@ -146,7 +149,7 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (failureMessage != null) "加载版本列表失败：${failureMessage}" else "暂无可下载版本",
+                            text = if (failureMessage != null) stringResource(R.string.repo_versions_load_failed_format, failureMessage ?: "") else stringResource(R.string.repo_versions_empty),
                             style = MiuixTheme.textStyles.body2,
                             color = colors.onSurfaceVariantSummary
                         )
@@ -179,8 +182,11 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
         val target = actionTarget
         if (target != null) {
             FpaActionListDialog(
-                title = "选择操作",
-                options = listOf("下载并安装", "浏览器下载"),
+                title = stringResource(R.string.repo_action_picker_title),
+                options = listOf(
+                stringResource(R.string.repo_action_download_install),
+                stringResource(R.string.repo_action_browser_download)
+            ),
                 onSelect = { which ->
                     val url = REPO_FILE_BASE + info.pkg + "/" + target.first + "/" + target.second
                     if (which == 0) {
@@ -193,7 +199,7 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         } catch (t: Throwable) {
-                            failureMessage = "打开失败"
+                            failureMessage = context.getString(R.string.common_open_failed)
                         }
                     }
                 },
@@ -204,7 +210,7 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
         val message = failureMessage
         if (message != null && actionTarget == null) {
             FpaMessageDialog(
-                title = "提示",
+                title = stringResource(R.string.dialog_hint_title),
                 message = message,
                 onConfirm = { failureMessage = null },
                 onDismiss = { failureMessage = null }
@@ -246,7 +252,7 @@ private fun RepoVersionCard(group: RepoVersionGroup, accent: androidx.compose.ui
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "更新时间：${detailTimeFormat.format(Date(group.versionTime))}",
+                text = stringResource(R.string.repo_updated_at_format, detailTimeFormat.format(Date(group.versionTime))),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary
             )
@@ -273,7 +279,7 @@ private fun RepoVersionCard(group: RepoVersionGroup, accent: androidx.compose.ui
             group.assets.forEach { asset ->
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "[文件]${asset.fileName}${asset.apiSuffix}",
+                    text = stringResource(R.string.repo_file_label_format, asset.fileName, asset.apiSuffix),
                     style = MiuixTheme.textStyles.footnote1,
                     color = accent,
                     modifier = Modifier
@@ -336,13 +342,13 @@ private fun buildApiLabel(xplspmax: Int, xplegacymax: Int): String? {
 
 private fun downloadAndInstall(context: Context, url: String, cachePath: String, onError: (String?) -> Unit) {
     Async.runLoading(context) { operator ->
-        operator.setText("正在下载…")
+        operator.setText(context.getString(R.string.repo_downloading))
         HttpUtils.download(url, cachePath)
-        operator.setText("正在准备安装…")
+        operator.setText(context.getString(R.string.repo_preparing_install))
         if (ShizukuHelper.hasPermission() && FPAApp.service != null) {
             val stage = PMUtils.stageForRemoteInstall(context, java.util.Collections.singletonList(cachePath))
             try {
-                operator.setText("安装中…")
+                operator.setText(context.getString(R.string.repo_installing))
                 val result = FPAApp.service.installApk(stage.stagedPaths[0])
                 if (result == null) {
                     Async.runOnUi { onError("Install result is null") }
@@ -350,7 +356,7 @@ private fun downloadAndInstall(context: Context, url: String, cachePath: String,
                     val msg = result.getDisplayMessage()
                     Async.runOnUi { onError(msg) }
                 } else {
-                    FPAApp.toast("安装完成")
+                    FPAApp.toast(context.getString(R.string.repo_install_complete))
                 }
             } finally {
                 stage.cleanup()

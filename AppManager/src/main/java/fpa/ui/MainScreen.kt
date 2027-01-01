@@ -44,8 +44,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
+import androidx.compose.ui.res.stringResource
 
-private val tabTitles = listOf("应用", "工具", "外观", "关于")
 private val tabIcons = listOf(
     R.drawable.ic_tab_apps,
     R.drawable.ic_tab_tools,
@@ -59,6 +59,12 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val colors = MiuixTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val tabTitles = listOf(
+        stringResource(R.string.tab_apps),
+        stringResource(R.string.tab_tools),
+        stringResource(R.string.tab_appearance),
+        stringResource(R.string.tab_about)
+    )
 
     val isLightTheme = !themeSettings.isDarkTheme(isSystemInDarkTheme())
     val accent = if (themeSettings.dynamicColor) colors.primary else themeSettings.accent.color

@@ -1,4 +1,4 @@
-package `fun`.fpa.patcher
+package fpa.ui.pages
 
 import android.content.Context
 import android.content.Intent
@@ -10,10 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import fpa.ui.pages.FpaPageTheme
-import fpa.ui.pages.PatchConfigScreen
 import `fun`.fpa.MainActivity
 import `fun`.fpa.R
+import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.utils.ConfigUtils
 
 /** Patch 配置页宿主（Compose 重写，替代原来的 XML 版 AppPatchConfigActivity）。 */

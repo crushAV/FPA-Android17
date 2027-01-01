@@ -1,0 +1,513 @@
+package fpa.ui.pages
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import fpa.ui.components.SegmentedControl
+import fpa.ui.components.SwitchRow
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalUiSpacing
+import `fun`.fpa.R
+import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.patcher.SignConfig
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** Hook 核心选择卡片（LSPlant / LSPlant 无内联 / Pine）。 */
+@Composable
+internal fun HookCoreSection(
+    hookCore: Int,
+    onHookCoreChange: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    SettingsSectionCard(title = R.string.patch_hook_core, hint = R.string.patch_core_section_hint) {
+        SegmentedControl(
+            options = listOf(
+                context.getString(R.string.patch_hook_core_lsplant),
+                context.getString(R.string.patch_hook_core_lsplant_noinline),
+                context.getString(R.string.patch_hook_core_pine)
+            ),
+            selectedIndex = when (hookCore) {
+                PatchConfig.HOOK_CORE_PINE -> 2
+                PatchConfig.HOOK_CORE_LSPLANT_NOINLINE -> 1
+                else -> 0
+            },
+            onSelect = { index ->
+                onHookCoreChange(
+                    when (index) {
+                        2 -> PatchConfig.HOOK_CORE_PINE
+                        1 -> PatchConfig.HOOK_CORE_LSPLANT_NOINLINE
+                        else -> PatchConfig.HOOK_CORE_LSPLANT
+                    }
+                )
+            }
+        )
+    }
+}
+
+/** 过签方案卡片：引擎选择、引擎说明与档位选择。 */
+@Composable
+internal fun BypassSection(
+    engine: Int,
+    bypassType: Int,
+    onEngineChange: (Int) -> Unit,
+    onBypassTypeChange: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val levels = engineLevels(engine)
+    val levelLabels = levels.map { context.getString(it.second) }
+    val levelIndex = levels.indexOfFirst { it.first == bypassType }.let { if (it < 0) 0 else it }
+    SettingsSectionCard(title = R.string.patch_bypass_scheme, hint = R.string.patch_bypass_section_hint) {
+        Text(
+            text = context.getString(R.string.patch_bypass_engine),
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary
+        )
+        Spacer(Modifier.height(6.dp))
+        SegmentedControl(
+            options = listOf(
+                context.getString(R.string.patch_bypass_engine_fpa),
+                context.getString(R.string.patch_bypass_engine_npatch),
+                context.getString(R.string.patch_bypass_engine_xpatch),
+                context.getString(R.string.patch_bypass_engine_gotbinder)
+            ),
+            selectedIndex = when (engine) {
+                PatchConfig.BYPASS_ENGINE_NPATCH -> 1
+                PatchConfig.BYPASS_ENGINE_XPATCH -> 2
+                PatchConfig.BYPASS_ENGINE_GOTBINDER -> 3
+                else -> 0
+            },
+            onSelect = { index ->
+                val newEngine = when (index) {
+                    1 -> PatchConfig.BYPASS_ENGINE_NPATCH
+                    2 -> PatchConfig.BYPASS_ENGINE_XPATCH
+                    3 -> PatchConfig.BYPASS_ENGINE_GOTBINDER
+                    else -> PatchConfig.BYPASS_ENGINE_FPA
+                }
+                onEngineChange(newEngine)
+            }
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = context.getString(engineHintRes(engine)),
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = context.getString(R.string.patch_bypass_level),
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceVariantSummary
+        )
+        Spacer(Modifier.height(6.dp))
+        SegmentedControl(
+            options = levelLabels,
+            selectedIndex = levelIndex,
+            onSelect = { index ->
+                val picked = levels.getOrNull(index)?.first ?: return@SegmentedControl
+                onBypassTypeChange(picked)
+            }
+        )
+    }
+}
+
+/** 签名与打包卡片：重打包签名、预置官方 APK 与打包后版本号。 */
+@Composable
+internal fun SigningSection(
+    selectedSignName: String,
+    extraApkPath: String?,
+    versionCodeText: String,
+    versionCodeError: String?,
+    onVersionCodeChange: (String) -> Unit,
+    onPickSign: () -> Unit,
+    onPickPrebuilt: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    SettingsSectionCard(title = R.string.patch_signing_section, hint = R.string.patch_signing_section_hint) {
+        ValueRow(
+            label = context.getString(R.string.patch_signature_row_label),
+            value = if (selectedSignName.isEmpty()) context.getString(R.string.patch_signature_none_selected) else selectedSignName,
+            onClick = onPickSign
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.onSurfaceVariantSummary.copy(alpha = 0.12f))
+        )
+        ValueRow(
+            label = context.getString(R.string.patch_prebuilt_row_label),
+            value = if (extraApkPath.isNullOrEmpty()) {
+                context.getString(R.string.patch_status_unused)
+            } else {
+                context.getString(R.string.patch_status_used)
+            },
+            onClick = onPickPrebuilt
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.onSurfaceVariantSummary.copy(alpha = 0.12f))
+        )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text = context.getString(R.string.patch_change_version_code),
+                style = MiuixTheme.textStyles.body2,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.height(8.dp))
+            TextField(
+                value = versionCodeText,
+                onValueChange = onVersionCodeChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = context.getString(R.string.patch_version_row_label),
+                singleLine = true
+            )
+            val error = versionCodeError
+            if (error != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = error,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = colors.error
+                )
+            }
+        }
+    }
+}
+
+/** 高级选项：可展开的开关组（动态加载主进程、注入文件提供器）。 */
+@Composable
+internal fun AdvancedSection(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    useDynamicLoader: Boolean,
+    onUseDynamicLoaderChange: (Boolean) -> Unit,
+    injectFileProvider: Boolean,
+    onInjectFileProviderChange: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
+    Card(modifier = Modifier.fillMaxWidth(), onClick = onToggle) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = context.getString(R.string.patch_advanced_section),
+                style = MiuixTheme.textStyles.title4,
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (expanded) context.getString(R.string.common_collapse) else context.getString(R.string.common_expand),
+                style = MiuixTheme.textStyles.footnote2,
+                color = accent
+            )
+        }
+    }
+    if (expanded) {
+        Spacer(Modifier.height(6.dp))
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                SwitchRow(
+                    title = context.getString(R.string.patch_dynamic_load_main_process),
+                    summary = context.getString(R.string.patch_options_section_hint),
+                    checked = useDynamicLoader,
+                    onCheckedChange = onUseDynamicLoaderChange
+                )
+                SwitchRow(
+                    title = context.getString(R.string.patch_inject_file_provider),
+                    summary = context.getString(R.string.patch_inject_file_provider),
+                    checked = injectFileProvider,
+                    onCheckedChange = onInjectFileProviderChange
+                )
+            }
+        }
+    }
+}
+
+/** 补丁形态卡片：独立模式开关与内置模块入口。 */
+@Composable
+internal fun StandaloneSection(
+    standalone: Boolean,
+    onStandaloneChange: (Boolean) -> Unit,
+    embedSummary: String,
+    embeddedEmpty: Boolean,
+    onScanModules: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(
+                text = context.getString(R.string.patch_standalone_section),
+                style = MiuixTheme.textStyles.title4,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.height(10.dp))
+            SwitchRow(
+                title = context.getString(R.string.patch_standalone_title),
+                summary = context.getString(R.string.patch_standalone_hint),
+                checked = standalone,
+                onCheckedChange = onStandaloneChange
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onScanModules,
+                enabled = standalone,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = context.getString(R.string.patch_embed_modules_title),
+                    style = MiuixTheme.textStyles.button
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = context.getString(R.string.patch_embed_modules_hint),
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = embedSummary,
+                style = MiuixTheme.textStyles.body2,
+                color = if (embeddedEmpty) colors.onSurfaceVariantSummary else accent
+            )
+        }
+    }
+}
+
+/** 重打包签名选择浮层。 */
+@Composable
+internal fun SignPickerSheet(
+    signConfigs: List<SignConfig>,
+    signIndex: Int,
+    onPick: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
+    val spacing = LocalUiSpacing.current
+    FpaSheet(title = context.getString(R.string.patch_sign_picker_title), onClose = onClose) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.horizontal, vertical = 6.dp)
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    signConfigs.forEachIndexed { index, sign ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(index) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = sign.name ?: "",
+                                    style = MiuixTheme.textStyles.subtitle,
+                                    color = colors.onSurface
+                                )
+                                if (!sign.alias.isNullOrEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = context.getString(R.string.patch_sign_alias_format, sign.alias),
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = colors.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                            if (index == signIndex) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = context.getString(R.string.common_selected),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = accent
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 内置模块多选浮层。 */
+@Composable
+internal fun EmbedModulesSheet(
+    choices: List<ModuleChoice>,
+    initialPicked: Set<String>,
+    onConfirm: (Set<String>) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
+    val spacing = LocalUiSpacing.current
+    val picked = remember(choices) {
+        mutableStateListOf<String>().apply { addAll(initialPicked) }
+    }
+    FpaSheet(
+        title = context.getString(R.string.patch_embed_modules_pick_title),
+        onClose = onClose
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.horizontal, vertical = 6.dp)
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    choices.forEach { choice ->
+                        val pkg = choice.info.packageName
+                        val checked = picked.contains(pkg)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (checked) picked.remove(pkg) else picked.add(pkg)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = choice.label,
+                                    style = MiuixTheme.textStyles.subtitle,
+                                    color = colors.onSurface
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "$pkg · ${choice.version}",
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = colors.onSurfaceVariantSummary
+                                )
+                            }
+                            if (checked) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = context.getString(R.string.common_selected),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = accent
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { onConfirm(picked.toSet()) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = context.getString(R.string.dialog_ok), style = MiuixTheme.textStyles.button)
+            }
+        }
+    }
+}
+
+/** Patch 进度浮层：阶段列表 + 安装 / 导出 / 关闭操作。 */
+@Composable
+internal fun PatchProgressSheet(
+    title: String,
+    message: String,
+    stages: List<PatchStage>,
+    done: Boolean,
+    ok: Boolean,
+    onInstall: () -> Unit,
+    onCopyToDownload: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val spacing = LocalUiSpacing.current
+    FpaSheet(
+        title = title,
+        subtitle = message,
+        onClose = { if (done) onClose() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.horizontal, vertical = 6.dp)
+        ) {
+            stages.forEach { stage ->
+                StageCard(stage = stage)
+                Spacer(Modifier.height(spacing.listGap))
+            }
+            Spacer(Modifier.height(8.dp))
+            if (done && ok) {
+                Button(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = context.getString(R.string.patch_install),
+                        style = MiuixTheme.textStyles.button
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onCopyToDownload, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = context.getString(R.string.patch_copy_to_download),
+                        style = MiuixTheme.textStyles.button
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            TextButton(
+                text = when {
+                    done && ok -> context.getString(R.string.common_done)
+                    done -> context.getString(R.string.common_close)
+                    else -> context.getString(R.string.common_processing)
+                },
+                onClick = { if (done) onClose() },
+                enabled = done,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(
+                Modifier.height(
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp
+                )
+            )
+        }
+    }
+}

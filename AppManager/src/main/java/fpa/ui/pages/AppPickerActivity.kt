@@ -1,8 +1,6 @@
 package fpa.ui.pages
 
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,6 +28,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import fpa.ui.theme.LocalUiSpacing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import `fun`.fpa.R
 import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.provider.IAppInfoProvider
@@ -37,6 +37,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.res.stringResource
 
 private class PickAppRow(
     val app: IAppInfoProvider.AppInfo,
@@ -54,7 +55,7 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
     var query by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        Thread {
+        rows = withContext(Dispatchers.IO) {
             val list = ArrayList<PickAppRow>()
             try {
                 val provider = IAppInfoProvider.checkAndGetProvider(context)
@@ -69,11 +70,9 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
             } catch (t: Throwable) {
                 // 读取应用列表失败时展示空列表
             }
-            Handler(Looper.getMainLooper()).post {
-                rows = list
-                loading = false
-            }
-        }.start()
+            list
+        }
+        loading = false
     }
 
     val keyword = query.trim().lowercase()
@@ -86,14 +85,18 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
         }
     }
 
-    FpaPage(title = "选择应用", subtitle = "${filtered.size} 个应用", onBack = onBack) {
+    FpaPage(
+        title = stringResource(R.string.common_choose_app),
+        subtitle = stringResource(R.string.app_picker_subtitle_format, filtered.size),
+        onBack = onBack
+    ) {
         TextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.horizontal, vertical = 4.dp),
-            label = "搜索应用名或包名",
+            label = stringResource(R.string.search_app_hint),
             singleLine = true
         )
         if (loading) {
@@ -112,7 +115,7 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "没有匹配的应用",
+                    text = stringResource(R.string.empty_no_match),
                     style = MiuixTheme.textStyles.body2,
                     color = colors.onSurfaceVariantSummary
                 )

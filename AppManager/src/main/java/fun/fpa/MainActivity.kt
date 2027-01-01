@@ -30,11 +30,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.helper.ShizukuHelper
-import `fun`.fpa.log.LogViewerActivity
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.provider.IAppInfoProvider
-import `fun`.fpa.repo.RepoAct
 import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.scope.ModuleScopeProvider
 import `fun`.fpa.utils.DataUtils
@@ -49,7 +47,9 @@ import fpa.ui.MainUiState
 import fpa.ui.PatchedAppItem
 import fpa.ui.pages.AppPickerActivity
 import fpa.ui.pages.FpaLoadingOverlay
+import fpa.ui.pages.LogViewerActivity
 import fpa.ui.pages.ModuleScopeActivity
+import fpa.ui.pages.RepoAct
 import fpa.ui.pages.SignatureActivity
 import fpa.ui.pages.UserManagementActivity
 import fpa.ui.screens.DebugNoticeDialog
@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
                     toast(getString(R.string.user_manage_unavailable))
                 }
             },
-            openLogsHint = { toast("在「应用」页长按任意应用，即可查看运行日志或执行 DexOpt") },
+            openLogsHint = { toast(getString(R.string.main_logs_hint)) },
             onShizukuClick = { onShizukuStatusBadgeClick() },
             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
             openLink = { url -> openLink(url) },
@@ -183,8 +183,8 @@ class MainActivity : ComponentActivity() {
                     }
                     if (showDebugDialog) {
                         DebugNoticeDialog(
-                            title = "调试版本",
-                            message = "当前 FPA 使用内置调试签名，仅供测试使用，请勿用于正式发布。",
+                            title = getString(R.string.debug_build_title),
+                            message = getString(R.string.debug_build_message),
                             onDismiss = { showDebugDialog = false }
                         )
                     }
@@ -382,7 +382,7 @@ class MainActivity : ComponentActivity() {
                 FileUtils.delete(File(cachePath))
                 val selected = contentResolver.openInputStream(uri)
                 if (selected == null) {
-                    toast("无法读取所选文件")
+                    toast(getString(R.string.main_pick_file_failed))
                     return@selectFiles
                 }
                 selected.use { ins ->
@@ -393,7 +393,7 @@ class MainActivity : ComponentActivity() {
                 Patcher_PrePatch.doProcess(this, cachePath, null, false)
             } catch (e: Exception) {
                 Log.e("SystemFileSelector", Log.getStackTraceString(e))
-                toast("处理所选 APK 失败：${e.message}")
+                toast(getString(R.string.main_process_apk_failed_format, e.message))
             }
         }
     }
@@ -421,7 +421,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 } catch (e: Exception) {
-                    toast("无法打开链接：$url")
+                    toast(getString(R.string.main_open_link_failed_format, url))
                 }
             }
         }
@@ -548,6 +548,6 @@ class MainActivity : ComponentActivity() {
         PatchConfig.HOOK_CORE_LSPLANT -> "LSPlant"
         PatchConfig.HOOK_CORE_PINE -> "Pine"
         PatchConfig.HOOK_CORE_LSPLANT_NOINLINE -> "LSPlantNoInline"
-        else -> "未知"
+        else -> getString(R.string.common_unknown)
     }
 }

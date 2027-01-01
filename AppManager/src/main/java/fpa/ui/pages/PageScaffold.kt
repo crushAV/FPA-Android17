@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -38,16 +39,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.vibrancy
 import fpa.ui.theme.FpaTheme
+import fpa.ui.theme.GlassStyle
 import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalGlassStyle
 import fpa.ui.theme.LocalUiSpacing
 import fpa.ui.theme.ThemePreferences
 import fpa.ui.theme.UiSpacing
+import fpa.ui.theme.isDarkTheme
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -56,6 +67,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import androidx.compose.ui.res.stringResource
 import `fun`.fpa.R
 
 /** 二级页面的主题宿主：读取外观设置并注入 Miuix 主题、强调色与间距令牌。 */
@@ -71,7 +83,17 @@ fun FpaPageTheme(content: @Composable () -> Unit) {
                 UiSpacing(gap = gapDp.dp, horizontal = horizontalDp.dp, listGap = listGapDp.dp)
             }
         }
-        CompositionLocalProvider(LocalAccentColor provides accent, LocalUiSpacing provides spacing) {
+        val glassStyle = GlassStyle(
+            blurDp = settings.glass.blurDp.dp,
+            lensDp = settings.glass.lensDp.dp,
+            surfaceAlpha = settings.glass.surfaceAlpha,
+            isLight = !settings.isDarkTheme(isSystemInDarkTheme())
+        )
+        CompositionLocalProvider(
+            LocalAccentColor provides accent,
+            LocalUiSpacing provides spacing,
+            LocalGlassStyle provides glassStyle
+        ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 content()
                 FpaLoadingOverlay()
@@ -133,7 +155,7 @@ fun FpaLoadingOverlay() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "请稍候…",
+                    text = stringResource(R.string.common_please_wait),
                     style = MiuixTheme.textStyles.subtitle,
                     color = colors.onSurface
                 )
@@ -153,7 +175,13 @@ fun FpaLoadingOverlay() {
     }
 }
 
-/** 二级页统一骨架：顶部返回栏 + 内容区。 */
+/** 顶栏高度：内容层与玻璃顶栏共用，保证内容从顶栏下方开始。 */
+val PageTopBarHeight = 56.dp
+
+/**
+ * 二级页统一骨架：液态玻璃顶栏 + 内容区。
+ * 内容层铺在 [layerBackdrop] 里，顶栏用 [drawBackdrop] 对下层做模糊与提亮，与首页悬浮底栏同一套 Backdrop 效果。
+ */
 @Composable
 fun FpaPage(
     title: String,
@@ -163,36 +191,70 @@ fun FpaPage(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-    ) {
-        PageTopBar(title = title, subtitle = subtitle, onBack = onBack, actions = actions)
-        content()
+    val backdrop = rememberLayerBackdrop()
+    Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        ) {
+            Spacer(Modifier.height(PageTopBarHeight))
+            content()
+        }
+        PageTopBar(
+            title = title,
+            subtitle = subtitle,
+            onBack = onBack,
+            actions = actions,
+            backdrop = backdrop,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        )
     }
 }
 
-/** 顶部返回栏：返回箭头 + 标题/副标题 + 右侧动作。 */
+/** 顶部返回栏：返回箭头 + 标题/副标题 + 右侧动作；传入 [backdrop] 时以液态玻璃材质绘制。 */
 @Composable
 fun PageTopBar(
     title: String,
     subtitle: String? = null,
     onBack: () -> Unit,
-    actions: @Composable RowScope.() -> Unit = {}
+    actions: @Composable RowScope.() -> Unit = {},
+    backdrop: Backdrop? = null,
+    modifier: Modifier = Modifier
 ) {
     val colors = MiuixTheme.colorScheme
+    val glass = LocalGlassStyle.current
+    val barModifier = if (backdrop != null) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { RectangleShape },
+            effects = {
+                vibrancy()
+                blur(glass.blurDp.toPx())
+            },
+            onDrawSurface = {
+                val surface = if (glass.isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
+                drawRect(surface.copy(alpha = glass.surfaceAlpha))
+            }
+        )
+    } else {
+        Modifier.background(colors.background)
+    }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .height(PageTopBarHeight)
+            .then(barModifier)
+            .padding(start = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) {
             Icon(
                 painter = painterResource(R.drawable.icon_chevron_right),
-                contentDescription = "返回",
+                contentDescription = stringResource(R.string.common_back),
                 modifier = Modifier
                     .size(22.dp)
                     .rotate(180f),
@@ -225,7 +287,7 @@ fun PageTopBar(
     }
 }
 
-/** 全屏二级浮层（选择器、选择弹窗等），铺满当前页面并接管返回键。 */
+/** 全屏二级浮层（选择器、选择弹窗等），铺满当前页面并接管返回键；顶栏同样使用液态玻璃材质。 */
 @Composable
 fun FpaSheet(
     title: String,
@@ -235,19 +297,31 @@ fun FpaSheet(
 ) {
     BackHandler(onBack = onClose)
     val colors = MiuixTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-    ) {
-        PageTopBar(title = title, subtitle = subtitle, onBack = onClose)
-        content()
+    val backdrop = rememberLayerBackdrop()
+    Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(backdrop)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        ) {
+            Spacer(Modifier.height(PageTopBarHeight))
+            content()
+        }
+        PageTopBar(
+            title = title,
+            subtitle = subtitle,
+            onBack = onClose,
+            backdrop = backdrop,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        )
     }
 }
 
@@ -256,7 +330,7 @@ fun FpaSheet(
 fun FpaMessageDialog(
     title: String,
     message: String?,
-    confirmText: String = "知道了",
+    confirmText: String? = null,
     dismissText: String? = null,
     onConfirm: () -> Unit = {},
     onDismiss: () -> Unit
@@ -283,7 +357,7 @@ fun FpaMessageDialog(
                 if (dismissText != null) {
                     TextButton(text = dismissText, onClick = onDismiss)
                 }
-                TextButton(text = confirmText, onClick = onConfirm)
+                TextButton(text = confirmText ?: stringResource(R.string.common_got_it), onClick = onConfirm)
             }
         }
     }

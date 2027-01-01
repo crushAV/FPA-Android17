@@ -42,6 +42,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
+import androidx.compose.ui.res.stringResource
 
 @Composable
 fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit) {
@@ -53,8 +54,8 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
 
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
-            title = "外观",
-            subtitle = "主题、强调色与液态玻璃效果",
+            title = stringResource(R.string.tab_appearance),
+            subtitle = stringResource(R.string.appearance_subtitle),
             color = Color.Transparent,
             defaultWindowInsetsPadding = false
         )
@@ -70,7 +71,7 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                 ),
             verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
-            SectionHeader("预览")
+            SectionHeader(stringResource(R.string.appearance_section_preview))
             SettingsCard {
                 AppearancePreview(
                     settings = settings,
@@ -81,14 +82,14 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                 )
                 Text(
-                    text = "预览仅示意配色与底栏玻璃效果，实际显示以本机为准",
+                    text = stringResource(R.string.appearance_preview_note),
                     style = MiuixTheme.textStyles.footnote2,
                     color = colors.onSurfaceVariantSummary,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                 )
             }
 
-            SectionHeader("主题模式")
+            SectionHeader(stringResource(R.string.appearance_section_theme_mode))
             SettingsCard {
                 ThemeMode.entries.forEach { mode ->
                     ChoiceRow(
@@ -100,7 +101,7 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                 }
             }
 
-            SectionHeader("强调色")
+            SectionHeader(stringResource(R.string.appearance_section_accent))
             SettingsCard {
                 Row(
                     modifier = Modifier
@@ -118,17 +119,17 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                     }
                 }
                 SwitchRow(
-                    title = "动态配色（Monet）",
-                    summary = "以强调色为种子生成整套 Material 3 配色，随深浅色自动切换",
+                    title = stringResource(R.string.appearance_dynamic_color),
+                    summary = stringResource(R.string.appearance_dynamic_color_summary),
                     checked = settings.dynamicColor,
                     onCheckedChange = { onUpdate(settings.copy(dynamicColor = it)) }
                 )
             }
 
-            SectionHeader("液态玻璃底栏")
+            SectionHeader(stringResource(R.string.appearance_section_glass_bar))
             SettingsCard {
                 BasicComponent(
-                    title = "玻璃强度",
+                    title = stringResource(R.string.appearance_glass_intensity),
                     summary = settings.glass.summary
                 )
                 SegmentedControl(
@@ -142,17 +143,17 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                         .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                 )
                 SwitchRow(
-                    title = "显示标签文字",
-                    summary = "关闭后底栏只保留图标，占位更低",
+                    title = stringResource(R.string.appearance_show_tab_labels),
+                    summary = stringResource(R.string.appearance_show_tab_labels_summary),
                     checked = settings.showTabLabels,
                     onCheckedChange = { onUpdate(settings.copy(showTabLabels = it)) }
                 )
             }
 
-            SectionHeader("界面")
+            SectionHeader(stringResource(R.string.appearance_section_interface))
             SettingsCard {
                 BasicComponent(
-                    title = "界面密度",
+                    title = stringResource(R.string.appearance_density),
                     summary = settings.density.summary
                 )
                 SegmentedControl(
@@ -166,18 +167,18 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                         .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                 )
                 SwitchRow(
-                    title = "触感反馈",
-                    summary = "切换标签页时给出轻微振动",
+                    title = stringResource(R.string.appearance_haptics),
+                    summary = stringResource(R.string.appearance_haptics_summary),
                     checked = settings.haptics,
                     onCheckedChange = { onUpdate(settings.copy(haptics = it)) }
                 )
             }
 
-            SectionHeader("设计说明")
+            SectionHeader(stringResource(R.string.appearance_section_design_notes))
             SettingsCard {
                 BasicComponent(
                     title = "Miuix Compose",
-                    summary = "控件与排版来自 compose-miuix-ui，配色由 Miuix 主题体系生成",
+                    summary = stringResource(R.string.appearance_miuix_summary),
                     startAction = {
                         Icon(
                             painter = painterResource(R.drawable.ic_tab_appearance),
@@ -188,8 +189,8 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                     }
                 )
                 BasicComponent(
-                    title = "液态玻璃底栏",
-                    summary = "AndroidLiquidGlass 的 Backdrop 实时采样被覆盖的内容，做模糊、折射与高光",
+                    title = stringResource(R.string.appearance_section_glass_bar),
+                    summary = stringResource(R.string.appearance_glass_summary),
                     startAction = {
                         Icon(
                             painter = painterResource(R.drawable.ic_tab_tools),
@@ -207,7 +208,7 @@ fun AppearanceScreen(settings: ThemeSettings, onUpdate: (ThemeSettings) -> Unit)
                 horizontalArrangement = Arrangement.Center
             ) {
                 TextButton(
-                    text = "恢复默认外观",
+                    text = stringResource(R.string.appearance_reset),
                     onClick = { onUpdate(ThemeSettings()) }
                 )
             }

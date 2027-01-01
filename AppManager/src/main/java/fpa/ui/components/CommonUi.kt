@@ -32,6 +32,7 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
+import androidx.compose.ui.res.stringResource
 
 /** 分组小标题，统一左侧缩进与配色。 */
 @Composable
@@ -70,7 +71,7 @@ fun ChoiceRow(
             {
                 Icon(
                     painter = painterResource(R.drawable.ic_check),
-                    contentDescription = "已选择",
+                    contentDescription = stringResource(R.string.common_selected),
                     modifier = Modifier.size(20.dp),
                     tint = LocalAccentColor.current
                 )
@@ -257,7 +258,12 @@ fun AppearancePreview(settings: ThemeSettings, accent: Color, isDark: Boolean, m
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                listOf("应用", "工具", "外观", "关于").forEachIndexed { index, label ->
+                listOf(
+                    stringResource(R.string.tab_apps),
+                    stringResource(R.string.tab_tools),
+                    stringResource(R.string.tab_appearance),
+                    stringResource(R.string.tab_about)
+                ).forEachIndexed { index, label ->
                     Text(
                         text = label,
                         style = MiuixTheme.textStyles.footnote2,

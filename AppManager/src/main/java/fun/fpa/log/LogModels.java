@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * 负责LogModels相关逻辑。
  */
-final class LogModels {
+public final class LogModels {
     /**
      * 初始化LogModels实例。
      */
@@ -15,10 +15,10 @@ final class LogModels {
     /**
      * 负责LogSourceItem相关逻辑。
      */
-    static final class LogSourceItem {
-        final String id;
-        final String displayName;
-        final boolean framework;
+    public static final class LogSourceItem {
+        public final String id;
+        public final String displayName;
+        public final boolean framework;
 
         /**
          * 初始化LogSourceItem实例。
@@ -33,11 +33,11 @@ final class LogModels {
     /**
      * 负责LogEntryItem相关逻辑。
      */
-    static final class LogEntryItem {
-        final long stableId;
-        final String timestamp;
-        final String content;
-        boolean expanded;
+    public static final class LogEntryItem {
+        public final long stableId;
+        public final String timestamp;
+        public final String content;
+        public boolean expanded;
 
         /**
          * 初始化LogEntryItem实例。
@@ -51,7 +51,7 @@ final class LogModels {
         /**
          * 获取PreviewText相关信息。
          */
-        String getPreviewText() {
+        public String getPreviewText() {
             if (content == null) {
                 return "";
             }

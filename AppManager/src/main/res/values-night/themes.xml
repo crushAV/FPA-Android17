@@ -39,7 +39,5 @@
         <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.FPA.Small</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.FPA.Medium</item>
         <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.FPA.Large</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.FPA.MaterialAlertDialog</item>
-        <item name="floatingActionButtonStyle">@style/Widget.FPA.FloatingActionButton</item>
     </style>
 </resources>

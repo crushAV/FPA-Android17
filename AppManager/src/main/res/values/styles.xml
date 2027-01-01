@@ -14,13 +14,4 @@
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">28dp</item>
     </style>
-
-    <style name="Widget.FPA.FloatingActionButton" parent="Widget.MaterialComponents.FloatingActionButton">
-        <item name="backgroundTint">@color/fpa_primary_container</item>
-        <item name="tint">@color/fpa_on_primary_container</item>
-    </style>
-
-    <style name="ThemeOverlay.FPA.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.FPA.Medium</item>
-    </style>
 </resources>

@@ -126,7 +126,7 @@ fun UserManageScreen(
         Async.runLoading(context) { operator ->
             operator.setText(context.getString(R.string.user_manage_installing_format, formatUserLabel(user)))
             val result: RemoteInstallResult? =
-                UserManagementActivity.requireRemoteService()
+                UserManagementActivity.requireRemoteService(context)
                     .installExistingPackageAsUser(item.packageName, user.id)
             Async.runOnUi {
                 val msg = if (result == null) {
@@ -336,7 +336,7 @@ private fun UserManageCard(item: ManagedAppItem, formatUser: (RemoteUserInfo?) -
 }
 
 private fun loadManagedApps(context: Context, itemType: Int): List<ManagedAppItem> {
-    val remote = UserManagementActivity.requireRemoteService()
+    val remote = UserManagementActivity.requireRemoteService(context)
     val rawUsers = remote.getUsers() ?: emptyList()
     val users = rawUsers.sortedBy { it.id }
 
@@ -482,8 +482,8 @@ class UserManagementActivity : ComponentActivity() {
         }
 
         @JvmStatic
-        fun requireRemoteService(): IRemoteService {
-            return getRemoteService() ?: throw IllegalStateException("Shizuku 服务不可用")
+        fun requireRemoteService(context: Context): IRemoteService {
+            return getRemoteService() ?: throw IllegalStateException(context.getString(R.string.user_manage_service_unavailable))
         }
     }
 }

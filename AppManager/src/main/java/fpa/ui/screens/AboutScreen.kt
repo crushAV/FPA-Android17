@@ -47,6 +47,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import `fun`.fpa.BuildConfig
 import `fun`.fpa.R
+import androidx.compose.ui.res.stringResource
 
 private data class LicenseEntry(val name: String, val license: String, val url: String)
 
@@ -72,7 +73,7 @@ private val openSourceLicenses = listOf(
 private data class AuthorEntry(
     val name: String,
     val initial: String,
-    val role: String,
+    val role: Int,
     val detail: String? = null,
     val url: String? = null,
     val qq: String? = null
@@ -82,21 +83,21 @@ private val authors = listOf(
     AuthorEntry(
         name = "wxichen",
         initial = "W",
-        role = "上游作者 · FPA-Android17",
+        role = R.string.about_role_upstream,
         detail = "github.com/wxichen/FPA-Android17",
         url = "https://github.com/wxichen/FPA-Android17"
     ),
     AuthorEntry(
         name = "crushAV",
         initial = "C",
-        role = "Android 17 分支维护",
+        role = R.string.about_role_maintainer,
         detail = "github.com/crushAV",
         url = "https://github.com/crushAV"
     ),
     AuthorEntry(
         name = "𝓕𝓵𝓾𝓽𝓽𝓮𝓻",
         initial = "𝓕",
-        role = "作者 · 界面与引擎",
+        role = R.string.about_role_author,
         detail = "QQ 180132763",
         qq = "180132763"
     )
@@ -112,7 +113,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
 
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
-            title = "关于",
+            title = stringResource(R.string.tab_about),
             subtitle = "FPA · Android 17",
             color = Color.Transparent,
             defaultWindowInsetsPadding = false
@@ -143,7 +144,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                text = stringResource(R.string.about_version_format, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = colors.onSurfaceVariantSummary
                             )
@@ -151,20 +152,20 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FeatureChip("免 Root", accent = accent)
+                        FeatureChip(stringResource(R.string.about_chip_no_root), accent = accent)
                         FeatureChip("Android 17", accent = accent)
                         FeatureChip("Liquid Glass", accent = accent)
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "插桩式 Xposed 框架：把框架直接编进目标 APK，无需 root 与 LSPosed 环境，安装即用。四套过签引擎（FPA · NPatch · XPatch · GOTBinder）任选其一，LSPlant 与 Pine 双内核按需切换。",
+                        text = stringResource(R.string.about_description),
                         style = MiuixTheme.textStyles.body2,
                         color = colors.onSurfaceVariantSummary
                     )
                 }
             }
 
-            SectionTitle("作者")
+            SectionTitle(stringResource(R.string.about_section_authors))
             Card(modifier = Modifier.fillMaxWidth()) {
                 authors.forEach { author ->
                     val qq = author.qq
@@ -181,10 +182,10 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                 }
             }
 
-            SectionTitle("官方社区")
+            SectionTitle(stringResource(R.string.about_section_community))
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "加入官方频道",
+                    title = stringResource(R.string.about_join_channel),
                     summary = "Telegram · @QToolCI",
                     startAction = {
                         Icon(
@@ -197,8 +198,8 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     onClick = { actions.openLink("https://t.me/QToolCI") }
                 )
                 BasicComponent(
-                    title = "加入 QQ 群",
-                    summary = "群号 766234575",
+                    title = stringResource(R.string.about_join_qq_group),
+                    summary = stringResource(R.string.about_qq_group_number),
                     startAction = {
                         Icon(
                             painter = painterResource(R.drawable.ic_person),
@@ -211,10 +212,10 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                 )
             }
 
-            SectionTitle("开放源代码")
+            SectionTitle(stringResource(R.string.about_section_open_source))
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "开源许可公告",
+                    title = stringResource(R.string.about_licenses_entry),
                     summary = "Miuix · Backdrop (Android Liquid Glass) · Shapes",
                     startAction = {
                         Icon(
@@ -228,19 +229,19 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                 )
             }
             Text(
-                text = "界面使用 Miuix Compose 构建，悬浮底栏基于 AndroidLiquidGlass 的 Backdrop 实时模糊与折射效果。",
+                text = stringResource(R.string.about_ui_note),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
 
-            SectionTitle("构建信息")
+            SectionTitle(stringResource(R.string.about_section_build))
             Card(modifier = Modifier.fillMaxWidth()) {
-                InfoRow(label = "版本名称", value = BuildConfig.VERSION_NAME)
-                InfoRow(label = "版本号", value = BuildConfig.VERSION_CODE.toString())
-                InfoRow(label = "构建标识", value = BuildConfig.BUILD_NONCE)
-                InfoRow(label = "目标平台", value = "Android 17 (API 37)")
-                InfoRow(label = "界面框架", value = "Miuix Compose + Liquid Glass")
+                InfoRow(label = stringResource(R.string.about_build_version_name), value = BuildConfig.VERSION_NAME)
+                InfoRow(label = stringResource(R.string.about_build_version_code), value = BuildConfig.VERSION_CODE.toString())
+                InfoRow(label = stringResource(R.string.about_build_nonce), value = BuildConfig.BUILD_NONCE)
+                InfoRow(label = stringResource(R.string.about_build_target), value = "Android 17 (API 37)")
+                InfoRow(label = stringResource(R.string.about_build_ui_stack), value = "Miuix Compose + Liquid Glass")
             }
         }
     }
@@ -248,7 +249,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
     if (showLicenses) {
         WindowDialog(
             show = true,
-            title = "公告",
+            title = stringResource(R.string.about_licenses_dialog_title),
             onDismissRequest = { showLicenses = false }
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -262,7 +263,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(
-                        text = "我知道了",
+                        text = stringResource(R.string.common_got_it),
                         onClick = { showLicenses = false }
                     )
                 }
@@ -323,7 +324,7 @@ private fun AuthorRow(author: AuthorEntry, accent: Color, onClick: (() -> Unit)?
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = author.role,
+                text = stringResource(author.role),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary
             )
@@ -342,6 +343,7 @@ private fun AuthorRow(author: AuthorEntry, accent: Color, onClick: (() -> Unit)?
 @Composable
 private fun LicenseRow(entry: LicenseEntry, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -355,15 +357,15 @@ private fun LicenseRow(entry: LicenseEntry, onClick: () -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "•  协议：${entry.license}",
+            text = stringResource(R.string.about_license_line_format, entry.license),
             style = MiuixTheme.textStyles.body2,
             color = colors.onSurface
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "•  来源：${entry.url}",
+            text = stringResource(R.string.about_source_line_format, entry.url),
             style = MiuixTheme.textStyles.body2,
-            color = colors.primary,
+            color = accent,
             textDecoration = TextDecoration.Underline
         )
     }

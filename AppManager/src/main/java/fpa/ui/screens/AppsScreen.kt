@@ -54,10 +54,12 @@ import `fun`.fpa.R
 import fpa.ui.MainActions
 import fpa.ui.MainUiState
 import fpa.ui.PatchedAppItem
+import androidx.compose.ui.res.stringResource
 
 @Composable
 fun AppsScreen(state: MainUiState, actions: MainActions) {
     val spacing = LocalUiSpacing.current
+    val accent = LocalAccentColor.current
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var opsTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
 
@@ -75,14 +77,14 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
             title = "FPA",
-            subtitle = "v${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE} · ${state.apps.size} 个应用",
+            subtitle = stringResource(R.string.apps_subtitle_format, BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE, state.apps.size),
             color = Color.Transparent,
             defaultWindowInsetsPadding = false,
             actions = {
                 IconButton(onClick = actions.refresh) {
                     Icon(
                         painter = painterResource(R.drawable.ic_refresh),
-                        contentDescription = "刷新",
+                        contentDescription = stringResource(R.string.common_refresh),
                         modifier = Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -90,7 +92,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                 IconButton(onClick = { showAddDialog = true }) {
                     Icon(
                         painter = painterResource(R.drawable.icon_add),
-                        contentDescription = "添加应用",
+                        contentDescription = stringResource(R.string.apps_add),
                         modifier = Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -110,7 +112,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            label = "搜索应用名或包名",
+            label = stringResource(R.string.search_app_hint),
             singleLine = true,
             leadingIcon = {
                 Icon(
@@ -127,9 +129,9 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
                         Text(
-                            text = "清除",
+                            text = stringResource(R.string.common_clear),
                             style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.primary
+                            color = accent
                         )
                     }
                 }
@@ -184,20 +186,20 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
     if (showAddDialog) {
         WindowDialog(
             show = true,
-            title = "添加应用",
-            summary = "选择要注入模块的目标应用",
+            title = stringResource(R.string.apps_add),
+            summary = stringResource(R.string.apps_add_dialog_summary),
             onDismissRequest = { showAddDialog = false }
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "从已安装应用选择",
-                    summary = "读取本机已安装的应用并直接 Patch",
+                    title = stringResource(R.string.apps_add_from_installed),
+                    summary = stringResource(R.string.apps_add_from_installed_summary),
                     startAction = {
                         Icon(
                             painter = painterResource(R.drawable.ic_tab_apps),
                             contentDescription = null,
                             modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = MiuixTheme.colorScheme.primary
+                            tint = accent
                         )
                     },
                     onClick = {
@@ -206,14 +208,14 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                     }
                 )
                 BasicComponent(
-                    title = "选择 APK 文件",
-                    summary = "从存储中选择一个 APK 进行离线 Patch",
+                    title = stringResource(R.string.apps_add_pick_apk),
+                    summary = stringResource(R.string.apps_add_pick_apk_summary),
                     startAction = {
                         Icon(
                             painter = painterResource(R.drawable.ic_folder),
                             contentDescription = null,
                             modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = MiuixTheme.colorScheme.primary
+                            tint = accent
                         )
                     },
                     onClick = {
@@ -235,24 +237,24 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "DexOpt 优化",
-                    summary = "需要 Shizuku 权限，可改善补丁应用的首次启动速度",
+                    title = stringResource(R.string.apps_op_dexopt),
+                    summary = stringResource(R.string.apps_op_dexopt_summary),
                     onClick = {
                         opsTarget = null
                         actions.dexOpt(target)
                     }
                 )
                 BasicComponent(
-                    title = "查看运行日志",
-                    summary = "查看补丁进程与模块加载日志",
+                    title = stringResource(R.string.apps_op_view_log),
+                    summary = stringResource(R.string.apps_op_view_log_summary),
                     onClick = {
                         opsTarget = null
                         actions.viewLog(target)
                     }
                 )
                 BasicComponent(
-                    title = "重新 Patch",
-                    summary = "保留模块作用域，重新生成补丁 APK",
+                    title = stringResource(R.string.apps_op_repatch),
+                    summary = stringResource(R.string.apps_op_repatch_summary),
                     onClick = {
                         opsTarget = null
                         actions.rePatch(target)
@@ -266,15 +268,16 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
 @Composable
 private fun ShizukuStatusBar(state: MainUiState, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
     val connected = state.shizukuEnabled && state.shizukuGranted && state.shizukuConnected
     val text = when {
-        !state.shizukuEnabled -> "Shizuku 未安装或未启用"
-        !state.shizukuGranted -> "Shizuku 未授权 · 点击授权"
-        state.shizukuConnected -> "Shizuku 已连接"
-        else -> "Shizuku 已授权 · 正在连接"
+        !state.shizukuEnabled -> stringResource(R.string.shizuku_status_not_installed)
+        !state.shizukuGranted -> stringResource(R.string.shizuku_status_unauthorized)
+        state.shizukuConnected -> stringResource(R.string.shizuku_status_connected)
+        else -> stringResource(R.string.shizuku_status_connecting)
     }
-    val bg = if (connected) colors.primary.copy(alpha = 0.12f) else colors.secondaryContainer
-    val fg = if (connected) colors.primary else colors.onSecondaryContainer
+    val bg = if (connected) accent.copy(alpha = 0.12f) else colors.secondaryContainer
+    val fg = if (connected) accent else colors.onSecondaryContainer
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -326,12 +329,12 @@ private fun AllFilesBanner(onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "尚未授予所有文件访问权限",
+                text = stringResource(R.string.apps_all_files_banner_title),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onTertiaryContainer
             )
             Text(
-                text = "点击前往授权，以便同步模块作用域与读取已 Patch 的应用",
+                text = stringResource(R.string.apps_all_files_banner_summary),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onTertiaryContainer.copy(alpha = 0.8f)
             )
@@ -342,6 +345,7 @@ private fun AllFilesBanner(onClick: () -> Unit) {
 @Composable
 private fun AppCard(item: PatchedAppItem, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
@@ -390,8 +394,8 @@ private fun AppCard(item: PatchedAppItem, onClick: () -> Unit, onLongClick: () -
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Tag(text = item.coreLabel, background = colors.primary, alpha = 0.12f)
-                    Tag(text = "补丁 ${item.patchVersionCode}", background = colors.tertiaryContainer, alpha = 1f, textColor = colors.onTertiaryContainer)
+                    Tag(text = item.coreLabel, background = accent, alpha = 0.12f)
+                    Tag(text = stringResource(R.string.apps_patch_tag_format, item.patchVersionCode), background = colors.tertiaryContainer, alpha = 1f, textColor = colors.onTertiaryContainer)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -432,6 +436,7 @@ private fun Tag(text: String, background: Color, alpha: Float, textColor: Color 
 @Composable
 private fun EmptyApps(isSearch: Boolean, loading: Boolean, onAddClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(horizontal = 32.dp)
@@ -440,22 +445,22 @@ private fun EmptyApps(isSearch: Boolean, loading: Boolean, onAddClick: () -> Uni
             modifier = Modifier
                 .size(72.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(colors.primary.copy(alpha = 0.1f)),
+                .background(accent.copy(alpha = 0.1f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_tab_apps),
                 contentDescription = null,
                 modifier = Modifier.size(36.dp),
-                tint = colors.primary
+                tint = accent
             )
         }
         Spacer(Modifier.height(16.dp))
         Text(
             text = when {
-                isSearch -> "没有匹配的应用"
-                loading -> "正在扫描已安装应用…"
-                else -> "还没有 Patch 过的应用"
+                isSearch -> stringResource(R.string.empty_no_match)
+                loading -> stringResource(R.string.apps_empty_loading_title)
+                else -> stringResource(R.string.apps_empty_title)
             },
             style = MiuixTheme.textStyles.title4,
             color = colors.onBackground
@@ -463,9 +468,9 @@ private fun EmptyApps(isSearch: Boolean, loading: Boolean, onAddClick: () -> Uni
         Spacer(Modifier.height(6.dp))
         Text(
             text = when {
-                isSearch -> "试试更换关键词，或清空搜索条件"
-                loading -> "首次扫描需要一点时间，请稍候"
-                else -> "点击「添加应用」，选择要注入模块的 APK 或本机应用"
+                isSearch -> stringResource(R.string.apps_empty_search_summary)
+                loading -> stringResource(R.string.apps_empty_loading_summary)
+                else -> stringResource(R.string.apps_empty_summary)
             },
             style = MiuixTheme.textStyles.body2,
             color = colors.onSurfaceVariantSummary
@@ -473,7 +478,7 @@ private fun EmptyApps(isSearch: Boolean, loading: Boolean, onAddClick: () -> Uni
         if (!isSearch && !loading) {
             Spacer(Modifier.height(18.dp))
             Button(onClick = onAddClick) {
-                Text(text = "添加应用", style = MiuixTheme.textStyles.button)
+                Text(text = stringResource(R.string.apps_add), style = MiuixTheme.textStyles.button)
             }
         }
     }

@@ -1,4 +1,4 @@
-package `fun`.fpa.log
+package fpa.ui.pages
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -44,14 +44,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import fpa.ui.pages.FpaActionListDialog
-import fpa.ui.pages.FpaMessageDialog
-import fpa.ui.pages.FpaPage
-import fpa.ui.pages.FpaPageTheme
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import kotlinx.coroutines.flow.collect
 import `fun`.fpa.R
+import `fun`.fpa.log.LogModels
+import `fun`.fpa.log.LogRepository
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -287,7 +285,7 @@ private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(text = context.getString(R.string.log_viewer_copy_all), onClick = { state.copyAll() })
-                TextButton(text = "导出 / 分享", onClick = { state.shareAll() })
+                TextButton(text = context.getString(R.string.log_viewer_export_share), onClick = { state.shareAll() })
                 TextButton(text = context.getString(R.string.log_viewer_clear), onClick = { state.requestClear() })
             }
             val sourceLabel = state.currentSource?.displayName
@@ -361,7 +359,7 @@ private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
                 title = context.getString(R.string.log_viewer_clear_confirm_title),
                 message = context.getString(R.string.log_viewer_clear_confirm_message, sourceName),
                 confirmText = context.getString(R.string.log_viewer_clear),
-                dismissText = "取消",
+                dismissText = context.getString(R.string.dialog_cancel),
                 onConfirm = {
                     state.showClearConfirm = false
                     state.clearLogs()
@@ -375,7 +373,7 @@ private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
                 title = context.getString(R.string.dialog_hint_title),
                 message = context.getString(R.string.main_all_files_access_message),
                 confirmText = context.getString(R.string.main_open_settings),
-                dismissText = "取消",
+                dismissText = context.getString(R.string.dialog_cancel),
                 onConfirm = {
                     state.showAllFilesPrompt = false
                     state.openAllFilesSettings()

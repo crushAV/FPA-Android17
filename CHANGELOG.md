@@ -2,6 +2,42 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.3.1] - 2027-01-01
+
+细节打磨版本：补齐 5.3 留下的旧问题，不改界面结构。
+
+### 强调色一致性
+
+- 修复未开启动态配色时仍写死 Miuix 默认主色的问题：`AppsScreen` 的「清除」按钮与图标、`ToolsScreen` 的功能图标、`AboutScreen` 的链接文字统一改用 `LocalAccentColor`，跟随「外观 → 强调色」变化
+- `PatchConfigScreen` 的三处错误提示（版本号校验错误、失败阶段标题、失败状态 ✕）由主题主色改为语义化的 `colors.error`
+
+### 文案国际化
+
+- 抽取约 230 处散落在 Compose 代码里的硬编码中文到 `strings.xml`，并补齐 `values-en` 英文翻译（此前英文包里缺失的 `patch_signature_missing_*` 四条也已补上），切换系统语言即可完整显示英文界面
+- `UiSettings` 的枚举（主题模式、强调色、玻璃强度、界面密度）不再保存中文文案，改为保存文案资源 id，`label` / `summary` 通过 `@Composable` getter 读取
+
+### 结构整理
+
+- 拆分 1200 余行的 `PatchConfigScreen.kt`：`PatchConfigModels.kt`（阶段 / 模块数据与引擎档位等纯函数）、`PatchConfigActions.kt`（安装 / 卸载 / 导出等非 UI 操作）、`PatchConfigComponents.kt`（分组卡片、`ValueRow`、`StageCard`）、`PatchConfigSections.kt`（Hook 核心 / 过签方案 / 签名与打包 / 高级选项 / 补丁形态，以及签名、内置模块、进度三个浮层），主文件只保留状态与流程编排
+- 7 处「`Thread {}` + `Handler(Looper.getMainLooper()).post`」全部改为协程：页面加载改用 `LaunchedEffect` + `withContext(Dispatchers.IO)`，Patch 执行改用 `rememberCoroutineScope` 并在主调度器上更新进度与阶段状态（`AppPicker`、`ModuleScope`、`PatchConfig`、`RepoDetail`、`RepoList`）
+- 四个宿主 Activity 归位到 `fpa.ui.pages`：`LogViewerActivity`、`RepoAct`、`RepoItemAct`、`AppPatchConfigActivity`；`AndroidManifest`、`MainActivity` 与 `Patcher_PrePatch` 的引用同步更新
+
+### 二级页玻璃顶栏
+
+- `PageTopBar` 接入 Backdrop：内容层铺在 `layerBackdrop` 里，顶栏用 `drawBackdrop` 做 `vibrancy` + `blur` 并叠一层跟随深浅色的半透明表面，模糊与表面不透明度跟随「玻璃强度」设置，与首页悬浮液态玻璃底栏同一套效果
+- 新增 `LocalGlassStyle`（模糊半径 / 折射半径 / 表面不透明度 / 深浅色），由 `FpaPageTheme` 注入；`FpaPage` 与全屏浮层 `FpaSheet` 共用同一顶栏高度 `PageTopBarHeight`
+
+### 资源与依赖清理
+
+- 删除无引用的资源：3 个 `string-array`、2 个 `plurals`，以及 `styles.xml` 中不再使用的 `Widget.FPA.FloatingActionButton`、`ThemeOverlay.FPA.MaterialAlertDialog`（主题里的 `floatingActionButtonStyle` / `materialAlertDialogTheme` 一并移除）
+- 移除 `AppManager` 不再使用的 `viewBinding`、`appcompat` 与 `RadioGridLayout` 依赖
+
+### 仓库与 CI
+
+- 升级 GitHub Actions：`actions/checkout@v7`、`actions/setup-java@v6`、`actions/cache@v6`、`actions/upload-artifact@v7`，消除 Node.js 20 弃用告警
+- 清理历史构建产物：删除 Release 之外残留的 Actions artifacts 与本地旧版 APK
+- 版本号 5.3.1（versionCode 56）
+
 ## [5.3] - 2027-01-01
 
 ### 界面架构

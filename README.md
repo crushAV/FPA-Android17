@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.3**（versionCode 55）：在 5.2.1 之上把外观从「两档主题」升级为可配置的外观体系——强调色、玻璃强度、界面密度、底栏标签、触感反馈都可调，并抽出了统一的组件层；同一套 Miuix Compose 架构已铺到**全部二级页面**（仓库、Patch 配置、签名管理、应用选择、模块作用域、多用户管理、日志查看），不再有旧版 XML/Material 页面。
+当前版本 **5.3.1**（versionCode 56）：在 5.3 的外观体系与全局 Compose 架构之上做细节打磨——强调色全局一致、约 230 处硬编码中文抽成中英文资源、二级页统一换上跟随「玻璃强度」的液态玻璃顶栏；同时完成结构整理（拆分 `PatchConfigScreen`、`Thread + Handler` 全部协程化、宿主 Activity 归位 `fpa.ui.pages`）、无用资源与依赖清理以及 GitHub Actions 升级。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

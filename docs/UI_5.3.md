@@ -124,3 +124,16 @@ fun LiquidBottomBar(
 
 - 上游作者：`wxichen` → <https://github.com/wxichen/FPA-Android17>
 - `AuthorEntry` 新增 `qq` 字段：𝓕𝓵𝓾𝓽𝓽𝓮𝓻 条目改为 `qq = "180132763"`，走 `MainActions.openQq` → `MainActivity.openQqNumber(qq)`：依次尝试 `mqqapi://card/show_pslcard?...&uin=<qq>&card_type=person`、`mqqwpa://im/chat?...&uin=<qq>`、`https://wpa.qq.com/msgrd?v=3&uin=<qq>`，不再被 `openLink` 里的 `qq.com → openQqGroup()` 误判成群链接
+
+## 6. 5.3.1 补充
+
+- **二级页玻璃顶栏**：`PageScaffold.kt` 新增 `val PageTopBarHeight = 56.dp`；`FpaPage` / `FpaSheet` 的内容层挂 `Modifier.layerBackdrop(backdrop)`，`PageTopBar` 用 `Modifier.drawBackdrop(shape = { RectangleShape }, effects = { vibrancy(); blur(glass.blurDp.toPx()) }, onDrawSurface = { drawRect(surface.copy(alpha = glass.surfaceAlpha)) })` 绘制，效果与首页 `LiquidBottomBar` 同源。`LocalGlassStyle`（`fpa/ui/theme/UiSettings.kt`）由 `FpaPageTheme` 按当前 `GlassIntensity` 与深浅色注入
+- **文案国际化**：所有 Compose 页面的中文文案都改为 `stringResource(R.string.xxx)`（少数非 Composable 上下文用 `context.getString`），`values/strings.xml` 与 `values-en/strings.xml` 键一一对应；`UiSettings` 的 `ThemeMode` / `AccentPreset` / `GlassIntensity` / `DensityLevel` 只保存 `labelRes` / `summaryRes`，`label` / `summary` 是 `@Composable get()`，不能在非 Composable 代码里读取
+- **Patch 配置页拆分**（原 `PatchConfigScreen.kt` 1200+ 行）：
+    - `PatchConfigModels.kt`：`PatchStage`、`ModuleChoice`、`clampSignIndex`、`hookCoreLabelRes` / `engineNameRes` / `engineHintRes` / `engineLevels`、`extractProgressMessage`
+    - `PatchConfigActions.kt`：`removePatchCache`、`doInstall`、`doUninstall`、`copyPatchToDownload`
+    - `PatchConfigComponents.kt`：`SettingsSectionCard`、`ValueRow`、`StageCard`
+    - `PatchConfigSections.kt`：`HookCoreSection`、`BypassSection`、`SigningSection`、`AdvancedSection`、`StandaloneSection`、`SignPickerSheet`、`EmbedModulesSheet`、`PatchProgressSheet`
+    - `PatchConfigScreen.kt`：只保留状态、`runPatch` / `beginPatch` 流程与弹窗编排
+- **协程化**：`AppPickerActivity`、`ModuleScopeScreen`、`PatchConfigScreen`、`RepoDetailScreen`、`RepoListScreen` 里 7 处 `Thread {}` + `Handler(Looper.getMainLooper()).post` 改为 `LaunchedEffect` / `rememberCoroutineScope` + `withContext(Dispatchers.IO)`，回调经 `Dispatchers.Main.immediate` 回到主线程
+- **Activity 归位**：`LogViewerActivity`、`RepoAct`、`RepoItemAct`、`AppPatchConfigActivity` 移入 `fpa.ui.pages` 包（`AndroidManifest` 中改为全限定名 `fpa.ui.pages.*`），`Patcher_PrePatch` 增加 `import fpa.ui.pages.AppPatchConfigActivity`

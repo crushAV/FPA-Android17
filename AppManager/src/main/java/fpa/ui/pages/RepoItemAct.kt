@@ -1,4 +1,4 @@
-package `fun`.fpa.repo
+package fpa.ui.pages
 
 import android.app.Activity
 import android.content.Context
@@ -7,8 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import fpa.ui.pages.FpaPageTheme
-import fpa.ui.pages.RepoDetailScreen
+import `fun`.fpa.repo.RepoData
 
 /** 仓库详情页宿主（Compose 重写，替代原来的 XML 版 RepoItemAct）。 */
 class RepoItemAct : ComponentActivity() {

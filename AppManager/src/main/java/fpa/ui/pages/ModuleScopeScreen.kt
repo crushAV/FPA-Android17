@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,6 +46,8 @@ import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.scope.ModuleScopeProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Switch
@@ -67,6 +67,12 @@ private class ScopeRow(
     var useApiLevel by mutableStateOf(useApiLevel)
 }
 
+private class ScopeLoadResult(
+    val appLabel: String,
+    val scope: ModuleScopeProvider.AppScopeInfo?,
+    val rows: List<ScopeRow>?
+)
+
 /** 模块作用域页（原来的 ModuleScopeDialog）：为某个应用勾选模块作用域、选择模块 API 版本。 */
 @Composable
 fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
@@ -82,18 +88,20 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
     var apiTarget by remember { mutableStateOf<ScopeRow?>(null) }
 
     LaunchedEffect(targetApp) {
-        Thread {
+        val loaded = withContext(Dispatchers.IO) {
             var appLabel = targetApp
+            var scope: ModuleScopeProvider.AppScopeInfo? = null
+            var result: List<ScopeRow>? = null
             try {
                 val provider = IAppInfoProvider.checkAndGetProvider(context)
                 appLabel = provider.queryAppInfoByPackageName(targetApp)?.name ?: targetApp
-                val scope = ModuleScopeProvider.getAppScopeInfo(targetApp)
+                val scopeInfoLoaded = ModuleScopeProvider.getAppScopeInfo(targetApp)
                 val info = provider.queryAllAppInfo()
                 val existingPkgs = HashSet<String>()
                 for (app in info) existingPkgs.add(app.packageName)
-                scope.scopes.keys.retainAll(existingPkgs)
+                scopeInfoLoaded.scopes.keys.retainAll(existingPkgs)
 
-                val result = ArrayList<ScopeRow>()
+                val rowsResult = ArrayList<ScopeRow>()
                 for (app in info) {
                     val moduleInfo = try {
                         AppHelper.checkIsXposedModule(app)
@@ -101,7 +109,7 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                         null
                     } ?: continue
                     val available = moduleInfo.getAvailableApiLevels()
-                    val moduleScope = scope.scopes.getOrPut(app.packageName) {
+                    val moduleScope = scopeInfoLoaded.scopes.getOrPut(app.packageName) {
                         val created = ModuleScopeProvider.ModuleScopeInfo()
                         created.globalEnable = false
                         created.packageName = app.packageName
@@ -115,7 +123,7 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                         available,
                         moduleInfo.getDefaultUseApiLevel()
                     )
-                    result.add(
+                    rowsResult.add(
                         ScopeRow(
                             app = app,
                             moduleInfo = moduleInfo,
@@ -127,21 +135,21 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                         )
                     )
                 }
-                ModuleScopeProvider.writeAppScope(targetApp, scope)
-                Handler(Looper.getMainLooper()).post {
-                    title = context.getString(R.string.module_scope_title_format, appLabel)
-                    scopeInfo = scope
-                    rows = result
-                    loading = false
-                }
+                ModuleScopeProvider.writeAppScope(targetApp, scopeInfoLoaded)
+                scope = scopeInfoLoaded
+                result = rowsResult
             } catch (t: Throwable) {
                 Log.e("ModuleScopeScreen", "load scope failed", t)
-                Handler(Looper.getMainLooper()).post {
-                    title = context.getString(R.string.module_scope_title_format, appLabel)
-                    loading = false
-                }
             }
-        }.start()
+            ScopeLoadResult(appLabel, scope, result)
+        }
+        title = context.getString(R.string.module_scope_title_format, loaded.appLabel)
+        val loadedRows = loaded.rows
+        if (loadedRows != null) {
+            scopeInfo = loaded.scope
+            rows = loadedRows
+        }
+        loading = false
     }
 
     fun persist() {

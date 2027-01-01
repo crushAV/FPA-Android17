@@ -42,10 +42,10 @@
         <activity android:name="fpa.ui.pages.SignatureActivity" />
         <activity android:name="fpa.ui.pages.AppPickerActivity" />
         <activity android:name="fpa.ui.pages.ModuleScopeActivity" />
-        <activity android:name=".repo.RepoAct"/>
-        <activity android:name=".repo.RepoItemAct"/>
-        <activity android:name=".patcher.AppPatchConfigActivity" />
-        <activity android:name=".log.LogViewerActivity" />
+        <activity android:name="fpa.ui.pages.RepoAct"/>
+        <activity android:name="fpa.ui.pages.RepoItemAct"/>
+        <activity android:name="fpa.ui.pages.AppPatchConfigActivity" />
+        <activity android:name="fpa.ui.pages.LogViewerActivity" />
 
         <activity android:name=".utils.SystemFileSelector$FileProxyAct"/>
 

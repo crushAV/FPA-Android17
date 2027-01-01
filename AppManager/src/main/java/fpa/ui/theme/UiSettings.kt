@@ -1,52 +1,76 @@
 package fpa.ui.theme
 
 import android.content.Context
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import `fun`.fpa.R
 
 /** 主题模式。 */
-enum class ThemeMode(val label: String, val summary: String) {
-    System("跟随系统", "自动跟随系统的浅色 / 深色外观"),
-    Light("浅色", "始终使用浅色外观"),
-    Dark("深色", "始终使用深色外观")
+enum class ThemeMode(val labelRes: Int, val summaryRes: Int) {
+    System(R.string.theme_mode_system, R.string.theme_mode_system_summary),
+    Light(R.string.theme_mode_light, R.string.theme_mode_light_summary),
+    Dark(R.string.theme_mode_dark, R.string.theme_mode_dark_summary);
+
+    val label: String
+        @Composable get() = stringResource(labelRes)
+
+    val summary: String
+        @Composable get() = stringResource(summaryRes)
 }
 
 /** 强调色预设，用于底栏高亮、选中标记与强调元素。 */
-enum class AccentPreset(val label: String, val color: Color) {
-    Blue("FPA 蓝", Color(0xFF2F7BFF)),
-    Violet("堇紫", Color(0xFF7C5CFF)),
-    Teal("青碧", Color(0xFF0FA3A3)),
-    Green("森绿", Color(0xFF2E9E58)),
-    Amber("琥珀", Color(0xFFDE8A00)),
-    Rose("玫红", Color(0xFFDD4762))
+enum class AccentPreset(val labelRes: Int, val color: Color) {
+    Blue(R.string.accent_blue, Color(0xFF2F7BFF)),
+    Violet(R.string.accent_violet, Color(0xFF7C5CFF)),
+    Teal(R.string.accent_teal, Color(0xFF0FA3A3)),
+    Green(R.string.accent_green, Color(0xFF2E9E58)),
+    Amber(R.string.accent_amber, Color(0xFFDE8A00)),
+    Rose(R.string.accent_rose, Color(0xFFDD4762));
+
+    val label: String
+        @Composable get() = stringResource(labelRes)
 }
 
 /** 液态玻璃底栏的强度档位：模糊半径、折射强度与表面不透明度。 */
 enum class GlassIntensity(
-    val label: String,
-    val summary: String,
+    val labelRes: Int,
+    val summaryRes: Int,
     val blurDp: Float,
     val lensDp: Float,
     val surfaceAlpha: Float
 ) {
-    Subtle("轻", "更通透，模糊与折射较弱", 4f, 14f, 0.34f),
-    Standard("标准", "默认观感", 8f, 24f, 0.55f),
-    Bold("强", "磨砂更实，折射更明显", 14f, 36f, 0.72f)
+    Subtle(R.string.glass_subtle, R.string.glass_subtle_summary, 4f, 14f, 0.34f),
+    Standard(R.string.common_standard, R.string.glass_standard_summary, 8f, 24f, 0.55f),
+    Bold(R.string.glass_strong, R.string.glass_strong_summary, 14f, 36f, 0.72f);
+
+    val label: String
+        @Composable get() = stringResource(labelRes)
+
+    val summary: String
+        @Composable get() = stringResource(summaryRes)
 }
 
 /** 界面密度：影响列表纵向间距与左右留白。 */
 enum class DensityLevel(
-    val label: String,
-    val summary: String,
+    val labelRes: Int,
+    val summaryRes: Int,
     val gapDp: Int,
     val horizontalDp: Int,
     val listGapDp: Int
 ) {
-    Compact("紧凑", "一屏显示更多内容", 10, 12, 8),
-    Standard("标准", "默认间距", 14, 16, 10),
-    Relaxed("舒适", "更宽松的留白", 18, 20, 14)
+    Compact(R.string.density_compact, R.string.density_compact_summary, 10, 12, 8),
+    Standard(R.string.common_standard, R.string.density_standard_summary, 14, 16, 10),
+    Relaxed(R.string.density_relaxed, R.string.density_relaxed_summary, 18, 20, 14);
+
+    val label: String
+        @Composable get() = stringResource(labelRes)
+
+    val summary: String
+        @Composable get() = stringResource(summaryRes)
 }
 
 /** 全部外观设置，持久化在 SharedPreferences。 */
@@ -63,9 +87,19 @@ data class ThemeSettings(
 /** 页面内可用的间距集合，由 MainScreen 按密度注入，各页面不再写死数值。 */
 data class UiSpacing(val gap: Dp, val horizontal: Dp, val listGap: Dp)
 
+/** 液态玻璃样式：模糊半径、折射半径、表面不透明度与当前深浅色，供顶栏等玻璃控件使用。 */
+data class GlassStyle(
+    val blurDp: Dp,
+    val lensDp: Dp,
+    val surfaceAlpha: Float,
+    val isLight: Boolean
+)
+
 val LocalAccentColor = staticCompositionLocalOf { AccentPreset.Blue.color }
 
 val LocalUiSpacing = staticCompositionLocalOf { UiSpacing(gap = 14.dp, horizontal = 16.dp, listGap = 10.dp) }
+
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle(blurDp = 8.dp, lensDp = 24.dp, surfaceAlpha = 0.55f, isLight = false) }
 
 /** 持久化外观设置。 */
 class ThemePreferences(context: Context) {

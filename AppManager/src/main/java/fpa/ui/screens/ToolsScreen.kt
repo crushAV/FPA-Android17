@@ -28,6 +28,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import fpa.ui.MainActions
 import fpa.ui.MainUiState
+import androidx.compose.ui.res.stringResource
 
 @Composable
 fun ToolsScreen(state: MainUiState, actions: MainActions) {
@@ -38,8 +39,8 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
 
     Column(modifier = Modifier.fillMaxSize()) {
         SmallTopAppBar(
-            title = "工具",
-            subtitle = "模块仓库、签名管理与系统服务",
+            title = stringResource(R.string.tab_tools),
+            subtitle = stringResource(R.string.tools_subtitle),
             color = Color.Transparent,
             defaultWindowInsetsPadding = false
         )
@@ -51,31 +52,31 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
             Text(
-                text = "模块与扩展",
+                text = stringResource(R.string.tools_section_modules),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.padding(start = 12.dp)
             )
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "模块仓库",
-                    summary = "浏览、筛选并安装可用的 Xposed 模块",
+                    title = stringResource(R.string.repo_title),
+                    summary = stringResource(R.string.tools_repo_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_repo)
                     },
                     onClick = actions.openRepo
                 )
                 BasicComponent(
-                    title = "签名管理",
-                    summary = "管理自定义过签证书与重打包签名",
+                    title = stringResource(R.string.signature_manage_title),
+                    summary = stringResource(R.string.tools_signature_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_signature)
                     },
                     onClick = actions.openSignatures
                 )
                 BasicComponent(
-                    title = "多用户管理",
-                    summary = if (state.userManageAvailable) "管理其他用户下的模块与已修改应用" else "仅主用户且 Shizuku 服务可用时可用",
+                    title = stringResource(R.string.tools_user_manage_title),
+                    summary = if (state.userManageAvailable) stringResource(R.string.tools_user_manage_summary) else stringResource(R.string.tools_user_manage_disabled_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.icon_user_manage)
                     },
@@ -85,27 +86,27 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             }
 
             Text(
-                text = "系统与服务",
+                text = stringResource(R.string.tools_section_system),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.padding(start = 12.dp)
             )
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "所有文件访问权限",
-                    summary = if (state.allFilesGranted) "已授权，可以读取并同步已 Patch 应用的模块作用域" else "未授权，点击前往系统设置授予访问权限",
+                    title = stringResource(R.string.tools_all_files_title),
+                    summary = if (state.allFilesGranted) stringResource(R.string.tools_all_files_granted_summary) else stringResource(R.string.tools_all_files_denied_summary),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_folder)
                     },
                     onClick = actions.onOpenAllFilesSettings
                 )
                 BasicComponent(
-                    title = "Shizuku 服务",
+                    title = stringResource(R.string.tools_shizuku_title),
                     summary = when {
-                        !state.shizukuEnabled -> "未检测到 Shizuku，点击查看说明"
-                        !state.shizukuGranted -> "尚未授权，点击申请 Shizuku 权限"
-                        state.shizukuConnected -> "已连接，点击查看 UserService 版本或重启服务"
-                        else -> "已授权，正在尝试连接 UserService"
+                        !state.shizukuEnabled -> stringResource(R.string.tools_shizuku_not_detected)
+                        !state.shizukuGranted -> stringResource(R.string.tools_shizuku_unauthorized)
+                        state.shizukuConnected -> stringResource(R.string.tools_shizuku_connected)
+                        else -> stringResource(R.string.tools_shizuku_connecting)
                     },
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_shield)
@@ -113,8 +114,8 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                     onClick = actions.onShizukuClick
                 )
                 BasicComponent(
-                    title = "运行日志在哪里？",
-                    summary = "在「应用」页长按任意应用，即可查看运行日志或执行 DexOpt",
+                    title = stringResource(R.string.tools_logs_where),
+                    summary = stringResource(R.string.main_logs_hint),
                     startAction = {
                         ToolIcon(painter = R.drawable.ic_tab_about)
                     },
@@ -131,6 +132,6 @@ private fun ToolIcon(painter: Int) {
         painter = painterResource(painter),
         contentDescription = null,
         modifier = Modifier.padding(end = 12.dp, top = 2.dp).size(24.dp),
-        tint = MiuixTheme.colorScheme.primary
+        tint = LocalAccentColor.current
     )
 }

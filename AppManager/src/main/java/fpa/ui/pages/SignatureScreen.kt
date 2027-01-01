@@ -46,6 +46,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.res.stringResource
 
 /** 签名管理页（原来的 SignatureEditDialog）。 */
 @Composable
@@ -66,8 +67,8 @@ fun SignatureScreen(onBack: () -> Unit) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         FpaPage(
-            title = "签名管理",
-            subtitle = "管理重打包使用的签名证书",
+            title = stringResource(R.string.signature_manage_title),
+            subtitle = stringResource(R.string.signature_manage_subtitle),
             onBack = onBack
         ) {
             Column(
@@ -85,7 +86,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                         ) { file ->
                             try {
                                 val input = context.contentResolver.openInputStream(file.uri)
-                                if (input == null) throw IllegalStateException("无法打开所选文件")
+                                if (input == null) throw IllegalStateException(context.getString(R.string.common_file_open_failed))
                                 val bytes = input.use { DataUtils.readAllBytes(it) }
                                 form = SignatureForm(existing = null, jksBytes = bytes)
                             } catch (t: Throwable) {
@@ -98,7 +99,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "添加签名", style = MiuixTheme.textStyles.button)
+                    Text(text = stringResource(R.string.signature_add), style = MiuixTheme.textStyles.button)
                 }
                 Spacer(Modifier.height(spacing.listGap))
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -216,7 +217,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                                     notice = context.getString(R.string.signature_saved)
                                 } else {
                                     val bytes = editing.jksBytes
-                                    if (bytes == null) throw IllegalStateException("缺少签名文件")
+                                    if (bytes == null) throw IllegalStateException(context.getString(R.string.signature_missing_file))
                                     SignatureProvider.addNewCustomSignature(config, bytes)
                                     notice = context.getString(R.string.signature_saved)
                                 }
@@ -231,12 +232,12 @@ fun SignatureScreen(onBack: () -> Unit) {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(text = "保存", style = MiuixTheme.textStyles.button)
+                        Text(text = stringResource(R.string.common_save), style = MiuixTheme.textStyles.button)
                     }
                     if (editing.existing != null) {
                         Spacer(Modifier.height(8.dp))
                         TextButton(
-                            text = "删除此签名",
+                            text = stringResource(R.string.signature_delete_this),
                             onClick = { deleteTarget = editing.existing },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -253,10 +254,10 @@ fun SignatureScreen(onBack: () -> Unit) {
         val deleting = deleteTarget
         if (deleting != null) {
             FpaMessageDialog(
-                title = "删除签名",
-                message = "确定删除自定义签名「${deleting.name ?: ""}」吗？",
-                confirmText = "删除",
-                dismissText = "取消",
+                title = stringResource(R.string.signature_delete_title),
+                message = stringResource(R.string.signature_delete_confirm_format, deleting.name ?: ""),
+                confirmText = stringResource(R.string.common_delete),
+                dismissText = stringResource(R.string.dialog_cancel),
                 onConfirm = {
                     SignatureProvider.removeCustomSignature(deleting.p_custom_id)
                     deleteTarget = null

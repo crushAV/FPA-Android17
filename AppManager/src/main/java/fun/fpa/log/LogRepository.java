@@ -23,8 +23,8 @@ import fun.fpa.provider.IAppInfoProvider;
 /**
  * 负责LogRepository相关逻辑。
  */
-final class LogRepository {
-    static final String FRAMEWORK_SOURCE_ID = "_framework";
+public final class LogRepository {
+    public static final String FRAMEWORK_SOURCE_ID = "_framework";
     private static final String LOG_ROOT_DIR_NAME = ".logs";
     private static final Pattern ENTRY_PATTERN = Pattern.compile("^(\\[\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}])\\s?(.*)$");
 
@@ -37,7 +37,7 @@ final class LogRepository {
     /**
      * 加载Sources相关内容。
      */
-    static List<LogModels.LogSourceItem> loadSources(Context context, String targetPackageName) {
+    public static List<LogModels.LogSourceItem> loadSources(Context context, String targetPackageName) {
         ArrayList<LogModels.LogSourceItem> result = new ArrayList<>();
         result.add(new LogModels.LogSourceItem(FRAMEWORK_SOURCE_ID, context.getString(R.string.log_viewer_framework_label), true));
 
@@ -75,7 +75,7 @@ final class LogRepository {
     /**
      * 打开Reader相关内容。
      */
-    static PagedLogReader openReader(String targetPackageName, String sourceId) {
+    public static PagedLogReader openReader(String targetPackageName, String sourceId) {
         File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
         return new PagedLogReader(sourceDir);
     }
@@ -84,7 +84,7 @@ final class LogRepository {
      * 读取某个日志源的全部内容，用于复制或导出。
      * 按文件序号从旧到新拼接，保证时间顺序。
      */
-    static String readAllText(String targetPackageName, String sourceId) {
+    public static String readAllText(String targetPackageName, String sourceId) {
         File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
         File[] files = sourceDir.listFiles();
         if (files == null || files.length == 0) {
@@ -117,7 +117,7 @@ final class LogRepository {
      *
      * @return 是否全部删除成功。
      */
-    static boolean clearLogs(String targetPackageName, String sourceId) {
+    public static boolean clearLogs(String targetPackageName, String sourceId) {
         File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
         File[] files = sourceDir.listFiles();
         if (files == null || files.length == 0) {
@@ -198,7 +198,7 @@ final class LogRepository {
     /**
      * 负责PagedLogReader相关逻辑。
      */
-    static final class PagedLogReader {
+    public static final class PagedLogReader {
         private static final int DEFAULT_PAGE_SIZE = 80;
         private final ArrayList<File> logFiles = new ArrayList<>();
         private int fileIndex = -1;
@@ -226,21 +226,21 @@ final class LogRepository {
         /**
          * 判断是否具备More相关条件。
          */
-        boolean hasMore() {
+        public boolean hasMore() {
             return entryIndex >= 0 || fileIndex >= 0;
         }
 
         /**
          * 加载PreviousPage相关内容。
          */
-        List<LogModels.LogEntryItem> loadPreviousPage() {
+        public List<LogModels.LogEntryItem> loadPreviousPage() {
             return loadPreviousPage(DEFAULT_PAGE_SIZE);
         }
 
         /**
          * 加载PreviousPage相关内容。
          */
-        List<LogModels.LogEntryItem> loadPreviousPage(int pageSize) {
+        public List<LogModels.LogEntryItem> loadPreviousPage(int pageSize) {
             if (pageSize <= 0) {
                 return Collections.emptyList();
             }

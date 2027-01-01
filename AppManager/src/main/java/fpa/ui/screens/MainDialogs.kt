@@ -13,6 +13,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import androidx.compose.ui.res.stringResource
+import `fun`.fpa.R
 
 @Composable
 fun PermissionDialog(
@@ -65,7 +67,7 @@ fun DebugNoticeDialog(title: String, message: String, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(text = "我知道了", onClick = onDismiss)
+                    TextButton(text = stringResource(R.string.common_got_it), onClick = onDismiss)
                 }
             }
         }
@@ -96,7 +98,7 @@ fun UserServiceDialog(
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(text = "取消", onClick = onDismiss)
+                    TextButton(text = stringResource(R.string.dialog_cancel), onClick = onDismiss)
                     TextButton(text = restartText, onClick = onRestart)
                 }
             }
