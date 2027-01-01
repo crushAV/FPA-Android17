@@ -1,0 +1,270 @@
+package fpa.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.ThemeSettings
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import `fun`.fpa.R
+
+/** 分组小标题，统一左侧缩进与配色。 */
+@Composable
+fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = modifier.padding(start = 12.dp)
+    )
+}
+
+/** 设置分组卡片。 */
+@Composable
+fun SettingsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        content()
+    }
+}
+
+/** 单选行，选中时右侧显示强调色对勾。 */
+@Composable
+fun ChoiceRow(
+    title: String,
+    summary: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    BasicComponent(
+        title = title,
+        summary = summary,
+        endActions = if (selected) {
+            {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = "已选择",
+                    modifier = Modifier.size(20.dp),
+                    tint = LocalAccentColor.current
+                )
+            }
+        } else null,
+        onClick = onClick
+    )
+}
+
+/** 开关行。 */
+@Composable
+fun SwitchRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    BasicComponent(
+        title = title,
+        summary = summary,
+        endActions = {
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    )
+}
+
+/** 段落式分段选择器，用于两到四档的紧凑选项。 */
+@Composable
+fun SegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MiuixTheme.colorScheme
+    val accent = LocalAccentColor.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceContainerHigh.copy(alpha = 0.55f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (selected) colors.background.copy(alpha = 0.92f) else Color.Transparent
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = if (selected) accent else colors.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+/** 强调色色块。 */
+@Composable
+fun ColorSwatch(
+    color: Color,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MiuixTheme.colorScheme
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(color)
+                .then(
+                    if (selected) {
+                        Modifier.border(2.dp, colors.onSurface.copy(alpha = 0.75f), RoundedCornerShape(15.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+                .clickable(onClick = onClick)
+        )
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote2,
+            color = if (selected) colors.onSurface else colors.onSurfaceVariantSummary
+        )
+    }
+}
+
+/**
+ * 外观实时预览：左侧模拟当前主题下的列表卡片，右侧模拟悬浮玻璃底栏。
+ * 仅用于展示设置结果，不参与真实布局。
+ */
+@Composable
+fun AppearancePreview(settings: ThemeSettings, accent: Color, isDark: Boolean, modifier: Modifier = Modifier) {
+    val colors = MiuixTheme.colorScheme
+    val surfaceTop = if (isDark) Color(0xFF23252B) else Color(0xFFF3F4F7)
+    val surfaceBottom = if (isDark) Color(0xFF15161A) else Color(0xFFE7E9EE)
+    val glassAlpha = settings.glass.surfaceAlpha
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.22f))
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    Modifier
+                        .height(7.dp)
+                        .fillMaxWidth(0.45f)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.onSurface.copy(alpha = 0.55f))
+                )
+                Box(
+                    Modifier
+                        .height(6.dp)
+                        .fillMaxWidth(0.3f)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(colors.onSurfaceVariantSummary.copy(alpha = 0.45f))
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        // 模拟悬浮玻璃底栏
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            (if (isDark) Color.White else Color.White).copy(alpha = glassAlpha * 0.5f),
+                            (if (isDark) Color.Black else Color.White).copy(alpha = glassAlpha * 0.35f)
+                        )
+                    )
+                )
+                .border(
+                    0.7.dp,
+                    Color.White.copy(alpha = if (isDark) 0.16f else 0.5f),
+                    CircleShape
+                )
+                .padding(vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(4) { index ->
+                Box(
+                    Modifier
+                        .size(if (index == 1) 9.dp else 7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (index == 1) accent else colors.onSurfaceVariantSummary.copy(alpha = 0.5f)
+                        )
+                )
+            }
+        }
+        if (settings.showTabLabels) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                listOf("应用", "工具", "外观", "关于").forEachIndexed { index, label ->
+                    Text(
+                        text = label,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (index == 1) accent else colors.onSurfaceVariantSummary
+                    )
+                }
+            }
+        }
+    }
+}

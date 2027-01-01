@@ -22,6 +22,8 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import fpa.ui.MainActions
@@ -30,6 +32,8 @@ import fpa.ui.MainUiState
 @Composable
 fun ToolsScreen(state: MainUiState, actions: MainActions) {
     val colors = MiuixTheme.colorScheme
+    val spacing = LocalUiSpacing.current
+    val accent = LocalAccentColor.current
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -43,8 +47,8 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = bottomInset + 112.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(start = spacing.horizontal, end = spacing.horizontal, top = 6.dp, bottom = bottomInset + 112.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
             Text(
                 text = "模块与扩展",

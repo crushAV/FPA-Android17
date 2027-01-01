@@ -45,6 +45,8 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import `fun`.fpa.BuildConfig
@@ -55,6 +57,7 @@ import fpa.ui.PatchedAppItem
 
 @Composable
 fun AppsScreen(state: MainUiState, actions: MainActions) {
+    val spacing = LocalUiSpacing.current
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var opsTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
 
@@ -160,12 +163,12 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = spacing.horizontal,
+                    end = spacing.horizontal,
                     top = 4.dp,
                     bottom = bottomInset + 112.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(spacing.listGap)
             ) {
                 items(items = visibleApps, key = { it.packageName }) { item ->
                     AppCard(

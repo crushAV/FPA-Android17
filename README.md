@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.2.1**（versionCode 54）：在 5.1 的全量修复之上，主界面改用 Miuix Compose，并加入液态玻璃悬浮底栏。
+当前版本 **5.3**（versionCode 55）：在 5.2.1 之上把外观从「两档主题」升级为可配置的外观体系——强调色、玻璃强度、界面密度、底栏标签、触感反馈都可调，并抽出了统一的组件层。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
@@ -45,13 +45,15 @@
 | --- | --- |
 | 应用 | 已 Patch 应用列表、搜索、添加应用（APK / 系统文件选择）、模块作用域、长按执行 DexOpt / 查看日志 / 重新 Patch |
 | 工具 | 模块仓库、签名管理、多用户管理、所有文件访问权限、Shizuku 授权与服务状态、日志入口 |
-| 外观 | 跟随系统 / 浅色 / 深色，Monet 动态取色（种子色 `#2F7BFF`），设置持久化 |
-| 关于 | 版本与构建信息、官方社区、开源许可「公告」弹窗 |
+| 外观 | 主题模式（跟随系统 / 浅色 / 深色）、6 档强调色、Monet 动态取色、液态玻璃三档强度、底栏标签开关、界面密度（紧凑 / 标准 / 舒适）、触感反馈、实时预览卡与一键恢复默认 |
+| 关于 | 版本与构建信息、作者、官方社区、开源许可「公告」弹窗 |
 
 - 底栏是基于 **AndroidLiquidGlass（Backdrop）** 的悬浮胶囊：内容层由 `layerBackdrop` 录制，底栏用 `drawBackdrop` 在胶囊内实时绘制模糊、折射、高光与阴影，列表与卡片会从玻璃下方穿过并被模糊；支持按下放大与拖动换栏
 - 组件与配色来自 **Miuix**，深浅色切换时状态栏图标自动反向
+- 外观走 `LocalAccentColor` / `LocalUiSpacing` 两个 CompositionLocal：强调色与间距由设置统一注入，页面不再写死数值，玻璃强度直接改底栏的模糊与折射半径
+- 设置类页面共用 `fpa/ui/components` 里的 `SectionHeader` / `SettingsCard` / `ChoiceRow` / `SwitchRow` / `SegmentedControl` / `ColorSwatch` / `AppearancePreview`
 - 边到边显示：状态栏、刘海、手势条统一走 `WindowInsets` 安全区
-- 实现细节见 [docs/UI_5.2.md](./docs/UI_5.2.md)
+- 实现细节见 [docs/UI_5.3.md](./docs/UI_5.3.md)（5.2 的玻璃底栏说明见 [docs/UI_5.2.md](./docs/UI_5.2.md)）
 
 ---
 

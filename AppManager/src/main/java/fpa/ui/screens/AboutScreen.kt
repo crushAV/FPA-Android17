@@ -1,8 +1,10 @@
 package fpa.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -37,6 +41,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import fpa.ui.theme.LocalAccentColor
+import fpa.ui.theme.LocalUiSpacing
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import `fun`.fpa.BuildConfig
@@ -62,9 +68,44 @@ private val openSourceLicenses = listOf(
     )
 )
 
+/** 作者条目：首字母头像 + 名字 + 角色 + 可选联系方式。*/
+private data class AuthorEntry(
+    val name: String,
+    val initial: String,
+    val role: String,
+    val detail: String? = null,
+    val url: String? = null
+)
+
+private val authors = listOf(
+    AuthorEntry(
+        name = "fun.fpa",
+        initial = "F",
+        role = "上游作者 · FPAPublic",
+        detail = "github.com/fun-fpa/FPAPublic",
+        url = "https://github.com/fun-fpa/FPAPublic"
+    ),
+    AuthorEntry(
+        name = "crushAV",
+        initial = "C",
+        role = "Android 17 分支维护",
+        detail = "github.com/crushAV",
+        url = "https://github.com/crushAV"
+    ),
+    AuthorEntry(
+        name = "𝓕𝓵𝓾𝓽𝓽𝓮𝓻",
+        initial = "𝓕",
+        role = "作者 · 界面与引擎",
+        detail = "QQ 180132763",
+        url = "https://wpa.qq.com/msgrd?v=3&uin=180132763&site=qq&menu=yes"
+    )
+)
+
 @Composable
 fun AboutScreen(actions: fpa.ui.MainActions) {
     val colors = MiuixTheme.colorScheme
+    val spacing = LocalUiSpacing.current
+    val accent = LocalAccentColor.current
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showLicenses by remember { mutableStateOf(false) }
 
@@ -79,44 +120,60 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = bottomInset + 112.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(start = spacing.horizontal, end = spacing.horizontal, top = 6.dp, bottom = bottomInset + 112.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.app_icon),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "FPA",
-                            style = MiuixTheme.textStyles.title2,
-                            color = colors.onSurface
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.app_icon),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = colors.onSurfaceVariantSummary
-                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "FPA",
+                                style = MiuixTheme.textStyles.title2,
+                                color = colors.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = colors.onSurfaceVariantSummary
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FeatureChip("免 Root", accent = accent)
+                        FeatureChip("Android 17", accent = accent)
+                        FeatureChip("Liquid Glass", accent = accent)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "插桩式 Xposed 框架：把框架直接编进目标 APK，无需 root 与 LSPosed 环境，安装即用。四套过签引擎（FPA · NPatch · XPatch · GOTBinder）任选其一，LSPlant 与 Pine 双内核按需切换。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = colors.onSurfaceVariantSummary
+                    )
                 }
-                Text(
-                    text = "免 Root 的 Xposed 框架，适配 Android 17，支持 LSPlant 与 Pine 双内核以及 NPatch / XPatch 过签引擎。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = colors.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                )
+            }
+
+            SectionTitle("作者")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                authors.forEach { author ->
+                    AuthorRow(
+                        author = author,
+                        accent = accent,
+                        onClick = if (author.url != null) {
+                            { actions.openLink(author.url!!) }
+                        } else null
+                    )
+                }
             }
 
             SectionTitle("官方社区")
@@ -129,7 +186,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                             painter = painterResource(R.drawable.ic_tab_about),
                             contentDescription = null,
                             modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = colors.primary
+                            tint = accent
                         )
                     },
                     onClick = { actions.openLink("https://t.me/QToolCI") }
@@ -142,7 +199,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                             painter = painterResource(R.drawable.ic_person),
                             contentDescription = null,
                             modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = colors.primary
+                            tint = accent
                         )
                     },
                     onClick = { actions.openLink("https://qm.qq.com/q/766234575") }
@@ -159,7 +216,7 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                             painter = painterResource(R.drawable.ic_tab_about),
                             contentDescription = null,
                             modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = colors.primary
+                            tint = accent
                         )
                     },
                     onClick = { showLicenses = true }
@@ -204,6 +261,74 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                         onClick = { showLicenses = false }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureChip(text: String, accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote2,
+            color = accent
+        )
+    }
+}
+
+@Composable
+private fun AuthorRow(author: AuthorEntry, accent: Color, onClick: (() -> Unit)?) {
+    val colors = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(accent, accent.copy(alpha = 0.62f))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = author.initial,
+                style = MiuixTheme.textStyles.title4,
+                color = Color.White
+            )
+        }
+        Spacer(Modifier.width(13.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = author.name,
+                style = MiuixTheme.textStyles.title4,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = author.role,
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary
+            )
+            if (author.detail != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = author.detail,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = accent
+                )
             }
         }
     }
