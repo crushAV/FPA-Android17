@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,17 +37,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import fpa.ui.components.SectionHeader
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import `fun`.fpa.repo.RepoCache
-import `fun`.fpa.repo.RepoData
-import `fun`.fpa.provider.IAppInfoProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
@@ -54,15 +54,24 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import androidx.compose.ui.res.stringResource
 import `fun`.fpa.R
+import `fun`.fpa.provider.IAppInfoProvider
+import `fun`.fpa.repo.RepoCache
+import `fun`.fpa.repo.RepoData
 
-private val repoTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+private val repoTimeFormat: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+}
 
-private fun formatRepoTime(ms: Long): String = repoTimeFormat.format(Date(ms))
+private fun formatRepoTime(ms: Long): String {
+    if (ms <= 0L) return "-"
+    return repoTimeFormat.get()!!.format(Date(ms))
+}
 
 /** 模块仓库列表页（原来的 RepoAct）。 */
 @Composable
@@ -72,43 +81,66 @@ fun RepoListScreen(onBack: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val modules = remember { mutableStateListOf<RepoData.ModuleInfo>() }
     var loading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var dataRevision by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var sortByTime by remember { mutableStateOf(false) }
     var scopeFilter by remember { mutableStateOf<String?>(null) }
+    var scopeFilterLabel by remember { mutableStateOf<String?>(null) }
     var appListModule by remember { mutableStateOf<RepoData.ModuleInfo?>(null) }
     var showScopeSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        val cached = withContext(Dispatchers.IO) { RepoCache.await(1500) }
-        if (cached.isNotEmpty()) {
-            modules.clear()
-            modules.addAll(cached)
-            syncModuleCache(modules)
+    LaunchedEffect(reloadKey) {
+        loading = true
+        errorMessage = null
+        try {
+            // 先展示磁盘/内存缓存，让页面立刻有内容
+            val cached = withContext(Dispatchers.IO) { RepoCache.await(1500) }
+            if (cached.isNotEmpty()) {
+                modules.clear()
+                modules.addAll(cached)
+                syncModuleCache(modules)
+                dataRevision += 1
+            }
+            // 再拉取最新仓库；失败时保留缓存并给出错误提示
+            val fresh = withContext(Dispatchers.IO) { RepoCache.refresh(context) }
+            if (fresh.isNotEmpty()) {
+                modules.clear()
+                modules.addAll(fresh)
+                syncModuleCache(modules)
+                dataRevision += 1
+                errorMessage = null
+            } else if (modules.isEmpty()) {
+                errorMessage = RepoCache.getLastError()?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.repo_load_failed)
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (modules.isEmpty()) {
+                errorMessage = RepoCache.getLastError()?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.repo_load_failed)
+            }
+        } finally {
             loading = false
         }
-        val fresh = withContext(Dispatchers.IO) { RepoCache.refresh(context) }
-        if (fresh.isNotEmpty()) {
-            modules.clear()
-            modules.addAll(fresh)
-            syncModuleCache(modules)
-        }
-        loading = false
     }
 
     val keyword = query.trim().lowercase()
     val filtered = modules.filter { info ->
         val matchQuery = keyword.isEmpty() ||
-            info.pkg.lowercase().contains(keyword) ||
-            info.desc.lowercase().contains(keyword) ||
-            info.summary.lowercase().contains(keyword) ||
-            info.author.lowercase().contains(keyword)
-        val matchScope = scopeFilter.isNullOrEmpty() || info.full_avail_apps.contains(scopeFilter)
+            info.pkg.orEmpty().lowercase().contains(keyword) ||
+            info.desc.orEmpty().lowercase().contains(keyword) ||
+            info.summary.orEmpty().lowercase().contains(keyword) ||
+            info.author.orEmpty().lowercase().contains(keyword)
+        val matchScope = scopeFilter.isNullOrEmpty() || info.full_avail_apps.orEmpty().contains(scopeFilter)
         matchQuery && matchScope
     }.sortedWith(
         if (sortByTime) {
             compareByDescending<RepoData.ModuleInfo> { it.new_version_time }
         } else {
-            compareByDescending<RepoData.ModuleInfo> { it.avail_apps.size }
+            compareByDescending<RepoData.ModuleInfo> { it.avail_apps.orEmpty().size }
                 .thenByDescending { it.new_version_time }
         }
     )
@@ -121,8 +153,9 @@ fun RepoListScreen(onBack: () -> Unit) {
         ) {
             val accent = LocalAccentColor.current
             val listBackdrop = rememberLayerBackdrop()
-            var barHeightPx by remember { mutableStateOf(0) }
+            var barHeightPx by remember { mutableIntStateOf(0) }
             val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
+            val listTopPadding = if (barHeightPx > 0) barHeight + 12.dp else 64.dp
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(
                 modifier = Modifier
@@ -139,7 +172,7 @@ fun RepoListScreen(onBack: () -> Unit) {
                         contentPadding = PaddingValues(
                             start = spacing.horizontal,
                             end = spacing.horizontal,
-                            top = barHeight + 12.dp,
+                            top = listTopPadding,
                             bottom = bottomInset + 24.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(spacing.listGap)
@@ -153,37 +186,87 @@ fun RepoListScreen(onBack: () -> Unit) {
                                 singleLine = true
                             )
                         }
-                        if (loading) {
-                            item(key = "repo_loading") {
+                        if (loading && modules.isNotEmpty()) {
+                            item(key = "repo_refreshing") {
                                 LinearProgressIndicator(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
+                                        .padding(vertical = 2.dp)
                                 )
                             }
                         }
-                        if (filtered.isEmpty()) {
-                            item(key = "repo_empty") {
-                                Box(
+                        val err = errorMessage
+                        if (err != null && !loading) {
+                            item(key = "repo_error") {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 72.dp),
-                                    contentAlignment = Alignment.Center
+                                        .padding(top = if (modules.isEmpty()) 48.dp else 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = if (loading) stringResource(R.string.repo_loading) else stringResource(R.string.repo_empty),
+                                        text = stringResource(R.string.repo_load_failed),
                                         style = MiuixTheme.textStyles.body2,
                                         color = colors.onSurfaceVariantSummary
                                     )
+                                    Spacer(Modifier.height(6.dp))
+                                    TextButton(
+                                        text = stringResource(R.string.common_refresh),
+                                        onClick = { reloadKey += 1 }
+                                    )
+                                }
+                            }
+                        }
+                        if (filtered.isEmpty()) {
+                            if (loading) {
+                                item(key = "repo_loading") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 72.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 24.dp)
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = stringResource(R.string.repo_loading),
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = colors.onSurfaceVariantSummary
+                                        )
+                                    }
+                                }
+                            } else if (errorMessage == null) {
+                                item(key = "repo_empty") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 72.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.repo_empty),
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = colors.onSurfaceVariantSummary
+                                        )
+                                    }
                                 }
                             }
                         } else {
-                            items(items = filtered, key = { it.pkg }) { info ->
+                            itemsIndexed(
+                                items = filtered,
+                                key = { index, info -> "${info.pkg.orEmpty()}#$index" }
+                            ) { _, info ->
                                 RepoModuleCard(
                                     info = info,
                                     onClick = {
-                                        RepoItemAct.sModuleCache[info.pkg] = info
-                                        RepoItemAct.start(context, info.pkg)
+                                        if (!info.pkg.isNullOrEmpty()) {
+                                            RepoItemAct.sModuleCache[info.pkg] = info
+                                            RepoItemAct.start(context, info.pkg)
+                                        }
                                     },
                                     onShowApps = { appListModule = info }
                                 )
@@ -220,11 +303,11 @@ fun RepoListScreen(onBack: () -> Unit) {
                                 else colors.surfaceContainerHigh.copy(alpha = 0.55f)
                             )
                             .clickable { showScopeSheet = true }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (filterActive) filter.orEmpty() else stringResource(R.string.repo_filter_by_app),
+                            text = if (filterActive) scopeFilterLabel ?: filter.orEmpty() else stringResource(R.string.repo_filter_by_app),
                             style = MiuixTheme.textStyles.footnote2,
                             color = if (filterActive) accent else colors.onSurfaceVariantSummary,
                             maxLines = 1,
@@ -236,9 +319,12 @@ fun RepoListScreen(onBack: () -> Unit) {
                         Spacer(Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
-                                .clickable { scopeFilter = null },
+                                .clickable {
+                                    scopeFilter = null
+                                    scopeFilterLabel = null
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -256,13 +342,17 @@ fun RepoListScreen(onBack: () -> Unit) {
             FpaSheet(title = stringResource(R.string.repo_filter_by_app), onClose = { showScopeSheet = false }) {
                 RepoScopeFilterSheet(
                     modules = modules,
+                    dataRevision = dataRevision,
                     current = scopeFilter,
-                    onPick = {
-                        scopeFilter = it
+                    currentLabel = scopeFilterLabel,
+                    onPick = { pkg, label ->
+                        scopeFilter = pkg
+                        scopeFilterLabel = label
                         showScopeSheet = false
                     },
                     onClear = {
                         scopeFilter = null
+                        scopeFilterLabel = null
                         showScopeSheet = false
                     }
                 )
@@ -273,7 +363,7 @@ fun RepoListScreen(onBack: () -> Unit) {
         if (target != null) {
             FpaSheet(
                 title = stringResource(R.string.repo_apps_sheet_title),
-                subtitle = if (target.desc.isNullOrEmpty()) target.pkg else target.desc,
+                subtitle = if (target.desc.isNullOrEmpty()) target.pkg.orEmpty() else target.desc,
                 onClose = { appListModule = null }
             ) {
                 RepoApplicableAppsSheet(info = target)
@@ -285,7 +375,9 @@ fun RepoListScreen(onBack: () -> Unit) {
 private fun syncModuleCache(modules: List<RepoData.ModuleInfo>) {
     RepoItemAct.sModuleCache.clear()
     for (info in modules) {
-        RepoItemAct.sModuleCache[info.pkg] = info
+        if (!info.pkg.isNullOrEmpty()) {
+            RepoItemAct.sModuleCache[info.pkg] = info
+        }
     }
 }
 
@@ -293,14 +385,15 @@ private fun syncModuleCache(modules: List<RepoData.ModuleInfo>) {
 private fun RepoModuleCard(info: RepoData.ModuleInfo, onClick: () -> Unit, onShowApps: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val accent = LocalAccentColor.current
-    val moduleName = if (info.desc.isNullOrEmpty()) info.pkg else info.desc
+    val moduleName = if (info.desc.isNullOrEmpty()) info.pkg.orEmpty() else info.desc
     val apiValues = ArrayList<String>(2)
     if (info.xplspmax > 0) apiValues.add(info.xplspmax.toString())
     if (info.xplegacymax > 0) apiValues.add(info.xplegacymax.toString())
     val title = if (apiValues.isEmpty()) moduleName else "$moduleName（API ${apiValues.joinToString(",")}）"
-    val systemScoped = info.full_avail_apps.contains("android") ||
-        info.full_avail_apps.contains("system") ||
-        info.full_avail_apps.contains("com.android.systemui")
+    val fullScopes = info.full_avail_apps.orEmpty()
+    val systemScoped = fullScopes.contains("android") ||
+        fullScopes.contains("system") ||
+        fullScopes.contains("com.android.systemui")
 
     Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Column(
@@ -317,7 +410,7 @@ private fun RepoModuleCard(info: RepoData.ModuleInfo, onClick: () -> Unit, onSho
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = info.pkg,
+                text = info.pkg.orEmpty(),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary,
                 maxLines = 1,
@@ -325,7 +418,7 @@ private fun RepoModuleCard(info: RepoData.ModuleInfo, onClick: () -> Unit, onSho
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.repo_applicable_count_format, info.avail_apps.size),
+                text = stringResource(R.string.repo_applicable_count_format, info.avail_apps.orEmpty().size),
                 style = MiuixTheme.textStyles.footnote1,
                 color = if (systemScoped) colors.primary else accent,
                 modifier = Modifier.clickable(onClick = onShowApps)
@@ -350,7 +443,11 @@ private fun RepoModuleCard(info: RepoData.ModuleInfo, onClick: () -> Unit, onSho
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.repo_latest_format, info.new_version_name, formatRepoTime(info.new_version_time)),
+                text = stringResource(
+                    R.string.repo_latest_format,
+                    info.new_version_name.orEmpty(),
+                    formatRepoTime(info.new_version_time)
+                ),
                 style = MiuixTheme.textStyles.footnote2,
                 color = colors.onSurfaceVariantSummary
             )
@@ -362,8 +459,10 @@ private fun RepoModuleCard(info: RepoData.ModuleInfo, onClick: () -> Unit, onSho
 @Composable
 private fun RepoScopeFilterSheet(
     modules: List<RepoData.ModuleInfo>,
+    dataRevision: Int,
     current: String?,
-    onPick: (String) -> Unit,
+    currentLabel: String?,
+    onPick: (String, String) -> Unit,
     onClear: () -> Unit
 ) {
     val context = LocalContext.current
@@ -371,31 +470,44 @@ private fun RepoScopeFilterSheet(
     val colors = MiuixTheme.colorScheme
     var rows by remember { mutableStateOf<List<ScopeFilterRow>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-
-    LaunchedEffect(Unit) {
+    LaunchedEffect(dataRevision) {
+        loading = true
+        val snapshot = modules.toList()
         rows = withContext(Dispatchers.IO) {
             val result = ArrayList<ScopeFilterRow>()
             try {
-                val provider = IAppInfoProvider.checkAndGetProvider(context)
-                val pkgs = provider.queryAllAppInfo()
-                for (pkg in pkgs) {
-                    if (pkg.isSystemApp) continue
-                    var count = 0
-                    for (info in modules) {
-                        if (info.full_avail_apps.contains(pkg.packageName)) count++
+                val counts = HashMap<String, Int>()
+                for (info in snapshot) {
+                    val scopes = info.full_avail_apps.orEmpty()
+                    for (scope in scopes) {
+                        counts[scope] = (counts[scope] ?: 0) + 1
                     }
+                }
+                val provider = IAppInfoProvider.checkAndGetProvider(context)
+                val pkgs = provider.queryAllAppInfo() ?: emptyList()
+                for (pkg in pkgs) {
+                    if (pkg == null || pkg.isSystemApp) continue
+                    val pkgName = pkg.packageName ?: continue
+                    val count = counts[pkgName] ?: 0
                     if (count > 0) {
+                        val icon = try {
+                            drawableToImageBitmap(provider.getAppIconByPackageName(pkgName))
+                        } catch (t: Throwable) {
+                            null
+                        }
                         result.add(
                             ScopeFilterRow(
-                                packageName = pkg.packageName,
-                                label = pkg.name ?: pkg.packageName,
+                                packageName = pkgName,
+                                label = pkg.name ?: pkgName,
                                 version = "${pkg.versionName} (${pkg.versionCode})",
                                 moduleCount = count,
-                                icon = drawableToImageBitmap(provider.getAppIconByPackageName(pkg.packageName))
+                                icon = icon
                             )
                         )
                     }
                 }
+                val collator = Collator.getInstance()
+                result.sortWith { a, b -> collator.compare(a.label, b.label) }
             } catch (t: Throwable) {
                 // 读取应用列表失败时保持空列表
             }
@@ -411,8 +523,13 @@ private fun RepoScopeFilterSheet(
                 .padding(horizontal = spacing.horizontal, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val currentText = when {
+                current.isNullOrEmpty() -> stringResource(R.string.repo_filter_unset)
+                !currentLabel.isNullOrEmpty() -> stringResource(R.string.repo_filter_current_format, currentLabel)
+                else -> stringResource(R.string.repo_filter_current_format, current ?: "")
+            }
             Text(
-                text = if (current.isNullOrEmpty()) stringResource(R.string.repo_filter_unset) else stringResource(R.string.repo_filter_current_format, current ?: ""),
+                text = currentText,
                 style = MiuixTheme.textStyles.footnote1,
                 color = colors.onSurfaceVariantSummary,
                 modifier = Modifier.weight(1f),
@@ -446,7 +563,7 @@ private fun RepoScopeFilterSheet(
                     version = row.version,
                     trailing = stringResource(R.string.repo_module_count_format, row.moduleCount),
                     icon = row.icon,
-                    onClick = { onPick(row.packageName) }
+                    onClick = { onPick(row.packageName, row.label) }
                 )
             }
         }
@@ -473,19 +590,29 @@ private fun RepoApplicableAppsSheet(info: RepoData.ModuleInfo) {
             val result = ArrayList<ApplicableRow>()
             try {
                 val provider = IAppInfoProvider.checkAndGetProvider(context)
-                for (pkg in info.avail_apps) {
-                    val app = provider.queryAppInfoByPackageName(pkg) ?: continue
+                val installed = provider.queryAllAppInfo().orEmpty()
+                    .filterNotNull()
+                    .associateBy { it.packageName ?: "" }
+                val availScopes = info.avail_apps.orEmpty()
+                val availSet = availScopes.toHashSet()
+                for (pkg in availScopes) {
+                    val app = installed[pkg] ?: continue
+                    val icon = try {
+                        drawableToImageBitmap(provider.getAppIconByPackageName(pkg))
+                    } catch (t: Throwable) {
+                        null
+                    }
                     result.add(
                         ApplicableRow(
                             label = app.name ?: pkg,
                             packageName = pkg,
                             version = "${app.versionName} (${app.versionCode})",
-                            icon = drawableToImageBitmap(provider.getAppIconByPackageName(pkg))
+                            icon = icon
                         )
                     )
                 }
-                for (pkg in info.full_avail_apps) {
-                    if (!info.avail_apps.contains(pkg)) {
+                for (pkg in info.full_avail_apps.orEmpty()) {
+                    if (!availSet.contains(pkg)) {
                         result.add(
                             ApplicableRow(
                                 label = context.getString(R.string.repo_app_not_installed_format, pkg),
@@ -514,7 +641,10 @@ private fun RepoApplicableAppsSheet(info: RepoData.ModuleInfo) {
         ),
         verticalArrangement = Arrangement.spacedBy(spacing.listGap)
     ) {
-        items(items = rows, key = { it.packageName + it.label }) { row ->
+        itemsIndexed(
+            items = rows,
+            key = { index, row -> "${row.packageName}#$index" }
+        ) { _, row ->
             SimpleAppRow(
                 label = row.label,
                 packageName = row.packageName,

@@ -211,7 +211,10 @@ public class AppHelper {
                         info.desc = legacyDesc.trim();
                     }
                     info.apkPath = appInfo.apkPath;
-                    info.api_ver = minApiVersion;
+                    // 现代模块同时携带 legacy xposedminversion 元数据时，api_ver 仍以 module.prop 的 minApiVersion 为准
+                    if (!info.is_modern_module) {
+                        info.api_ver = minApiVersion;
+                    }
                     info.legacy_api_ver = minApiVersion;
                     info.packageName = appInfo.packageName;
                 }

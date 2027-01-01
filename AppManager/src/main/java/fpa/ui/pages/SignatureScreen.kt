@@ -33,10 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -80,6 +83,7 @@ fun SignatureScreen(onBack: () -> Unit) {
     var form by remember { mutableStateOf<SignatureForm?>(null) }
     var deleteTarget by remember { mutableStateOf<SignConfig?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var formClosing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val formBack = remember { Animatable(0f) }
 
@@ -129,7 +133,11 @@ fun SignatureScreen(onBack: () -> Unit) {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .preferredFrameRate(FrameRateCategory.High)
+    ) {
         FpaPage(
             title = stringResource(R.string.signature_manage_title),
             subtitle = stringResource(R.string.signature_manage_subtitle),
@@ -244,6 +252,7 @@ fun SignatureScreen(onBack: () -> Unit) {
         val editing = form
         if (editing != null) {
             LaunchedEffect(editing) {
+                formClosing = false
                 formBack.snapTo(0f)
             }
             // 密钥库密码稳定后自动读取别名列表；保留输入框右侧按钮用于手动刷新。
@@ -255,13 +264,17 @@ fun SignatureScreen(onBack: () -> Unit) {
                 }
             }
             val closeForm: () -> Unit = {
-                scope.launch {
-                    formBack.animateTo(1f, tween(160, easing = FpaEaseOut))
-                    form = null
-                    formBack.snapTo(0f)
+                if (!formClosing) {
+                    formClosing = true
+                    scope.launch {
+                        formBack.animateTo(1f, tween(180, easing = FpaEaseOut))
+                        form = null
+                        formClosing = false
+                        formBack.snapTo(0f)
+                    }
                 }
             }
-            PredictiveBackHandler(enabled = true) { backEvents ->
+            PredictiveBackHandler(enabled = !formClosing) { backEvents ->
                 try {
                     backEvents.collect { event ->
                         formBack.snapTo(event.progress.coerceIn(0f, 1f))
@@ -277,22 +290,25 @@ fun SignatureScreen(onBack: () -> Unit) {
                     throw c
                 }
             }
-            val backP = formBack.value
-            if (backP > 0.001f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(animationColor.copy(alpha = 0.22f * backP))
-                )
-            }
+            // 在绘制阶段读取手势进度，避免每个返回事件触发整页重组
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val p = formBack.value
+                        if (p > 0.001f) {
+                            drawRect(animationColor.copy(alpha = 0.18f * p))
+                        }
+                    }
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = formBack.value
-                        alpha = 1f - p * 0.15f
-                        translationX = p * size.width * 0.2f
-                        val scale = 1f - p * 0.05f
+                        alpha = 1f - p * 0.18f
+                        translationX = p * size.width * 0.24f
+                        val scale = 1f - p * 0.045f
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
@@ -308,7 +324,10 @@ fun SignatureScreen(onBack: () -> Unit) {
                 ) {
                     SettingsField(
                         value = editing.name,
-                        onValueChange = { editing.name = it },
+                        onValueChange = {
+                            editing.name = it
+                            if (editing.aliasFollowsName) editing.alias = it
+                        },
                         label = context.getString(R.string.signature_label_name)
                     )
                     Spacer(Modifier.height(8.dp))
@@ -316,6 +335,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                         value = editing.key,
                         onValueChange = {
                             editing.key = it
+                            if (editing.aliasKeyFollowsKey) editing.aliasKey = it
                             editing.aliasRequestId += 1
                             editing.loadingAliases = false
                             editing.aliases = emptyList()
@@ -418,7 +438,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                         checked = editing.aliasFollowsName,
                         onCheckedChange = { checked ->
                             editing.aliasFollowsName = checked
-                            if (checked) editing.alias = editing.name
+                            editing.alias = editing.name
                         }
                     )
                     Spacer(Modifier.height(8.dp))
@@ -453,7 +473,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                         checked = editing.aliasKeyFollowsKey,
                         onCheckedChange = { checked ->
                             editing.aliasKeyFollowsKey = checked
-                            if (checked) editing.aliasKey = editing.key
+                            editing.aliasKey = editing.key
                         }
                     )
                     Spacer(Modifier.height(16.dp))
@@ -532,6 +552,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                         )
                     )
                 }
+            }
             }
             }
         }

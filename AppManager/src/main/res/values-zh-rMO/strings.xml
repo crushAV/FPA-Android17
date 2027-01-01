@@ -221,6 +221,7 @@
     <string name="repo_filter_active_format">筛选中：%1$s</string>
     <string name="repo_loading">正在从镜像猫窝叼列表…</string>
     <string name="repo_empty">没有合本喵口味的模块猫</string>
+    <string name="repo_load_failed">模块猫窝没连上喵，检查下网络再刷新试试</string>
     <string name="repo_apps_sheet_title">能挠的应用猫名单</string>
     <string name="repo_applicable_count_format">这只模块猫能挠你窝里的 %1$d 只应用喵</string>
     <string name="repo_system_scope_warning">这只模块猫可能不太喜欢 FPA 的加载方式喵</string>

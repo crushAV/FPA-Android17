@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,6 +136,8 @@ fun SegmentedControl(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            // 横向拖动指示块时不被系统侧滑返回手势抢走触摸
+            .systemGestureExclusion()
             .clip(outerShape)
             .background(colors.surfaceContainerHigh.copy(alpha = 0.42f))
     ) {

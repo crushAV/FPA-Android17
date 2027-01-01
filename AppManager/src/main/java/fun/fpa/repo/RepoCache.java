@@ -2,38 +2,67 @@ package fun.fpa.repo;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.util.Log;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 import fun.fpa.provider.IAppInfoProvider;
-import fun.fpa.utils.HttpUtils;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /**
- * 模块仓库数据的内存缓存。
+ * 模块仓库数据的内存与磁盘缓存。
  *
- * 应用冷启动时就在后台把仓库列表拉好，打开仓库页直接命中缓存，
- * 不必再等一次网络往返；命中失败时回落到磁盘快照，仍然失败才去请求网络。
+ * 冷启动时在后台预取；仓库响应解压后约 20MB、近 2000 个模块，旧实现用 org.json 整包解析并
+ * 写入 SharedPreferences，容易出现超时、卡顿或空白。这里改为：
+ * - 独立 OkHttp 超时，优先直连新域名，旧域名作为兜底；
+ * - JsonReader 流式解析，安装列表转 HashSet 后线性匹配；
+ * - gzip 文件缓存替代 SharedPreferences，避免 XML/主线程磁盘开销；
+ * - 记录最近一次错误，供界面展示重试入口。
  */
 public final class RepoCache {
 
     private static final String TAG = "FPA_RepoCache";
-    private static final String URL = "https://repo.fpfast.top/repo/modules";
+    private static final String[] URLS = {
+            "https://repoact.dtproj.top/repo/modules",
+            "https://repo.fpfast.top/repo/modules"
+    };
     private static final String PREFS = "repo_cache";
     private static final String KEY_PAYLOAD = "payload";
-    private static final String KEY_TIME = "time";
-    private static final long MAX_AGE_MS = 6 * 60 * 60 * 1000L;
+    private static final String CACHE_FILE = "repo_modules_v2.json.gz";
+    private static final long REFRESH_DEBOUNCE_MS = 15_000L;
+
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(20))
+            .readTimeout(Duration.ofSeconds(60))
+            .callTimeout(Duration.ofSeconds(90))
+            .retryOnConnectionFailure(true)
+            .build();
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "fpa-repo-prefetch");
@@ -41,15 +70,19 @@ public final class RepoCache {
         return t;
     });
 
+    private static final Object FETCH_LOCK = new Object();
+
     private static volatile List<RepoData.ModuleInfo> sModules;
     private static volatile CountDownLatch sLatch;
     private static volatile boolean sStarted;
+    private static volatile long sLastFetchAt;
+    private static volatile String sLastError;
 
     private RepoCache() {
     }
 
     /**
-     * 冷启动时调用：后台拉取仓库列表，不阻塞任何界面。
+     * 冷启动时调用：后台先读磁盘缓存，再拉取最新仓库列表，不阻塞任何界面。
      */
     public static void prefetch(Context context) {
         if (sStarted) {
@@ -65,17 +98,27 @@ public final class RepoCache {
         Context appContext = context.getApplicationContext();
         EXECUTOR.execute(() -> {
             try {
+                // 清理 5.7 及之前写入 SharedPreferences 的超大 payload，避免残留占用磁盘/内存
+                try {
+                    SharedPreferences prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    if (prefs.contains(KEY_PAYLOAD)) {
+                        prefs.edit().remove(KEY_PAYLOAD).apply();
+                    }
+                } catch (Throwable ignored) {
+                }
                 List<RepoData.ModuleInfo> loaded = loadFromDisk(appContext);
                 if (loaded != null && !loaded.isEmpty()) {
                     sModules = loaded;
                     sLatch.countDown();
                 }
-                List<RepoData.ModuleInfo> fresh = fetch(appContext);
-                if (fresh != null && !fresh.isEmpty()) {
-                    sModules = fresh;
+                synchronized (FETCH_LOCK) {
+                    fetchLocked(appContext);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "prefetch failed", t);
+                if (sLastError == null) {
+                    sLastError = String.valueOf(t.getMessage());
+                }
             } finally {
                 sLatch.countDown();
             }
@@ -104,118 +147,297 @@ public final class RepoCache {
     }
 
     /**
-     * 强制重新拉取，用于下拉刷新或缓存过期。
+     * 强制重新拉取（带短时间防抖），用于下拉刷新或失败重试。
      */
     public static List<RepoData.ModuleInfo> refresh(Context context) {
-        List<RepoData.ModuleInfo> fresh = fetch(context.getApplicationContext());
+        Context appContext = context.getApplicationContext();
+        CountDownLatch latch = sLatch;
+        if (sModules == null && latch != null) {
+            try {
+                latch.await(70, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        synchronized (FETCH_LOCK) {
+            fetchLocked(appContext);
+            List<RepoData.ModuleInfo> current = sModules;
+            return current != null ? current : new ArrayList<>();
+        }
+    }
+
+    /**
+     * 最近一次拉取失败的原因；成功拉取后会清空。
+     */
+    public static String getLastError() {
+        return sLastError;
+    }
+
+    /** 调用方必须持有 FETCH_LOCK。 */
+    private static boolean fetchLocked(Context context) {
+        long now = System.currentTimeMillis();
+        List<RepoData.ModuleInfo> current = sModules;
+        if (current != null && sLastFetchAt > 0 && now - sLastFetchAt < REFRESH_DEBOUNCE_MS) {
+            return true;
+        }
+        List<RepoData.ModuleInfo> fresh = fetch(context);
         if (fresh != null && !fresh.isEmpty()) {
             sModules = fresh;
+            sLastFetchAt = System.currentTimeMillis();
+            sLastError = null;
+            return true;
         }
-        return sModules != null ? sModules : new ArrayList<>();
+        return false;
     }
 
     private static List<RepoData.ModuleInfo> fetch(Context context) {
-        String payload = null;
-        for (String url : new String[]{URL}) {
+        String lastError = null;
+        for (String url : URLS) {
             try {
-                payload = HttpUtils.getString(url);
-                if (payload != null && !payload.isEmpty()) {
-                    break;
+                Request request = new Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json")
+                        .build();
+                String payload = null;
+                try (Response response = HTTP.newCall(request).execute()) {
+                    if (!response.isSuccessful()) {
+                        lastError = "HTTP " + response.code();
+                        continue;
+                    }
+                    ResponseBody body = response.body();
+                    payload = body != null ? body.string() : null;
                 }
+                if (payload == null || payload.isEmpty()) {
+                    lastError = "empty response";
+                    continue;
+                }
+                List<RepoData.ModuleInfo> parsed = parse(context, new StringReader(payload));
+                if (parsed == null || parsed.isEmpty()) {
+                    lastError = "empty module list";
+                    continue;
+                }
+                try {
+                    writeDiskCache(context, payload);
+                } catch (Throwable t) {
+                    Log.w(TAG, "write repo cache failed", t);
+                }
+                sLastError = null;
+                return parsed;
             } catch (Throwable t) {
+                lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                 Log.w(TAG, "fetch failed: " + url, t);
             }
         }
-        if (payload == null || payload.isEmpty()) {
-            return null;
+        sLastError = lastError != null ? lastError : "unknown error";
+        return null;
+    }
+
+    private static File cacheFile(Context context) {
+        return new File(context.getFilesDir(), CACHE_FILE);
+    }
+
+    private static void writeDiskCache(Context context, String payload) throws IOException {
+        File file = cacheFile(context);
+        File parent = file.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
         }
-        try {
-            List<RepoData.ModuleInfo> parsed = parse(context, payload);
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putString(KEY_PAYLOAD, payload)
-                    .putLong(KEY_TIME, System.currentTimeMillis())
-                    .apply();
-            return parsed;
-        } catch (Throwable t) {
-            Log.w(TAG, "parse failed", t);
-            return null;
+        File tmp = new File(parent, CACHE_FILE + ".tmp");
+        try (FileOutputStream fos = new FileOutputStream(tmp);
+             BufferedOutputStream bos = new BufferedOutputStream(fos);
+             GZIPOutputStream gz = new GZIPOutputStream(bos)) {
+            gz.write(payload.getBytes(StandardCharsets.UTF_8));
+        }
+        if (file.exists()) {
+            file.delete();
+        }
+        if (!tmp.renameTo(file)) {
+            Log.w(TAG, "rename repo cache failed");
+            tmp.delete();
         }
     }
 
     private static List<RepoData.ModuleInfo> loadFromDisk(Context context) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String payload = prefs.getString(KEY_PAYLOAD, null);
-        if (payload == null || payload.isEmpty()) {
+        File file = cacheFile(context);
+        if (!file.isFile() || file.length() <= 0) {
             return null;
         }
-        try {
-            return parse(context, payload);
+        try (FileInputStream fis = new FileInputStream(file);
+             BufferedInputStream bis = new BufferedInputStream(fis);
+             GZIPInputStream gz = new GZIPInputStream(bis);
+             InputStreamReader reader = new InputStreamReader(gz, StandardCharsets.UTF_8)) {
+            return parse(context, reader);
         } catch (Throwable t) {
+            Log.w(TAG, "load repo cache failed", t);
             return null;
         }
     }
 
     /**
-     * 解析仓库接口返回；已安装应用清单用于计算每个模块的可用作用域。
+     * 流式解析仓库接口返回；已安装应用集合用于计算每个模块的可用作用域。
      */
-    private static List<RepoData.ModuleInfo> parse(Context context, String data) throws Exception {
-        List<IAppInfoProvider.AppInfo> pkgs = null;
+    private static List<RepoData.ModuleInfo> parse(Context context, Reader reader) throws Exception {
+        Set<String> installed = new HashSet<>();
         try {
-            pkgs = IAppInfoProvider.checkAndGetProvider(context).queryAllAppInfo();
+            List<IAppInfoProvider.AppInfo> pkgs =
+                    IAppInfoProvider.checkAndGetProvider(context).queryAllAppInfo();
+            if (pkgs != null) {
+                for (IAppInfoProvider.AppInfo pkg : pkgs) {
+                    if (pkg != null && pkg.packageName != null && !pkg.packageName.isEmpty()) {
+                        installed.add(pkg.packageName);
+                    }
+                }
+            }
         } catch (Throwable t) {
             Log.w(TAG, "query installed apps failed", t);
         }
 
-        JSONObject json = new JSONObject(data);
-        JSONArray array = json.getJSONArray("modules");
-        List<RepoData.ModuleInfo> result = new ArrayList<>(array.length());
-        for (int i = 0; i < array.length(); i++) {
-            JSONObject obj = array.getJSONObject(i);
-            RepoData.ModuleInfo info = new RepoData.ModuleInfo();
-            info.pkg = obj.optString("pkg");
-            info.author = obj.optString("author");
-            info.readme_text = obj.optString("readme_text");
-            info.readme_html = obj.optString("readme_html");
-            info.summary = obj.optString("summary");
-            info.desc = obj.optString("desc");
-            info.version_time = obj.optLong("createTime", obj.optLong("create_time", 0));
-            info.new_version_time = obj.optLong("new_update_time", 0);
-            info.new_version_name = obj.optString("new_version");
-            info.new_version_code = obj.optLong("new_version_code", 0);
-            info.xplspmax = obj.optInt("xplspmax", 0);
-            info.xplegacymax = obj.optInt("xplegacymax", 0);
-
-            Set<String> onlineScopes = new HashSet<>();
-            collectScopes(obj.optJSONArray("xp89scope"), onlineScopes);
-            collectScopes(obj.optJSONArray("xp100scope"), onlineScopes);
-            if (pkgs != null) {
-                for (String scope : onlineScopes) {
-                    for (IAppInfoProvider.AppInfo pkg : pkgs) {
-                        if (scope.equals(pkg.packageName)) {
-                            info.avail_apps.add(pkg.packageName);
-                        }
-                    }
+        List<RepoData.ModuleInfo> result = new ArrayList<>(2048);
+        JsonReader jr = new JsonReader(reader);
+        jr.setLenient(true);
+        jr.beginObject();
+        while (jr.hasNext()) {
+            String name = jr.nextName();
+            if ("modules".equals(name)) {
+                jr.beginArray();
+                while (jr.hasNext()) {
+                    result.add(readModule(jr, installed));
                 }
+                jr.endArray();
+            } else {
+                jr.skipValue();
             }
-            info.full_avail_apps.addAll(onlineScopes);
-            result.add(info);
         }
+        jr.endObject();
 
-        result.sort((o1, o2) -> -Long.compare(o1.new_version_time, o2.new_version_time));
-        result.sort((o1, o2) -> Integer.compare(o2.avail_apps.size(), o1.avail_apps.size()));
+        result.sort((o1, o2) -> {
+            int byAvail = Integer.compare(o2.avail_apps.size(), o1.avail_apps.size());
+            if (byAvail != 0) {
+                return byAvail;
+            }
+            return Long.compare(o2.new_version_time, o1.new_version_time);
+        });
         return result;
     }
 
-    private static void collectScopes(JSONArray array, Set<String> out) {
-        if (array == null) {
+    private static RepoData.ModuleInfo readModule(JsonReader jr, Set<String> installed) throws IOException {
+        RepoData.ModuleInfo info = new RepoData.ModuleInfo();
+        info.pkg = "";
+        info.author = "";
+        info.readme_text = "";
+        info.readme_html = "";
+        info.summary = "";
+        info.desc = "";
+        info.new_version_name = "";
+        jr.beginObject();
+        while (jr.hasNext()) {
+            String name = jr.nextName();
+            switch (name) {
+                case "pkg":
+                    info.pkg = nextString(jr);
+                    break;
+                case "author":
+                    info.author = nextString(jr);
+                    break;
+                case "readme_text":
+                    info.readme_text = nextString(jr);
+                    break;
+                case "readme_html":
+                    info.readme_html = nextString(jr);
+                    break;
+                case "summary":
+                    info.summary = nextString(jr);
+                    break;
+                case "desc":
+                    info.desc = nextString(jr);
+                    break;
+                case "createTime":
+                case "create_time": {
+                    long v = nextLong(jr);
+                    if (info.version_time == 0 || "createTime".equals(name)) {
+                        info.version_time = v;
+                    }
+                    break;
+                }
+                case "new_update_time":
+                    info.new_version_time = nextLong(jr);
+                    break;
+                case "new_version":
+                    info.new_version_name = nextString(jr);
+                    break;
+                case "new_version_code":
+                    info.new_version_code = nextLong(jr);
+                    break;
+                case "xplspmax":
+                    info.xplspmax = (int) nextLong(jr);
+                    break;
+                case "xplegacymax":
+                    info.xplegacymax = (int) nextLong(jr);
+                    break;
+                case "xp89scope":
+                case "xp100scope":
+                    readScopes(jr, info.full_avail_apps);
+                    break;
+                default:
+                    jr.skipValue();
+                    break;
+            }
+        }
+        jr.endObject();
+        if (!installed.isEmpty()) {
+            for (String scope : info.full_avail_apps) {
+                if (installed.contains(scope)) {
+                    info.avail_apps.add(scope);
+                }
+            }
+        }
+        return info;
+    }
+
+    private static String nextString(JsonReader jr) throws IOException {
+        JsonToken token = jr.peek();
+        if (token == JsonToken.NULL) {
+            jr.skipValue();
+            return "";
+        }
+        return jr.nextString();
+    }
+
+    private static long nextLong(JsonReader jr) throws IOException {
+        JsonToken token = jr.peek();
+        if (token == JsonToken.NUMBER) {
+            return jr.nextLong();
+        }
+        if (token == JsonToken.STRING) {
+            String value = jr.nextString();
+            try {
+                return Long.parseLong(value.trim());
+            } catch (Throwable ignored) {
+                return 0L;
+            }
+        }
+        jr.skipValue();
+        return 0L;
+    }
+
+    private static void readScopes(JsonReader jr, List<String> out) throws IOException {
+        JsonToken token = jr.peek();
+        if (token == JsonToken.NULL) {
+            jr.skipValue();
             return;
         }
-        for (int i = 0; i < array.length(); i++) {
-            String value = array.optString(i);
-            if (value != null && !value.isEmpty()) {
+        if (token != JsonToken.BEGIN_ARRAY) {
+            jr.skipValue();
+            return;
+        }
+        jr.beginArray();
+        while (jr.hasNext()) {
+            String value = nextString(jr);
+            if (!value.isEmpty() && !out.contains(value)) {
                 out.add(value);
             }
         }
+        jr.endArray();
     }
 
     /**

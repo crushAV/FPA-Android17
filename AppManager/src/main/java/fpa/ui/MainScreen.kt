@@ -31,7 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -105,7 +107,12 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
         LocalUiSpacing provides spacing,
         LocalAnimationColor provides themeSettings.animationColor
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // 在支持高刷的设备上（含 144Hz）请求高帧率档位，由系统按需调度
+                .preferredFrameRate(FrameRateCategory.High)
+        ) {
             // 被底栏采样为背景的内容层：列表会滚到液态玻璃底下并实时模糊
             Box(
                 modifier = Modifier

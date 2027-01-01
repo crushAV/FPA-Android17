@@ -218,6 +218,7 @@ Alias: %2$s</string>
     <string name="repo_filter_active_format">Filter: %1$s</string>
     <string name="repo_loading">Fetching repository…</string>
     <string name="repo_empty">No modules match</string>
+    <string name="repo_load_failed">Failed to load repository. Check your network and try again.</string>
     <string name="repo_apps_sheet_title">Supported apps</string>
     <string name="repo_applicable_count_format">This module supports %1$d apps on your device</string>
     <string name="repo_system_scope_warning">This module may not work with FPA loading</string>

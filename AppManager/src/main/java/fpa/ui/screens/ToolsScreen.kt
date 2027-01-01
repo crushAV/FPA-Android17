@@ -64,9 +64,10 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var showExportDirActions by remember { mutableStateOf(false) }
-    var exportInfo by remember { mutableStateOf(LastPatchExport.read(context)) }
-    var exportDir by remember { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(context)) }
-    var exportDirStoredLabel by remember { mutableStateOf(LastPatchExport.storedTargetLabel(context)) }
+    // 跟随主页状态刷新：从修补页返回后能立刻看到刚修补完的导出项
+    var exportInfo by remember(state) { mutableStateOf(LastPatchExport.read(context)) }
+    var exportDir by remember(state) { mutableStateOf<ExportTarget?>(LastPatchExport.savedTarget(context)) }
+    var exportDirStoredLabel by remember(state) { mutableStateOf(LastPatchExport.storedTargetLabel(context)) }
     val languageTag = AppLanguage.read(context)
     val systemLanguageLabel = stringResource(R.string.language_system)
     val exportTimeFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }

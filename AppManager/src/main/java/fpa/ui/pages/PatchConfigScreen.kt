@@ -1,7 +1,5 @@
 package fpa.ui.pages
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -22,16 +20,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.util.Log
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import fpa.ui.anim.FpaEaseOut
-import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
@@ -121,7 +113,6 @@ fun PatchConfigScreen(
     var showPrebuiltPicker by remember { mutableStateOf(false) }
     var noticeMessage by remember { mutableStateOf<String?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
-    var capsulePage by remember { mutableStateOf(0) }
 
     // 模块选择
     var moduleChoices by remember { mutableStateOf<List<ModuleChoice>?>(null) }
@@ -396,119 +387,79 @@ fun PatchConfigScreen(
                 if (!patchRunning) showExitConfirm = true
             }
         ) {
-            val capsuleBackdrop = rememberLayerBackdrop()
-            var capsuleHeightPx by remember { mutableStateOf(0) }
-            val capsuleHeight = with(LocalDensity.current) { capsuleHeightPx.toDp() }
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = spacing.horizontal)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(capsuleBackdrop)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scroll)
-                            .padding(horizontal = spacing.horizontal)
-                    ) {
-                        Spacer(Modifier.height(capsuleHeight + 12.dp))
+                // Hook 核心（保持 5.6 的卡片布局；内部选项使用可拖动的液态玻璃分段选择）
+                HookCoreSection(
+                    hookCore = hookCore,
+                    onHookCoreChange = { hookCore = it }
+                )
 
-                        // 签名与打包
-                        SigningSection(
-                            selectedSignName = selectedSignName,
-                            extraApkPath = extraApkPath,
-                            versionCodeText = versionCodeText,
-                            versionCodeError = versionCodeError,
-                            onVersionCodeChange = {
-                                versionCodeText = it
-                                versionCodeError = null
-                            },
-                            onPickSign = { showSignPicker = true },
-                            onPickPrebuilt = { showPrebuiltPicker = true }
-                        )
+                Spacer(Modifier.height(spacing.listGap))
 
-                        Spacer(Modifier.height(spacing.listGap))
+                // 过签方案（保持 5.6 的卡片布局；内部引擎与档位使用液态玻璃分段选择）
+                BypassSection(
+                    engine = engine,
+                    bypassType = bypassType,
+                    onEngineChange = { newEngine ->
+                        engine = newEngine
+                        bypassType = PatchConfig.coerceBypassType(newEngine, bypassType)
+                        ConfigUtils.writeInt("bypassSignEngine", newEngine)
+                    },
+                    onBypassTypeChange = { bypassType = it }
+                )
 
-                        // 高级选项
-                        AdvancedSection(
-                            expanded = advancedExpanded,
-                            onToggle = { advancedExpanded = !advancedExpanded },
-                            useDynamicLoader = dynamicLoaderEnabled,
-                            onUseDynamicLoaderChange = { dynamicLoaderEnabled = it },
-                            injectFileProvider = injectFileProvider,
-                            onInjectFileProviderChange = { injectFileProvider = it }
-                        )
+                Spacer(Modifier.height(spacing.listGap))
 
-                        Spacer(Modifier.height(spacing.listGap))
+                // 签名与打包
+                SigningSection(
+                    selectedSignName = selectedSignName,
+                    extraApkPath = extraApkPath,
+                    versionCodeText = versionCodeText,
+                    versionCodeError = versionCodeError,
+                    onVersionCodeChange = {
+                        versionCodeText = it
+                        versionCodeError = null
+                    },
+                    onPickSign = { showSignPicker = true },
+                    onPickPrebuilt = { showPrebuiltPicker = true }
+                )
 
-                        // 补丁形态
-                        StandaloneSection(
-                            standalone = standaloneMode,
-                            onStandaloneChange = { checked ->
-                                standaloneMode = checked
-                                if (!checked) {
-                                    embedded.clear()
-                                    pickedModules.clear()
-                                }
-                            },
-                            embedSummary = embedSummary,
-                            embeddedEmpty = embedded.isEmpty(),
-                            onScanModules = { scanModules() }
-                        )
+                Spacer(Modifier.height(spacing.listGap))
 
-                        Spacer(Modifier.height(24.dp))
-                    }
-                }
+                // 高级选项
+                AdvancedSection(
+                    expanded = advancedExpanded,
+                    onToggle = { advancedExpanded = !advancedExpanded },
+                    useDynamicLoader = dynamicLoaderEnabled,
+                    onUseDynamicLoaderChange = { dynamicLoaderEnabled = it },
+                    injectFileProvider = injectFileProvider,
+                    onInjectFileProviderChange = { injectFileProvider = it }
+                )
 
-                // 固定悬浮液态玻璃胶囊：Hook核心 / 过签方案；切换内容仅淡入淡出，内部选项的液态玻璃选中块左右滑动
-                FpaFloatingGlassBar(
-                    backdrop = capsuleBackdrop,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.horizontal)
-                        .onSizeChanged { capsuleHeightPx = it.height }
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedControl(
-                            options = listOf(
-                                context.getString(R.string.patch_hook_core),
-                                context.getString(R.string.patch_bypass_scheme)
-                            ),
-                            selectedIndex = capsulePage,
-                            onSelect = { capsulePage = it }
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Crossfade(
-                            targetState = capsulePage,
-                            animationSpec = tween(180, easing = FpaEaseOut),
-                            label = "patchCapsulePanel"
-                        ) { page ->
-                            if (page == 0) {
-                                HookCoreSelector(
-                                    hookCore = hookCore,
-                                    onHookCoreChange = { hookCore = it }
-                                )
-                            } else {
-                                BypassSelector(
-                                    engine = engine,
-                                    bypassType = bypassType,
-                                    onEngineChange = { newEngine ->
-                                        engine = newEngine
-                                        bypassType = PatchConfig.coerceBypassType(newEngine, bypassType)
-                                        ConfigUtils.writeInt("bypassSignEngine", newEngine)
-                                    },
-                                    onBypassTypeChange = { bypassType = it },
-                                    compact = true
-                                )
-                            }
+                Spacer(Modifier.height(spacing.listGap))
+
+                // 补丁形态
+                StandaloneSection(
+                    standalone = standaloneMode,
+                    onStandaloneChange = { checked ->
+                        standaloneMode = checked
+                        if (!checked) {
+                            embedded.clear()
+                            pickedModules.clear()
                         }
-                    }
-                }
+                    },
+                    embedSummary = embedSummary,
+                    embeddedEmpty = embedded.isEmpty(),
+                    onScanModules = { scanModules() }
+                )
+
+                Spacer(Modifier.height(24.dp))
             }
 
             // 底部摘要 + 开始按钮

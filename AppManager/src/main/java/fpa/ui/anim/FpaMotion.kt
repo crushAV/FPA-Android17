@@ -31,7 +31,7 @@ fun Modifier.fpaPressFeedback(
     pressedScale: Float = 0.97f
 ): Modifier = composed {
     var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (enabled && pressed) pressedScale else 1f,
         animationSpec = spring(
             dampingRatio = 0.55f,
@@ -40,9 +40,10 @@ fun Modifier.fpaPressFeedback(
         label = "fpaPressScale"
     )
     this
+        // 在图层阶段读取动画值，按压回弹时只更新 RenderNode 而不重组整项内容
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            scaleX = scale.value
+            scaleY = scale.value
         }
         .pointerInput(enabled) {
             if (!enabled) {

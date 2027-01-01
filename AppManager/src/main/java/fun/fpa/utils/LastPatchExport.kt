@@ -3,7 +3,6 @@ package `fun`.fpa.utils
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Log
 import `fun`.fpa.patcher.PatchConfig
@@ -377,18 +376,10 @@ object LastPatchExport {
     // ---------------- XPatch 风格目录导出 ----------------
 
     private fun defaultOutputDir(context: Context): File {
-        val preferred = File(
-            Environment.getExternalStorageDirectory(),
-            "Android/data/${context.packageName}/files/$OUTPUT_DIR_NAME"
-        )
-        try {
-            if (preferred.mkdirs() || preferred.isDirectory) {
-                if (preferred.canWrite()) return preferred
-            }
-        } catch (_: Throwable) {
-        }
-        val fallback = File(context.getExternalFilesDir(null) ?: context.filesDir, OUTPUT_DIR_NAME)
-        if (fallback.mkdirs() || fallback.isDirectory) return fallback
+        // 直接使用系统分配的专属外部目录（Android/data/<pkg>/files/输出），
+        // 避免手动拼接 /sdcard 在分区存储设备上不可写。
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, OUTPUT_DIR_NAME)
+        if (dir.mkdirs() || dir.isDirectory) return dir
         throw java.io.IOException("Failed to create export directory")
     }
 

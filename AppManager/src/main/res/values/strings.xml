@@ -221,6 +221,7 @@
     <string name="repo_filter_active_format">筛选：%1$s</string>
     <string name="repo_loading">正在拉取镜像仓库…</string>
     <string name="repo_empty">没有符合条件的模块</string>
+    <string name="repo_load_failed">模块仓库加载失败，请检查网络后重试</string>
     <string name="repo_apps_sheet_title">适用应用列表</string>
     <string name="repo_applicable_count_format">当前模块适用于你设备上的 %1$d 个应用</string>
     <string name="repo_system_scope_warning">此模块可能不适用于使用 FPA 加载</string>

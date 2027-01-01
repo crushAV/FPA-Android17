@@ -8,7 +8,6 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -50,8 +49,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +74,12 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 import fpa.ui.anim.FpaEaseOut
 import fpa.ui.theme.FpaTheme
 import fpa.ui.theme.GlassStyle
@@ -92,6 +99,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -242,7 +250,12 @@ fun FpaPage(
 ) {
     val colors = MiuixTheme.colorScheme
     val backdrop = rememberLayerBackdrop()
-    Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .preferredFrameRate(FrameRateCategory.High)
+            .background(colors.background)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -337,39 +350,48 @@ fun PageTopBar(
     }
 }
 
-/** 悬浮液态玻璃胶囊栏：置于内容层之上，实时模糊与提亮下方滚动内容。 */
+/** 悬浮液态玻璃胶囊栏：置于内容层之上，实时模糊、折射与高光提亮下方滚动内容。 */
 @Composable
 fun FpaFloatingGlassBar(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
+    shape: Shape = Capsule(),
     content: @Composable RowScope.() -> Unit
 ) {
     val glass = LocalGlassStyle.current
     val surface = if (glass.isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
     val rim = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = if (glass.isLight) 0.72f else 0.24f),
-            Color.White.copy(alpha = 0.03f)
+            Color.White.copy(alpha = if (glass.isLight) 0.78f else 0.30f),
+            Color.White.copy(alpha = 0.04f)
         )
     )
+    val lensPx = with(LocalDensity.current) { (glass.lensDp * 0.45f).toPx() }
+    val innerShadowRadius = 8.dp
     Row(
         modifier = modifier
-            .animateContentSize()
-            .shadow(8.dp, shape, clip = false)
-            .clip(shape)
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
                 effects = {
                     vibrancy()
                     blur(glass.blurDp.toPx())
+                    lens(lensPx, lensPx)
+                },
+                highlight = {
+                    Highlight.Default.copy(alpha = if (glass.isLight) 0.86f else 0.58f)
+                },
+                shadow = {
+                    Shadow(alpha = if (glass.isLight) 0.16f else 0.30f)
+                },
+                innerShadow = {
+                    InnerShadow(radius = innerShadowRadius, alpha = if (glass.isLight) 0.10f else 0.18f)
                 },
                 onDrawSurface = {
                     drawRect(surface.copy(alpha = glass.surfaceAlpha))
                 }
             )
-            .border(1.dp, rim, shape)
+            .border(0.8.dp, rim, shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
@@ -392,15 +414,20 @@ fun FpaSheet(
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val offsetPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val sheetShape = remember { RoundedCornerShape(28.dp) }
     LaunchedEffect(Unit) {
         appear.animateTo(1f, tween(300, easing = FpaEaseOut))
     }
     fun resetAfterClose() {
-        closing = false
+        // 父级正常关闭时本浮层会在下一帧移出组合，作用域随之取消；
+        // 若父级拒绝关闭（例如补丁进行中），延时后恢复显示与交互，避免停在不可见状态。
         scope.launch {
+            delay(60)
+            closing = false
             backProgress.snapTo(0f)
-            appear.snapTo(0f)
-            appear.animateTo(1f, tween(240, easing = FpaEaseOut))
+            if (appear.value < 0.999f) {
+                appear.animateTo(1f, tween(200, easing = FpaEaseOut))
+            }
         }
     }
     val dismiss: () -> Unit = {
@@ -443,30 +470,32 @@ fun FpaSheet(
             throw c
         }
     }
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 返回手势进行时，底层页面被动画色轻微染色，突出层级
-        val backP = backProgress.value
-        if (backP > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(animationColor.copy(alpha = 0.22f * backP))
-            )
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .preferredFrameRate(FrameRateCategory.High)
+            // 返回手势进行时，底层页面被动画色轻微染色；在绘制阶段读取进度，避免每个手势事件触发重组
+            .drawBehind {
+                val p = backProgress.value
+                if (p > 0.001f) {
+                    drawRect(animationColor.copy(alpha = 0.18f * p))
+                }
+            }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = backProgress.value
                     val a = appear.value
-                    alpha = a * (1f - p * 0.12f)
-                    translationX = p * size.width * 0.22f
+                    alpha = a * (1f - p * 0.14f)
+                    translationX = p * size.width * 0.24f
                     translationY = (1f - a) * offsetPx
-                    val scale = 1f - p * 0.055f
+                    val scale = 1f - p * 0.045f
                     scaleX = scale
                     scaleY = scale
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    shape = RoundedCornerShape((28f * p).dp)
+                    shape = sheetShape
                     clip = p > 0.001f
                 }
         ) {
