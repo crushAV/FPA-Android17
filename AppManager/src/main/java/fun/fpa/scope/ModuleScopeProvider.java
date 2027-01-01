@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import fun.fpa.FPAApp;
+import fun.fpa.IRemoteService;
 import fun.fpa.helper.AppHelper;
 import fun.fpa.provider.IAppInfoProvider;
 import fun.fpa.utils.DataUtils;
@@ -392,8 +393,9 @@ public class ModuleScopeProvider {
      */
     private static void notifyRemoteScopeChanged() {
         try {
-            if (FPAApp.service != null) {
-                FPAApp.service.refreshXposedServices();
+            IRemoteService service = DaemonServiceController.getCachedRemoteService();
+            if (service != null) {
+                service.refreshXposedServices();
             }
         } catch (Exception e) {
             Log.w(TAG, "Failed to notify remote Xposed service refresh", e);

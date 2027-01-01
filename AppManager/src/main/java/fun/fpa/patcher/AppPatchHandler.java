@@ -44,6 +44,7 @@ import java.util.zip.ZipFile;
 import fun.fpa.BuildConfig;
 import fun.fpa.FPAApp;
 import fun.fpa.utils.DataUtils;
+import fun.fpa.utils.SigningUtils;
 import fun.fpa.utils.DocumentHelper;
 import fun.fpa.utils.FileUtils;
 import fun.fpa.utils.PMUtils;
@@ -632,19 +633,7 @@ public class AppPatchHandler {
      * 按 JKS → PKCS12 → BKS 依次尝试加载签名密钥库，兼容用户导入的各种格式与内置的 PKCS12。
      */
     private static KeyStore loadSignatureKeyStore(SignConfig signature) throws Exception {
-        Exception last = null;
-        for (String type : new String[]{"JKS", "PKCS12", "BKS"}) {
-            try {
-                KeyStore keyStore = KeyStore.getInstance(type);
-                try (FileInputStream in = new FileInputStream(signature.path)) {
-                    keyStore.load(in, signature.key.toCharArray());
-                }
-                return keyStore;
-            } catch (Exception e) {
-                last = e;
-            }
-        }
-        throw last;
+        return SigningUtils.loadKeyStore(signature.path, signature.key);
     }
 
     /**

@@ -332,7 +332,7 @@ fun FpaMessageDialog(
     message: String?,
     confirmText: String? = null,
     dismissText: String? = null,
-    onConfirm: () -> Unit = {},
+    onConfirm: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
@@ -357,7 +357,10 @@ fun FpaMessageDialog(
                 if (dismissText != null) {
                     TextButton(text = dismissText, onClick = onDismiss)
                 }
-                TextButton(text = confirmText ?: stringResource(R.string.common_got_it), onClick = onConfirm)
+                TextButton(
+                    text = confirmText ?: stringResource(R.string.common_got_it),
+                    onClick = { (onConfirm ?: onDismiss).invoke() }
+                )
             }
         }
     }

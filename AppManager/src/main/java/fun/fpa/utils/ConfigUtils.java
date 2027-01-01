@@ -24,4 +24,22 @@ public class ConfigUtils {
         editor.putInt(key, value);
         editor.apply();
     }
+
+    /**
+     * 读取String相关内容。
+     */
+    public static String readString(String key, String defaultValue) {
+        SharedPreferences sp = FPAApp.appContext.getSharedPreferences("CONFIG", 0);
+        return sp.getString(key, defaultValue);
+    }
+
+    /**
+     * 写入String相关内容。
+     */
+    public static void writeString(String key, String value) {
+        SharedPreferences sp = FPAApp.appContext.getSharedPreferences("CONFIG", 0);
+        SharedPreferences.Editor editor = sp.edit();
+        editor.putString(key, value);
+        editor.apply();
+    }
 }

@@ -7,6 +7,7 @@ import `fun`.fpa.R
 import `fun`.fpa.RemoteInstallResult
 import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
 import `fun`.fpa.utils.PMUtils
@@ -41,7 +42,7 @@ private fun ensureInstallSucceeded(result: RemoteInstallResult?, onFailure: (Str
 
 /** 安装 Patch 产物：有 Shizuku 权限时走远程安装，否则调起系统安装器。 */
 internal fun doInstall(context: Context, config: PatchConfig, onFailure: (String) -> Unit) {
-    if (ShizukuHelper.hasPermission() && FPAApp.service != null) {
+    if (ShizukuHelper.hasPermission() && DaemonServiceController.isConnected()) {
         Async.runLoading(context) { operator ->
             try {
                 operator.setText(context.getString(R.string.repo_installing))
@@ -52,7 +53,9 @@ internal fun doInstall(context: Context, config: PatchConfig, onFailure: (String
                     paths.addAll(splits)
                     val stage = PMUtils.stageForRemoteInstall(context, paths)
                     try {
-                        val result = FPAApp.service.installApks(stage.stagedPaths.toTypedArray())
+                        val result = DaemonServiceController.callWithReconnect<RemoteInstallResult>(10) { svc ->
+                            svc.installApks(stage.stagedPaths.toTypedArray())
+                        }
                         if (!ensureInstallSucceeded(result) { msg -> onFailure(msg) }) return@runLoading
                     } finally {
                         stage.cleanup()
@@ -64,7 +67,9 @@ internal fun doInstall(context: Context, config: PatchConfig, onFailure: (String
                         java.util.Collections.singletonList(config.targetApkPath)
                     )
                     try {
-                        val result = FPAApp.service.installApk(stage.stagedPaths[0])
+                        val result = DaemonServiceController.callWithReconnect<RemoteInstallResult>(10) { svc ->
+                            svc.installApk(stage.stagedPaths[0])
+                        }
                         if (!ensureInstallSucceeded(result) { msg -> onFailure(msg) }) return@runLoading
                     } finally {
                         stage.cleanup()
@@ -87,11 +92,13 @@ internal fun doInstall(context: Context, config: PatchConfig, onFailure: (String
 
 /** 卸载原 App（签名冲突时使用），同样优先走 Shizuku 远程卸载。 */
 internal fun doUninstall(context: Context, config: PatchConfig, onFailure: (String) -> Unit) {
-    if (ShizukuHelper.hasPermission() && FPAApp.service != null) {
+    if (ShizukuHelper.hasPermission() && DaemonServiceController.isConnected()) {
         Async.runLoading(context) { operator ->
             try {
                 operator.setText(context.getString(R.string.patch_uninstalling))
-                FPAApp.service.uninstallApk(config.packageName)
+                DaemonServiceController.callWithReconnect<Unit>(10) { svc ->
+                    svc.uninstallApk(config.packageName)
+                }
                 FPAApp.toast(context.getString(R.string.patch_uninstalled))
             } catch (t: Throwable) {
                 Async.runOnUi { onFailure(t.message ?: t.toString()) }

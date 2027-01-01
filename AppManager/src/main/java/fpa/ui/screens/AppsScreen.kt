@@ -253,6 +253,30 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
+                    title = stringResource(R.string.apps_op_launch),
+                    summary = stringResource(R.string.apps_op_launch_summary),
+                    onClick = {
+                        opsTarget = null
+                        actions.launchApp(target)
+                    }
+                )
+                BasicComponent(
+                    title = stringResource(R.string.apps_op_force_stop),
+                    summary = stringResource(R.string.apps_op_force_stop_summary),
+                    onClick = {
+                        opsTarget = null
+                        actions.forceStopApp(target)
+                    }
+                )
+                BasicComponent(
+                    title = stringResource(R.string.apps_op_restart),
+                    summary = stringResource(R.string.apps_op_restart_summary),
+                    onClick = {
+                        opsTarget = null
+                        actions.restartApp(target)
+                    }
+                )
+                BasicComponent(
                     title = stringResource(R.string.apps_op_dexopt),
                     summary = stringResource(R.string.apps_op_dexopt_summary),
                     onClick = {

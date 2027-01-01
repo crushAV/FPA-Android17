@@ -2,9 +2,7 @@
 
 package `fun`.fpa
 
-import android.content.ComponentName
 import android.content.Intent
-import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -12,7 +10,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
@@ -34,6 +31,7 @@ import `fun`.fpa.patcher.Patcher_PrePatch
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.scope.ModuleScopeProvider
+import `fun`.fpa.utils.AppDataCleaner
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
 import `fun`.fpa.utils.SigningUtils
@@ -94,25 +92,9 @@ class MainActivity : FpaActivity() {
     @Volatile
     private var reloadingApps = false
 
-    private val shizukuServiceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            if (service != null && service.pingBinder()) {
-                FPAApp.service = IRemoteService.Stub.asInterface(service)
-                DaemonServiceController.cacheRemoteService(FPAApp.service)
-                try {
-                    FPAApp.service.refreshXposedServices()
-                    runOnUiThread { updateShizukuStatus(true) }
-                } catch (e: Exception) {
-                    Log.e("FPA_SCOPE", "Shizuku service err: ", e)
-                }
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            FPAApp.service = null
-            DaemonServiceController.cacheRemoteService(null)
-            DaemonServiceController.connectDaemonInBackground()
-            runOnUiThread { updateShizukuStatus(false) }
+    private val shizukuListener = object : DaemonServiceController.Listener {
+        override fun onServiceStateChanged(connected: Boolean) {
+            refreshSystemState()
         }
     }
 
@@ -135,10 +117,15 @@ class MainActivity : FpaActivity() {
                     startActivity(ModuleScopeActivity.createIntent(this, item.packageName))
                 }
             },
+            launchApp = { item -> launchPatchedApp(item) },
+            forceStopApp = { item -> forceStopApp(item) },
+            restartApp = { item -> restartPatchedApp(item) },
             dexOpt = { item -> dexOpt(item) },
             viewLog = { item ->
                 startActivity(LogViewerActivity.createIntent(this, item.packageName, item.appName))
             },
+            cleanCache = { cleanCache() },
+            clearData = { clearAppData() },
             rePatch = { item ->
                 Patcher_PrePatch.doProcess(this, item.apkPath, item.splitPath, true)
             },
@@ -161,6 +148,8 @@ class MainActivity : FpaActivity() {
                 themePrefs.save(settings)
             }
         )
+
+        DaemonServiceController.addListener(shizukuListener)
 
         setContent {
             FpaTheme(settings = themeSettings) {
@@ -228,6 +217,9 @@ class MainActivity : FpaActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (ShizukuHelper.isEnabled() && ShizukuHelper.hasPermission() && !DaemonServiceController.isConnected()) {
+            DaemonServiceController.ensureConnected()
+        }
         refreshSystemState()
         if (Environment.isExternalStorageManager()) {
             syncPatchedAppScopes()
@@ -235,6 +227,7 @@ class MainActivity : FpaActivity() {
     }
 
     override fun onDestroy() {
+        DaemonServiceController.removeListener(shizukuListener)
         onAppListChangedCallback = null
         reloadingApps = false
         super.onDestroy()
@@ -248,7 +241,7 @@ class MainActivity : FpaActivity() {
         uiState.allFilesGranted = Environment.isExternalStorageManager()
         uiState.shizukuEnabled = ShizukuHelper.isEnabled()
         uiState.shizukuGranted = ShizukuHelper.hasPermission()
-        uiState.shizukuConnected = FPAApp.service != null
+        uiState.shizukuConnected = DaemonServiceController.isConnected()
         uiState.userManageAvailable = shouldShowUserManage()
     }
 
@@ -256,7 +249,7 @@ class MainActivity : FpaActivity() {
         return UserUtils.getSelfUserId() == 0 &&
             ShizukuHelper.isEnabled() &&
             ShizukuHelper.hasPermission() &&
-            DaemonServiceController.getCachedRemoteService() != null
+            DaemonServiceController.isConnected()
     }
 
     private fun showDebugBuildNotice() {
@@ -269,12 +262,7 @@ class MainActivity : FpaActivity() {
     }
 
     private fun createBindShizukuService() {
-        try {
-            val args = DaemonServiceController.createUserServiceArgs()
-            Shizuku.bindUserService(args, shizukuServiceConnection)
-        } catch (t: Throwable) {
-            Log.w("MainActivity", "bindUserService", t)
-        }
+        DaemonServiceController.ensureConnected()
     }
 
     private fun onShizukuStatusBadgeClick() {
@@ -291,14 +279,17 @@ class MainActivity : FpaActivity() {
             }
             return
         }
+        if (!DaemonServiceController.isConnected()) {
+            createBindShizukuService()
+        }
         showUserServiceVersionDialog()
     }
 
     private fun showUserServiceVersionDialog() {
         var remoteNonce: String? = null
         try {
-            val svc = FPAApp.service
-            if (svc != null && svc.asBinder() != null && svc.asBinder().pingBinder()) {
+            val svc = DaemonServiceController.getCachedRemoteService()
+            if (svc != null) {
                 remoteNonce = svc.buildNonce
             }
         } catch (t: Throwable) {
@@ -326,30 +317,8 @@ class MainActivity : FpaActivity() {
     }
 
     private fun restartShizukuUserService() {
-        val args = DaemonServiceController.createUserServiceArgs()
-        try {
-            Shizuku.unbindUserService(args, shizukuServiceConnection, true)
-        } catch (t: Throwable) {
-            Log.w("MainActivity", "unbindUserService", t)
-        }
-        FPAApp.service = null
-        DaemonServiceController.cacheRemoteService(null)
-        updateShizukuStatus(false)
-        Handler(Looper.getMainLooper()).postDelayed({
-            try {
-                Shizuku.bindUserService(args, shizukuServiceConnection)
-            } catch (t: Throwable) {
-                Log.e("MainActivity", "bindUserService after restart", t)
-                toast(getString(R.string.user_service_restart_failed))
-            }
-        }, 400L)
-    }
-
-    private fun updateShizukuStatus(connected: Boolean) {
-        uiState.shizukuConnected = connected
-        uiState.shizukuEnabled = ShizukuHelper.isEnabled()
-        uiState.shizukuGranted = ShizukuHelper.hasPermission()
-        uiState.userManageAvailable = shouldShowUserManage()
+        DaemonServiceController.restartUserService()
+        refreshSystemState()
     }
 
     private fun ensureAllFilesAccessPermission() {
@@ -399,18 +368,136 @@ class MainActivity : FpaActivity() {
     }
 
     private fun dexOpt(item: PatchedAppItem) {
-        val service = FPAApp.service
-        if (ShizukuHelper.hasPermission() && service != null) {
-            Async.runLoading(this) { operator ->
-                operator.setText(getString(R.string.main_dexopt_running))
-                service.doDexOpt(item.packageName)
+        if (!ShizukuHelper.isEnabled() || !ShizukuHelper.hasPermission()) {
+            toast(getString(R.string.shizuku_disabled))
+            return
+        }
+        Async.runLoading(this) { operator ->
+            operator.setText(getString(R.string.main_dexopt_running))
+            try {
+                DaemonServiceController.callWithReconnect<String>(10) { service ->
+                    service.doDexOpt(item.packageName)
+                }
                 runOnUiThread {
                     Toast.makeText(this, getString(R.string.main_dexopt_complete), Toast.LENGTH_SHORT).show()
                 }
+            } catch (t: Throwable) {
+                Log.e("FPA_DEXOPT", "dexOpt failed", t)
+                val message = friendlyShizukuError(t)
+                runOnUiThread { toast(getString(R.string.main_dexopt_failed_format, message)) }
             }
-        } else {
-            toast(getString(R.string.shizuku_disabled))
         }
+    }
+
+    private fun launchPatchedApp(item: PatchedAppItem) {
+        val intent = packageManager.getLaunchIntentForPackage(item.packageName)
+        if (intent == null) {
+            toast(getString(R.string.apps_launch_no_launcher))
+            return
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        try {
+            startActivity(intent)
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "launch app failed", t)
+            toast(getString(R.string.apps_launch_failed_format, t.message ?: t.toString()))
+        }
+    }
+
+    private fun forceStopApp(item: PatchedAppItem) {
+        if (!ShizukuHelper.isEnabled() || !ShizukuHelper.hasPermission()) {
+            toast(getString(R.string.shizuku_disabled))
+            return
+        }
+        Async.runLoading(this) { operator ->
+            operator.setText(getString(R.string.apps_op_force_stop_running))
+            try {
+                DaemonServiceController.callWithReconnect<Unit>(10) { service ->
+                    service.forceStopPackage(item.packageName)
+                }
+                runOnUiThread { toast(getString(R.string.apps_op_force_stop_done, item.appName)) }
+            } catch (t: Throwable) {
+                Log.e("FPA_STOP", "forceStop failed", t)
+                val message = friendlyShizukuError(t)
+                runOnUiThread { toast(getString(R.string.apps_op_failed_format, message)) }
+            }
+        }
+    }
+
+    private fun restartPatchedApp(item: PatchedAppItem) {
+        val intent = packageManager.getLaunchIntentForPackage(item.packageName)
+        if (intent == null) {
+            toast(getString(R.string.apps_launch_no_launcher))
+            return
+        }
+        if (!ShizukuHelper.isEnabled() || !ShizukuHelper.hasPermission()) {
+            toast(getString(R.string.shizuku_disabled))
+            return
+        }
+        Async.runLoading(this) { operator ->
+            operator.setText(getString(R.string.apps_op_restart_running))
+            try {
+                DaemonServiceController.callWithReconnect<Unit>(10) { service ->
+                    service.forceStopPackage(item.packageName)
+                }
+                runOnUiThread {
+                    try {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                        startActivity(intent)
+                        toast(getString(R.string.apps_op_restart_done, item.appName))
+                    } catch (t: Throwable) {
+                        Log.w("MainActivity", "relaunch app failed", t)
+                        toast(getString(R.string.apps_launch_failed_format, t.message ?: t.toString()))
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e("FPA_RESTART", "restart failed", t)
+                val message = friendlyShizukuError(t)
+                runOnUiThread { toast(getString(R.string.apps_op_failed_format, message)) }
+            }
+        }
+    }
+
+    private fun friendlyShizukuError(t: Throwable): String {
+        val raw = t.message ?: t.toString()
+        return if (raw.contains("unavailable", ignoreCase = true) || t is android.os.DeadObjectException) {
+            getString(R.string.shizuku_connect_failed)
+        } else {
+            raw
+        }
+    }
+
+    private fun cleanCache() {
+        val appContext = applicationContext
+        Async.runCommon("fpa-clean-cache", {
+            try {
+                val freed = AppDataCleaner.clearCache(appContext)
+                runOnUiThread {
+                    if (freed > 0L) {
+                        toast(getString(R.string.tools_clean_cache_done_format, android.text.format.Formatter.formatShortFileSize(this, freed)))
+                    } else {
+                        toast(getString(R.string.tools_clean_cache_empty))
+                    }
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { toast(getString(R.string.tools_clean_cache_failed_format, t.message ?: t.toString())) }
+            }
+        })
+    }
+
+    private fun cleanAppData() {
+        val appContext = applicationContext
+        Async.runCommon("fpa-clear-data", {
+            try {
+                AppDataCleaner.clearData(appContext)
+                runOnUiThread {
+                    Toast.makeText(this, getString(R.string.tools_clear_data_done), Toast.LENGTH_SHORT).show()
+                    recreate()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { toast(getString(R.string.tools_clear_data_failed_format, t.message ?: t.toString())) }
+            }
+        })
     }
 
     private fun openLink(url: String) {

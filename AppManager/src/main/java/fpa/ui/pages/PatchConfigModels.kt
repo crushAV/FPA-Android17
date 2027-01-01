@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.patcher.SignConfig
 
 /** 描述单个 Patch 阶段的实时状态。 */
 internal class PatchStage(val id: Int, val title: String, initialStatus: Int) {
@@ -23,6 +24,16 @@ internal fun clampSignIndex(index: Int, size: Int): Int {
     if (size <= 0) return 0
     if (index < 0) return 0
     return if (index >= size) size - 1 else index
+}
+
+/** 优先按签名 ID 定位，找不到时退回旧版按索引保存的选择。 */
+internal fun resolveSignIndex(signConfigs: List<SignConfig>, signId: String, fallbackIndex: Int): Int {
+    if (signConfigs.isEmpty()) return 0
+    if (signId.isNotEmpty()) {
+        val found = signConfigs.indexOfFirst { it.p_custom_id == signId }
+        if (found >= 0) return found
+    }
+    return clampSignIndex(fallbackIndex, signConfigs.size)
 }
 
 internal fun hookCoreLabelRes(core: Int): Int = when (core) {

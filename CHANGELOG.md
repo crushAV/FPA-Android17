@@ -1,5 +1,33 @@
 # Changelog
 
+## [5.5.2] - 2027-01-01
+
+修复版本：重构 Shizuku 连接与 DexOpt、补齐主页长按操作、增强签名管理与工具页存储清理。
+
+### Shizuku 与 DexOpt
+
+- **重构 Shizuku UserService 连接管理**：`DaemonServiceController` 统一负责持久绑定、主线程状态回调、`pingBinder` 存活校验、`linkToDeath` 监听、断线自动重连（最多 5 次指数退避）与超时重试；修复 `refreshXposedServices()` 抛异常时状态永远停在「Shizuku 已授权 · 正在连接」的问题，并通过 `MainActivity` 监听器实时刷新连接状态与用户管理可用状态
+- **修复 DexOpt 的 DeadObjectException**：`doDexOpt` 改为返回执行结果字符串，远程调用统一走 `callWithReconnect`（binder 死亡/DeadObjectException 时清理缓存、自动重连并重试一次），失败改为 Toast 提示具体原因而不抛出原始异常
+- **DexOpt 改为真正加速**：daemon 内优先执行 `cmd package compile -m speed -f <pkg>`，失败时回退到 `IPackageManager.performDexOptMode(pkg, true, "speed", ...)`；不再使用原来的 `verify` 过滤
+- 安装、卸载与仓库下载安装等远程调用同样接入死 binder 重试，降低 Shizuku 重连后的偶发失败
+
+### 主页长按应用菜单
+
+- 长按已修补应用的菜单按顺序补齐为：**启动**（立刻启动应用）/ **立即停止**（通过 Shizuku `am force-stop` 立即终止进程）/ **重新启动**（停止后重新拉起应用并 Toast 结果）/ DexOpt 优化 / 查看运行日志 / 重新 Patch
+- 新增 `IRemoteService.forceStopPackage(String)`（事务号 27）与 `MainActions.launchApp` / `forceStopApp` / `restartApp`；无启动入口或无 Shizuku 权限时给出明确提示
+
+### 签名管理
+
+- **保存前校验密钥库**：校验名称、密钥库密码、别名与别名密码非空，并实际加载密钥库（JKS / PKCS12 / BKS）确认别名存在且为私钥条目、别名密码正确，失败时弹出具体原因而不是等到打包阶段才报错；`AppPatchHandler` 复用同一加载逻辑
+- **修复签名选择错位**：`PatchConfigScreen` 改为按签名 ID（`useSignConfigId`）保存当前选择并自动迁移旧版索引，新增/删除签名后不再选错；`ConfigUtils` 新增字符串读写
+- **签名列表界面优化**：每项新增内置/自定义图标与「内置签名 · 别名 / 自定义签名 · 别名」摘要，去掉名称重复显示
+- **修复提示弹窗「确定」无响应**：补齐 `SignatureScreen` 与 `PatchConfigScreen` 提示弹窗的 `onConfirm`，并让 `FpaMessageDialog` 在未传 `onConfirm` 时默认执行 `onDismiss`
+
+### 工具页存储清理
+
+- 工具页「系统与服务」下方新增「存储」分区：**清理缓存**（清除 cacheDir / externalCacheDir 并提示释放大小）与 **清理数据**（二次确认后清除 SharedPreferences、自定义签名、仓库缓存、补丁配置与临时文件，保留 `fp.dex` 并重新释放内置签名，随后重新加载界面），图标与 zh / en / zh-rMO 三套文案齐全
+- 版本号 5.5.2（versionCode 59）
+
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
 ## [5.5] - 2027-01-01

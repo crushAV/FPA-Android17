@@ -102,11 +102,82 @@ public class FPADaemonService extends IRemoteService.Stub {
     }
 
     /**
-     * 处理doDexOpt相关逻辑。
+     * 处理doDexOpt相关逻辑：优先用 shell 的 cmd package compile -m speed -f 做完整
+     * speed 编译，失败时退回 IPackageManager.performDexOptMode(speed)。
      */
     @Override
-    public void doDexOpt(String pkgName) throws RemoteException {
-        manager.performDexOptMode(pkgName, false, "verify", true, true, null);
+    public String doDexOpt(String pkgName) throws RemoteException {
+        if (pkgName == null || pkgName.trim().isEmpty()) {
+            throw new RemoteException("Package name is empty");
+        }
+        String lastError = null;
+        try {
+            CommandResult result = execCommand(new String[]{
+                    "/system/bin/cmd", "package", "compile", "-m", "speed", "-f", pkgName
+            }, 180);
+            String output = result.output == null ? "" : result.output.trim();
+            if (result.exitCode == 0 && isCompileSuccess(output)) {
+                return output.isEmpty() ? "Success" : output;
+            }
+            lastError = "cmd package compile failed (exit=" + result.exitCode + "): " + output;
+        } catch (Throwable e) {
+            lastError = "cmd package compile error: " + e;
+        }
+        try {
+            if (manager == null) {
+                manager = IPackageManager.Stub.asInterface(ServiceManager.getService("package"));
+            }
+            if (manager != null) {
+                boolean ok = manager.performDexOptMode(pkgName, true, "speed", true, true, null);
+                if (ok) {
+                    return "Success";
+                }
+                lastError = (lastError == null ? "" : lastError + "; ") + "performDexOptMode returned false";
+            }
+        } catch (Throwable e) {
+            lastError = (lastError == null ? "" : lastError + "; ") + "performDexOptMode error: " + e;
+        }
+        throw new RemoteException("DexOpt failed: " + (lastError == null ? "unknown" : lastError));
+    }
+
+    /**
+     * 判断 cmd package compile 的输出是否表示成功。
+     */
+    private boolean isCompileSuccess(String output) {
+        if (output == null || output.isEmpty()) {
+            return true;
+        }
+        String lower = output.toLowerCase(java.util.Locale.ROOT);
+        return !(lower.contains("failure") || lower.contains("error")
+                || lower.contains("exception") || lower.contains("not found")
+                || lower.contains("unknown") || lower.contains("denied"));
+    }
+
+    /**
+     * 处理forceStopPackage相关逻辑：通过 shell 的 am force-stop 立即停止应用进程。
+     */
+    @Override
+    public void forceStopPackage(String pkgName) throws RemoteException {
+        if (pkgName == null || pkgName.trim().isEmpty()) {
+            throw new RemoteException("Package name is empty");
+        }
+        try {
+            int userId = resolveCurrentUserId();
+            CommandResult result = execCommand(new String[]{
+                    "/system/bin/am", "force-stop", "--user", String.valueOf(userId), pkgName
+            }, 30);
+            String output = result.output == null ? "" : result.output.trim();
+            String lower = output.toLowerCase(java.util.Locale.ROOT);
+            boolean hasError = lower.contains("error") || lower.contains("exception") || lower.contains("failure");
+            if (result.exitCode == 0 && !hasError) {
+                return;
+            }
+            throw new RemoteException("am force-stop failed (exit=" + result.exitCode + "): " + output);
+        } catch (RemoteException e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new RemoteException("force-stop error: " + e);
+        }
     }
 
     /**

@@ -23,7 +23,7 @@ public class FPAApp extends Application {
     public static Context appContext;
     public static String fp_path;
 
-    public static IRemoteService service;
+    public static volatile IRemoteService service;
 
     /**
      * 在主线程弹出一条短提示。

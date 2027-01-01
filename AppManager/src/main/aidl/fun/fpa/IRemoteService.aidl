@@ -15,7 +15,7 @@ interface IRemoteService {
 
      void uninstallApk(String packageName) = 17;
 
-     void doDexOpt(String pkgName) = 18;
+     String doDexOpt(String pkgName) = 18;
 
      RemoteInstallResult installApks(in String[] paths) = 20;
 
@@ -30,4 +30,6 @@ interface IRemoteService {
      int[] getPackageInstalledUsers(String packageName) = 25;
 
      RemoteInstallResult installExistingPackageAsUser(String packageName, int userId) = 26;
+
+     void forceStopPackage(String pkgName) = 27;
 }

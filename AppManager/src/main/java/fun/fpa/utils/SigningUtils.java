@@ -6,11 +6,16 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 
+import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.UnrecoverableKeyException;
 import java.util.Locale;
 
 /**
- * 应用签名工具类，用于读取当前 APK 的签名证书指纹。
+ * 应用签名工具类：读取当前 APK 的签名证书指纹，以及加载/校验用户导入的密钥库。
  */
 public final class SigningUtils {
     private SigningUtils() {
@@ -40,6 +45,97 @@ public final class SigningUtils {
             return builder.toString();
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /**
+     * 按 JKS → PKCS12 → BKS 依次尝试加载签名密钥库，兼容用户导入的各种格式与内置的 PKCS12。
+     */
+    public static KeyStore loadKeyStore(String path, String storePassword) throws Exception {
+        Exception last = null;
+        for (String type : new String[]{"JKS", "PKCS12", "BKS"}) {
+            try {
+                KeyStore keyStore = KeyStore.getInstance(type);
+                try (InputStream in = new FileInputStream(path)) {
+                    keyStore.load(in, storePassword == null ? new char[0] : storePassword.toCharArray());
+                }
+                return keyStore;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IllegalStateException("Unsupported keystore");
+    }
+
+    /**
+     * 从内存字节加载密钥库（用于导入新签名时的即时校验）。
+     */
+    public static KeyStore loadKeyStore(byte[] data, String storePassword) throws Exception {
+        Exception last = null;
+        for (String type : new String[]{"JKS", "PKCS12", "BKS"}) {
+            try {
+                KeyStore keyStore = KeyStore.getInstance(type);
+                try (InputStream in = new ByteArrayInputStream(data)) {
+                    keyStore.load(in, storePassword == null ? new char[0] : storePassword.toCharArray());
+                }
+                return keyStore;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IllegalStateException("Unsupported keystore");
+    }
+
+    /**
+     * 校验密钥库（文件路径）。
+     */
+    public static String validateKeyStore(String path, String storePassword, String alias, String aliasKey) {
+        KeyStore keyStore;
+        try {
+            keyStore = loadKeyStore(path, storePassword);
+        } catch (Exception e) {
+            return "store_invalid";
+        }
+        return validateLoadedKeyStore(keyStore, alias, aliasKey);
+    }
+
+    /**
+     * 校验密钥库（内存字节，用于导入前校验）。
+     */
+    public static String validateKeyStore(byte[] data, String storePassword, String alias, String aliasKey) {
+        KeyStore keyStore;
+        try {
+            keyStore = loadKeyStore(data, storePassword);
+        } catch (Exception e) {
+            return "store_invalid";
+        }
+        return validateLoadedKeyStore(keyStore, alias, aliasKey);
+    }
+
+    private static String validateLoadedKeyStore(KeyStore keyStore, String alias, String aliasKey) {
+        try {
+            if (!keyStore.containsAlias(alias)) {
+                return "alias_missing";
+            }
+            KeyStore.Entry entry;
+            try {
+                entry = keyStore.getEntry(alias, new KeyStore.PasswordProtection(
+                        aliasKey == null ? new char[0] : aliasKey.toCharArray()));
+            } catch (UnrecoverableKeyException e) {
+                return "alias_key_invalid";
+            } catch (Exception e) {
+                return "alias_key_invalid";
+            }
+            if (!(entry instanceof KeyStore.PrivateKeyEntry)) {
+                return "alias_missing";
+            }
+            KeyStore.PrivateKeyEntry privateKeyEntry = (KeyStore.PrivateKeyEntry) entry;
+            if (privateKeyEntry.getPrivateKey() == null || privateKeyEntry.getCertificate() == null) {
+                return "alias_missing";
+            }
+            return null;
+        } catch (Exception e) {
+            return "store_invalid";
         }
     }
 }

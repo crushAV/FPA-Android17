@@ -38,6 +38,7 @@ import `fun`.fpa.R
 import `fun`.fpa.patcher.SignConfig
 import `fun`.fpa.provider.SignatureProvider
 import `fun`.fpa.utils.DataUtils
+import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
@@ -115,6 +116,16 @@ fun SignatureScreen(onBack: () -> Unit) {
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (builtin) R.drawable.ic_shield else R.drawable.icon_signature
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .padding(end = 12.dp)
+                                        .size(24.dp),
+                                    tint = if (builtin) accent else colors.onSurfaceVariantSummary
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = sign.name ?: "",
@@ -127,20 +138,18 @@ fun SignatureScreen(onBack: () -> Unit) {
                                     Text(
                                         text = if (builtin) {
                                             context.getString(
-                                                R.string.signature_item_builtin_format,
-                                                sign.name ?: "",
+                                                R.string.signature_item_builtin_alias_format,
                                                 sign.alias ?: ""
                                             )
                                         } else {
                                             context.getString(
-                                                R.string.signature_item_format,
-                                                sign.name ?: "",
+                                                R.string.signature_item_custom_alias_format,
                                                 sign.alias ?: ""
                                             )
                                         },
                                         style = MiuixTheme.textStyles.footnote2,
                                         color = colors.onSurfaceVariantSummary,
-                                        maxLines = 3,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -206,28 +215,59 @@ fun SignatureScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = {
-                            val config = editing.existing ?: SignConfig()
-                            config.name = editing.name.trim()
-                            config.key = editing.key.trim()
-                            config.alias = editing.alias.trim()
-                            config.aliasKey = editing.aliasKey.trim()
-                            try {
-                                if (editing.existing != null) {
-                                    SignatureProvider.updateCustomSignature(config)
-                                    notice = context.getString(R.string.signature_saved)
-                                } else {
-                                    val bytes = editing.jksBytes
-                                    if (bytes == null) throw IllegalStateException(context.getString(R.string.signature_missing_file))
-                                    SignatureProvider.addNewCustomSignature(config, bytes)
-                                    notice = context.getString(R.string.signature_saved)
+                            val name = editing.name.trim()
+                            val storeKey = editing.key.trim()
+                            val alias = editing.alias.trim()
+                            val aliasKey = editing.aliasKey.trim()
+                            editing.name = name
+                            editing.key = storeKey
+                            editing.alias = alias
+                            editing.aliasKey = aliasKey
+                            val bytes = editing.jksBytes
+                            val existing = editing.existing
+                            val validationError: String? = when {
+                                name.isEmpty() -> context.getString(R.string.signature_error_name_empty)
+                                storeKey.isEmpty() -> context.getString(R.string.signature_error_store_key_empty)
+                                alias.isEmpty() -> context.getString(R.string.signature_error_alias_empty)
+                                aliasKey.isEmpty() -> context.getString(R.string.signature_error_alias_key_empty)
+                                existing == null && bytes == null -> context.getString(R.string.signature_missing_file)
+                                else -> {
+                                    val code = if (existing != null) {
+                                        SigningUtils.validateKeyStore(existing.path, storeKey, alias, aliasKey)
+                                    } else {
+                                        SigningUtils.validateKeyStore(bytes!!, storeKey, alias, aliasKey)
+                                    }
+                                    when (code) {
+                                        null -> null
+                                        "alias_missing" -> context.getString(R.string.signature_error_alias_missing)
+                                        "alias_key_invalid" -> context.getString(R.string.signature_error_alias_key_invalid)
+                                        else -> context.getString(R.string.signature_error_store_invalid)
+                                    }
                                 }
-                                reload()
-                                form = null
-                            } catch (t: Throwable) {
-                                notice = context.getString(
-                                    R.string.signature_save_failed_format,
-                                    t.message ?: t.toString()
-                                )
+                            }
+                            if (validationError != null) {
+                                notice = validationError
+                            } else {
+                                val config = existing ?: SignConfig()
+                                config.name = name
+                                config.key = storeKey
+                                config.alias = alias
+                                config.aliasKey = aliasKey
+                                try {
+                                    if (existing != null) {
+                                        SignatureProvider.updateCustomSignature(config)
+                                    } else {
+                                        SignatureProvider.addNewCustomSignature(config, bytes!!)
+                                    }
+                                    notice = context.getString(R.string.signature_saved)
+                                    reload()
+                                    form = null
+                                } catch (t: Throwable) {
+                                    notice = context.getString(
+                                        R.string.signature_save_failed_format,
+                                        t.message ?: t.toString()
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -274,6 +314,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                 title = context.getString(R.string.dialog_hint_title),
                 message = message,
                 confirmText = context.getString(R.string.dialog_ok),
+                onConfirm = { notice = null },
                 onDismiss = { notice = null }
             )
         }

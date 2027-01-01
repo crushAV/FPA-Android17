@@ -97,8 +97,9 @@ fun PatchConfigScreen(
     var versionCodeText by remember { mutableStateOf(packageInfo.longVersionCode.toString()) }
     var versionCodeError by remember { mutableStateOf<String?>(null) }
     var signConfigs by remember { mutableStateOf(SignatureProvider.getSignatures()) }
+    var signId by remember { mutableStateOf(ConfigUtils.readString("useSignConfigId", "") ?: "") }
     var signIndex by remember {
-        mutableStateOf(clampSignIndex(ConfigUtils.readInt("useSignConfig", 0), signConfigs.size))
+        mutableStateOf(resolveSignIndex(signConfigs, signId, ConfigUtils.readInt("useSignConfig", 0)))
     }
     var extraApkPath by remember { mutableStateOf(config.extra_app_apk_path) }
     val embedded = remember {
@@ -129,7 +130,13 @@ fun PatchConfigScreen(
 
     LaunchedEffect(resumeTick) {
         signConfigs = SignatureProvider.getSignatures()
-        if (signIndex >= signConfigs.size) signIndex = 0
+        signIndex = resolveSignIndex(signConfigs, signId, signIndex)
+        val chosen = signConfigs.getOrNull(signIndex)
+        if (chosen != null && chosen.p_custom_id != signId) {
+            signId = chosen.p_custom_id
+            ConfigUtils.writeString("useSignConfigId", signId)
+            ConfigUtils.writeInt("useSignConfig", signIndex)
+        }
         if (signConfigs.isEmpty()) showSignatureMissing = true
     }
 
@@ -480,6 +487,8 @@ fun PatchConfigScreen(
                 signIndex = signIndex,
                 onPick = { index ->
                     signIndex = index
+                    signId = signConfigs.getOrNull(index)?.p_custom_id ?: ""
+                    ConfigUtils.writeString("useSignConfigId", signId)
                     ConfigUtils.writeInt("useSignConfig", index)
                     showSignPicker = false
                 },
@@ -609,6 +618,7 @@ fun PatchConfigScreen(
                 title = context.getString(R.string.dialog_hint_title),
                 message = notice,
                 confirmText = context.getString(R.string.dialog_ok),
+                onConfirm = { noticeMessage = null },
                 onDismiss = { noticeMessage = null }
             )
         }

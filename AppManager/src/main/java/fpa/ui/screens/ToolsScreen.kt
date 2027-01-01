@@ -36,6 +36,7 @@ import `fun`.fpa.utils.AppLanguage
 import fpa.ui.MainActions
 import fpa.ui.MainUiState
 import fpa.ui.pages.FpaActionListDialog
+import fpa.ui.pages.FpaMessageDialog
 import androidx.compose.ui.res.stringResource
 
 @Composable
@@ -46,6 +47,7 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val context = LocalContext.current
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showClearDataConfirm by remember { mutableStateOf(false) }
     val languageTag = AppLanguage.read(context)
     val systemLanguageLabel = stringResource(R.string.language_system)
 
@@ -142,7 +144,46 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                     onClick = actions.openLogsHint
                 )
             }
+
+            Text(
+                text = stringResource(R.string.tools_section_storage),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                BasicComponent(
+                    title = stringResource(R.string.tools_clean_cache_title),
+                    summary = stringResource(R.string.tools_clean_cache_summary),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_clean_cache)
+                    },
+                    onClick = actions.cleanCache
+                )
+                BasicComponent(
+                    title = stringResource(R.string.tools_clear_data_title),
+                    summary = stringResource(R.string.tools_clear_data_summary),
+                    startAction = {
+                        ToolIcon(painter = R.drawable.ic_clear_data)
+                    },
+                    onClick = { showClearDataConfirm = true }
+                )
+            }
         }
+    }
+
+    if (showClearDataConfirm) {
+        FpaMessageDialog(
+            title = stringResource(R.string.tools_clear_data_title),
+            message = stringResource(R.string.tools_clear_data_confirm_message),
+            confirmText = stringResource(R.string.tools_clear_data_confirm),
+            dismissText = stringResource(R.string.dialog_cancel),
+            onConfirm = {
+                showClearDataConfirm = false
+                actions.clearData()
+            },
+            onDismiss = { showClearDataConfirm = false }
+        )
     }
 
     if (showLanguagePicker) {

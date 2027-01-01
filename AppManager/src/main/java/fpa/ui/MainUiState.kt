@@ -40,6 +40,12 @@ class MainActions(
     val pickInstalledApp: () -> Unit,
     val pickApkFile: () -> Unit,
     val openScope: (PatchedAppItem) -> Unit,
+    /** 立刻启动已修补应用。 */
+    val launchApp: (PatchedAppItem) -> Unit,
+    /** 通过 Shizuku 立即终止应用进程。 */
+    val forceStopApp: (PatchedAppItem) -> Unit,
+    /** 通过 Shizuku 停止后重新启动应用。 */
+    val restartApp: (PatchedAppItem) -> Unit,
     val dexOpt: (PatchedAppItem) -> Unit,
     val viewLog: (PatchedAppItem) -> Unit,
     val rePatch: (PatchedAppItem) -> Unit,
@@ -47,6 +53,10 @@ class MainActions(
     val openSignatures: () -> Unit,
     val openUsers: () -> Unit,
     val openLogsHint: () -> Unit,
+    /** 清理缓存目录。 */
+    val cleanCache: () -> Unit,
+    /** 清除本应用的全部本地数据并重新加载。 */
+    val clearData: () -> Unit,
     val onShizukuClick: () -> Unit,
     val onOpenAllFilesSettings: () -> Unit,
     val openLink: (String) -> Unit,

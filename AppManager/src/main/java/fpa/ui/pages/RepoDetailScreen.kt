@@ -40,8 +40,10 @@ import fpa.ui.components.SegmentedControl
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.FPAApp
+import `fun`.fpa.RemoteInstallResult
 import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.repo.RepoData
+import `fun`.fpa.scope.DaemonServiceController
 import `fun`.fpa.utils.HttpUtils
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.RandomUtils
@@ -345,11 +347,13 @@ private fun downloadAndInstall(context: Context, url: String, cachePath: String,
         operator.setText(context.getString(R.string.repo_downloading))
         HttpUtils.download(url, cachePath)
         operator.setText(context.getString(R.string.repo_preparing_install))
-        if (ShizukuHelper.hasPermission() && FPAApp.service != null) {
+        if (ShizukuHelper.hasPermission() && DaemonServiceController.isConnected()) {
             val stage = PMUtils.stageForRemoteInstall(context, java.util.Collections.singletonList(cachePath))
             try {
                 operator.setText(context.getString(R.string.repo_installing))
-                val result = FPAApp.service.installApk(stage.stagedPaths[0])
+                val result = DaemonServiceController.callWithReconnect<RemoteInstallResult>(10) { svc ->
+                    svc.installApk(stage.stagedPaths[0])
+                }
                 if (result == null) {
                     Async.runOnUi { onError("Install result is null") }
                 } else if (!result.success) {

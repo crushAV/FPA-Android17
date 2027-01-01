@@ -359,5 +359,42 @@ Alias: %2$s</string>
     <string name="refresh_release">Release to refresh</string>
     <string name="refresh_refreshing">Refreshing…</string>
     <string name="refresh_refreshed">Refreshed</string>
+
+    <string name="main_dexopt_failed_format">DexOpt failed: %1$s</string>
+    <string name="shizuku_connect_failed">Unable to connect to the Shizuku service, please try again later</string>
+    <string name="apps_op_launch">Launch</string>
+    <string name="apps_op_launch_summary">Launch the app now</string>
+    <string name="apps_op_force_stop">Stop now</string>
+    <string name="apps_op_force_stop_summary">Immediately kill the running process</string>
+    <string name="apps_op_force_stop_running">Stopping app…</string>
+    <string name="apps_op_force_stop_done">Stopped %1$s</string>
+    <string name="apps_op_restart">Restart</string>
+    <string name="apps_op_restart_summary">Stop and launch again</string>
+    <string name="apps_op_restart_running">Restarting app…</string>
+    <string name="apps_op_restart_done">Restarted %1$s</string>
+    <string name="apps_op_failed_format">Operation failed: %1$s</string>
+    <string name="apps_launch_no_launcher">The app has no launchable activity</string>
+    <string name="apps_launch_failed_format">Failed to launch: %1$s</string>
+    <string name="signature_error_name_empty">Please enter a signature name</string>
+    <string name="signature_error_store_key_empty">Please enter the store key</string>
+    <string name="signature_error_alias_empty">Please enter the alias</string>
+    <string name="signature_error_alias_key_empty">Please enter the alias key</string>
+    <string name="signature_error_store_invalid">Cannot open keystore: wrong password or corrupted file</string>
+    <string name="signature_error_alias_missing">Alias not found, or it is not a private key entry</string>
+    <string name="signature_error_alias_key_invalid">Wrong alias key</string>
+    <string name="signature_item_builtin_alias_format">Built-in signature · alias: %1$s</string>
+    <string name="signature_item_custom_alias_format">Custom signature · alias: %1$s</string>
+    <string name="tools_section_storage">Storage</string>
+    <string name="tools_clean_cache_title">Clear cache</string>
+    <string name="tools_clean_cache_summary">Clear temporary files and cache without affecting settings or installed apps</string>
+    <string name="tools_clear_data_title">Clear data</string>
+    <string name="tools_clear_data_summary">Clear all settings, custom signatures, cache and configuration</string>
+    <string name="tools_clear_data_confirm_message">Clear all data of this app?\n\nThis removes appearance and language settings, custom signatures, repository cache, patch configuration and temporary files.\nInstalled patched apps are not uninstalled. The app will reset to its initial state and reload.</string>
+    <string name="tools_clear_data_confirm">Clear</string>
+    <string name="tools_clean_cache_done_format">Cleared %1$s of cache</string>
+    <string name="tools_clean_cache_empty">Cache is already empty</string>
+    <string name="tools_clean_cache_failed_format">Failed to clear cache: %1$s</string>
+    <string name="tools_clear_data_done">Data cleared; the app will reload</string>
+    <string name="tools_clear_data_failed_format">Failed to clear data: %1$s</string>
 </resources>
 
