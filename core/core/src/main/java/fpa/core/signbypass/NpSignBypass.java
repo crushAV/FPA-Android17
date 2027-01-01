@@ -22,7 +22,8 @@ import fpa.hook.FPAHook;
  * 1 basic   —— Java IO 重定向（ZipFile/FileInputStream）+ 原生 open 重定向
  * 2 high    —— 在 basic 之上补齐 getPackageArchiveInfo / hasSigningCertificate / getApplicationInfo
  * 3 extreme —— 在 high 之上 hook ApplicationInfo(Parcel)，覆盖 binder 反序列化路径
- * 4 seccomp —— 与 extreme 同级的 Java 覆盖，native 侧换用 stat 大小伪装的重定向
+ * 4 seccomp —— 与 extreme 同级的 Java 覆盖，native 侧换用纯 Seccomp-BPF + SIGSYS 重定向
+ *              （NPatch 上游 624973e3 的 SeccompV 移植；失败时回退到 open/stat 伪装实现）
  *
  * 与 FPA 引擎的差别在于：NPatch 从 Java 侧读写自己 APK 时也要拿到原始包，
  * 因此除 PM 层外还需要处理 java.io / java.util.zip 的路径。
@@ -76,10 +77,22 @@ class NpSignBypass extends BaseNativeSignBypass {
         }
 
         if (type == AppEnv.BYPASS_SIGN_PLT) {
-            boolean ok = NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
-            FPAHook.log0("FPA", "np seccomp redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+            // 上游最新 4 档：纯 Seccomp-BPF（SIGSYS 信号处理，不 inline hook libc）
+            boolean ok = NativeCalls.enable_io_redirect_seccomp_np(AppEnv.selfApk, target);
+            if (ok) {
+                // 再叠一层 open/stat/maps/dl_iterate 过滤（seccompV 本身不处理 maps 与 phdr 枚举）
+                boolean extra = NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
+                FPAHook.log0("FPA", "np seccomp-v redirect ok (io supplement=" + extra + ") "
+                        + AppEnv.selfApk + " -> " + target);
+            } else {
+                ok = NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
+                FPAHook.log0("FPA", "np seccomp-v unavailable, fallback io redirect ok=" + ok);
+            }
         } else {
-            NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+            boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+            if (!ok) {
+                FPAHook.log0("FPA", "np io redirect not installed (dobby)");
+            }
         }
         FPAHook.log0("FPA", "np bypass enabled level=" + type);
     }

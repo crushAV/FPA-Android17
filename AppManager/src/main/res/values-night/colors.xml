@@ -35,4 +35,7 @@
     <color name="fpa_surface_container">#1A211E</color>
     <color name="fpa_surface_container_high">#242B28</color>
     <color name="fpa_surface_container_highest">#2F3633</color>
+
+    <!-- 启动页品牌底色（深色） -->
+    <color name="fpa_splash_background">#0A0C10</color>
 </resources>

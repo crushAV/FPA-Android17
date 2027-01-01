@@ -14,8 +14,11 @@
 #include <string.h>
 #include <mutex>
 #include <string>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <unistd.h>
 
 #include "bypass_state.h"
 #include "dobby.h"
@@ -32,6 +35,7 @@ void logp(const char *fmt, ...) {
 }
 
 using openat_t = int (*)(int, const char *, int, ...);
+using openat2_t = int (*)(int, const char *, void *, size_t);
 using open_t = int (*)(const char *, int, ...);
 using fopen_t = FILE *(*)(const char *, const char *);
 using stat_t = int (*)(const char *, struct stat *);
@@ -45,6 +49,7 @@ bool g_installed = false;
 bool g_install_ok = false;
 
 dobby_dummy_func_t g_openat_raw = nullptr;
+dobby_dummy_func_t g_openat2_raw = nullptr;
 dobby_dummy_func_t g_open_raw = nullptr;
 dobby_dummy_func_t g_fopen_raw = nullptr;
 dobby_dummy_func_t g_stat_raw = nullptr;
@@ -53,6 +58,90 @@ dobby_dummy_func_t g_fstatat_raw = nullptr;
 dobby_dummy_func_t g_statx_raw = nullptr;
 dobby_dummy_func_t g_dl_iterate_raw = nullptr;
 std::atomic<int> g_stat_hit{0};
+int g_maps_hit = 0;
+
+int openat_hook(int dirfd, const char *path, int flags, ...);
+bool is_injected_module(const char *name);
+
+/**
+ * 判断 path 是否指向 /proc 下的 maps / smaps。
+ *
+ * 安全 SDK 通过读 /proc/self/maps 找注入库（libfpacore/libpine 等），
+ * 光过滤 dl_iterate_phdr 不够，还要在这里返回一份剔除了注入条目的内存文件。
+ */
+bool is_proc_maps(const char *path) {
+    if (path == nullptr || strncmp(path, "/proc/", 6) != 0) {
+        return false;
+    }
+    size_t len = strlen(path);
+    if (len >= 5 && strcmp(path + len - 5, "/maps") == 0) {
+        return true;
+    }
+    return len >= 6 && strcmp(path + len - 6, "/smaps") == 0;
+}
+
+bool hidden_line(const std::string &line) {
+    if (is_injected_module(line.c_str())) {
+        return true;
+    }
+    if (line.find("/xp/") != std::string::npos) {
+        return true;
+    }
+    return line.find("libnpth") != std::string::npos;
+}
+
+/** 用 memfd 生成一份过滤后的 maps 内容，失败返回 -1。 */
+int build_filtered_maps() {
+    open_t raw = reinterpret_cast<open_t>(g_open_raw);
+    if (raw == nullptr) {
+        return -1;
+    }
+    int source = raw("/proc/self/maps", O_RDONLY | O_CLOEXEC, 0);
+    if (source < 0) {
+        return -1;
+    }
+    std::string content;
+    char buffer[8192];
+    ssize_t got;
+    while ((got = ::read(source, buffer, sizeof(buffer))) > 0) {
+        content.append(buffer, static_cast<size_t>(got));
+    }
+    ::close(source);
+    std::string filtered;
+    filtered.reserve(content.size());
+    size_t start = 0;
+    while (start < content.size()) {
+        size_t end = content.find('\n', start);
+        if (end == std::string::npos) {
+            end = content.size();
+        }
+        std::string line = content.substr(start, end - start);
+        if (!hidden_line(line)) {
+            filtered.append(line);
+            filtered.push_back('\n');
+        }
+        start = end + 1;
+    }
+    int fd = static_cast<int>(syscall(SYS_memfd_create, "maps", 1U));
+    if (fd < 0) {
+        return -1;
+    }
+    size_t written = 0;
+    while (written < filtered.size()) {
+        ssize_t chunk = ::write(fd, filtered.data() + written, filtered.size() - written);
+        if (chunk <= 0) {
+            ::close(fd);
+            return -1;
+        }
+        written += static_cast<size_t>(chunk);
+    }
+    lseek(fd, 0, SEEK_SET);
+    if (g_maps_hit < 6) {
+        g_maps_hit++;
+        logp("maps 已过滤 #%d（隐藏 %zu 字节）", g_maps_hit, content.size() - filtered.size());
+    }
+    return fd;
+}
 
 int openat_hook(int dirfd, const char *path, int flags, ...) {
     mode_t mode = 0;
@@ -66,6 +155,12 @@ int openat_hook(int dirfd, const char *path, int flags, ...) {
     if (raw == nullptr) {
         errno = ENOSYS;
         return -1;
+    }
+    if (is_proc_maps(path)) {
+        int maps_fd = build_filtered_maps();
+        if (maps_fd >= 0) {
+            return maps_fd;
+        }
     }
     fpa_bypass::note_probe("openat", path, __builtin_return_address(0));
     const char *next = fpa_bypass::redirect(path);
@@ -88,6 +183,12 @@ int open_hook(const char *path, int flags, ...) {
         errno = ENOSYS;
         return -1;
     }
+    if (is_proc_maps(path)) {
+        int maps_fd = build_filtered_maps();
+        if (maps_fd >= 0) {
+            return maps_fd;
+        }
+    }
     fpa_bypass::note_probe("open", path, __builtin_return_address(0));
     return raw(fpa_bypass::redirect(path), flags, mode);
 }
@@ -98,8 +199,32 @@ FILE *fopen_hook(const char *path, const char *mode) {
         errno = ENOSYS;
         return nullptr;
     }
+    if (is_proc_maps(path)) {
+        int maps_fd = build_filtered_maps();
+        if (maps_fd >= 0) {
+            FILE *file = fdopen(maps_fd, "r");
+            if (file != nullptr) {
+                return file;
+            }
+            ::close(maps_fd);
+        }
+    }
     fpa_bypass::note_probe("fopen", path, __builtin_return_address(0));
     return raw(fpa_bypass::redirect(path), mode);
+}
+
+int openat2_hook(int dirfd, const char *path, void *how, size_t size) {
+    openat2_t raw = reinterpret_cast<openat2_t>(g_openat2_raw);
+    if (raw == nullptr) {
+        errno = ENOSYS;
+        return -1;
+    }
+    const char *next = fpa_bypass::redirect(path);
+    if (next != path) {
+        // 用 AT_FDCWD + 原包路径，避免 RESOLVE_BENEATH / RESOLVE_IN_ROOT 约束导致 EXDEV
+        return raw(AT_FDCWD, next, how, size);
+    }
+    return raw(dirfd, path, how, size);
 }
 
 /**
@@ -291,11 +416,12 @@ do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
     hook_one("fstatat", reinterpret_cast<dobby_dummy_func_t>(fstatat_hook), &g_fstatat_raw);
     hook_one("statx", reinterpret_cast<dobby_dummy_func_t>(statx_hook), &g_statx_raw);
     hook_one("dl_iterate_phdr", reinterpret_cast<dobby_dummy_func_t>(dl_iterate_phdr_hook), &g_dl_iterate_raw);
+    hook_one("openat2", reinterpret_cast<dobby_dummy_func_t>(openat2_hook), &g_openat2_raw);
 
     bool ok = g_openat_raw != nullptr || g_open_raw != nullptr || g_fopen_raw != nullptr;
     g_installed = true;
     g_install_ok = ok;
-    logp("np redirect 安装完成 ok=%d (openat=%p open=%p fopen=%p)", ok ? 1 : 0,
-         g_openat_raw, g_open_raw, g_fopen_raw);
+    logp("np redirect 安装完成 ok=%d (openat=%p open=%p fopen=%p openat2=%p stat=%p)", ok ? 1 : 0,
+         g_openat_raw, g_open_raw, g_fopen_raw, g_openat2_raw, g_stat_raw);
     return ok ? JNI_TRUE : JNI_FALSE;
 }

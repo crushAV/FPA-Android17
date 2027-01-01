@@ -77,9 +77,9 @@
     <string name="patch_bypass_engine_xpatch">XPatch</string>
     <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
     <string name="patch_bypass_gb_minimal">Binder 改写</string>
-    <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">叠加 Java IO 重定向与 PM 层 hook，覆盖自读 APK 的校验</string>
+    <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">叠加 Java IO 重定向与 PM 层 hook，seccomp 档采用纯 Seccomp-BPF + SIGSYS 信号重定向</string>
     <string name="patch_bypass_engine_gotbinder_hint">拦截 libbinder 的 ioctl，就地改写 PM 查询应答；不改缓冲指针，最坏情况只是不生效</string>
-    <string name="patch_bypass_engine_xpatch_hint">以 libc hook 为主，另有 GOT/PLT 槽改写应对内联 svc 调用</string>
+    <string name="patch_bypass_engine_xpatch_hint">以 libc hook 为主（openat2 + stat 伪装 + maps 过滤），另有 GOT/PLT 槽改写应对内联 svc 调用</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
@@ -239,8 +239,7 @@
     <string name="signature_delete_confirm_format">确定删除自定义签名「%1$s」吗？</string>
     <string name="user_manage_service_unavailable">Shizuku 服务不可用</string>
     <string name="about_role_upstream">上游作者 · FPA-Android17</string>
-    <string name="about_role_maintainer">Android 17 分支维护</string>
-    <string name="about_role_author">作者 · 界面与引擎</string>
+    <string name="about_role_author_maintainer">作者 · Android 17 分支维护</string>
     <string name="about_version_format">版本 %1$s (%2$d)</string>
     <string name="about_chip_no_root">免 Root</string>
     <string name="about_description">插桩式 Xposed 框架：把框架直接编进目标 APK，无需 root 与 LSPosed 环境，安装即用。四套过签引擎（FPA · NPatch · XPatch · GOTBinder）任选其一，LSPlant 与 Pine 双内核按需切换。</string>
@@ -351,4 +350,7 @@
     <string name="main_process_apk_failed_format">处理所选 APK 失败：%1$s</string>
     <string name="main_open_link_failed_format">无法打开链接：%1$s</string>
     <string name="log_viewer_export_share">导出 / 分享</string>
+    <string name="splash_tagline">Android 17 · Miuix · Liquid Glass</string>
+    <string name="splash_loading">正在准备界面…</string>
+    <string name="splash_version_format">v%1$s · Android 17</string>
 </resources>

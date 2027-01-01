@@ -9,9 +9,9 @@ public class NativeCalls {
     // mix
     public static native boolean enable_io_redirect_mix(String source, String target);
     /**
-     * 处理enable_io_redirect_dobby相关逻辑。
+     * dobby 档完整 IO 重定向（openat/open/fopen/openat2 + stat 伪装 + maps 过滤）。
      */
-    public static native void enable_io_redirect_dobby(String source, String target);
+    public static native boolean enable_io_redirect_dobby(String source, String target);
     /**
      * XPatch 引擎的 GOT/PLT 重定向。
      */
@@ -20,6 +20,11 @@ public class NativeCalls {
      * NPatch 引擎的 libc open/stat 重定向。
      */
     public static native boolean enable_io_redirect_np(String source, String target);
+    /**
+     * NPatch 4 档（Seccomp）：纯 Seccomp-BPF + SIGSYS 信号处理的文件重定向，
+     * 不 inline hook 任何 libc 函数。
+     */
+    public static native boolean enable_io_redirect_seccomp_np(String source, String target);
     /**
      * Binder 层过签：拦截 libbinder 的 ioctl，原地改写 PM 查询应答。
      *

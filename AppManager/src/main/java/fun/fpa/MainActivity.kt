@@ -41,6 +41,7 @@ import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
 import `fun`.fpa.utils.UserUtils
 import `fun`.fpa.utils.async.Async
+import fpa.ui.FpaSplashHost
 import fpa.ui.MainActions
 import fpa.ui.MainScreen
 import fpa.ui.MainUiState
@@ -200,6 +201,8 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { showVersionDialog = false }
                         )
                     }
+                    // 液态玻璃品牌启动页：覆盖在首屏之上，数据就绪后淡出
+                    FpaSplashHost(state = uiState, settings = themeSettings)
                 }
             }
         }

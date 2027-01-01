@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.3.1**（versionCode 56）：在 5.3 的外观体系与全局 Compose 架构之上做细节打磨——强调色全局一致、约 230 处硬编码中文抽成中英文资源、二级页统一换上跟随「玻璃强度」的液态玻璃顶栏；同时完成结构整理（拆分 `PatchConfigScreen`、`Thread + Handler` 全部协程化、宿主 Activity 归位 `fpa.ui.pages`）、无用资源与依赖清理以及 GitHub Actions 升级。
+当前版本 **5.4**（versionCode 57）：关于页作者合并为 `wxichen` 与 `𝓕𝓵𝓾𝓽𝓽𝓮𝓻` 两位，作者与 Telegram / QQ 群聊各用专属图标；新增液态玻璃品牌启动页；过签引擎同步上游最新——NPatch 第 4 档升级为纯 Seccomp-BPF（SeccompV）重定向，XPatch dobby 档补齐 openat2、stat 伪装与 maps 过滤，并移植 checkSignatures 伪装。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
@@ -66,7 +66,7 @@
 | 多用户管理 | 模块 / App 两个页签，展示各用户安装情况并补装到其它用户（Shizuku） |
 | 日志查看 | 来源切换、分页加载更早日志、展开 / 收起单条、复制全部 / 导出分享 / 清空 |
 
-- 实现细节见 [docs/UI_5.3.md](./docs/UI_5.3.md)（5.2 的玻璃底栏说明见 [docs/UI_5.2.md](./docs/UI_5.2.md)）
+- 实现细节见 [docs/UI_5.3.md](./docs/UI_5.3.md)（5.4 补充见文末，5.2 的玻璃底栏说明见 [docs/UI_5.2.md](./docs/UI_5.2.md)）
 
 ---
 

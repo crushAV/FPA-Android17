@@ -9,7 +9,7 @@ import fpa.hook.FPAHook;
  *
  * 档位与 XPatch 一致：
  * 1 seccomp —— libc open/openat/fopen 的 inline hook（NPatch 同源的 openat 方案）
- * 2 dobby   —— 直接 inline hook __openat
+ * 2 dobby   —— 完整 io_redirect：openat/open/fopen/openat2 + stat 大小伪装 + maps 过滤
  * 3 mix     —— seccomp 用户态通知 + binder PM 重定向的三层叠加
  * 4 plt     —— GOT/PLT 槽改写，绕过不经 libc 包装层的内联 svc 调用
  *
@@ -42,8 +42,10 @@ class XpSignBypass extends BaseNativeSignBypass {
                 NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
                 FPAHook.log0("FPA", "xp seccomp redirect " + AppEnv.selfApk + " -> " + target);
             }
-            case AppEnv.BYPASS_SIGN_HOOK ->
-                    NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+            case AppEnv.BYPASS_SIGN_HOOK -> {
+                boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+                FPAHook.log0("FPA", "xp dobby redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+            }
             case AppEnv.BYPASS_SIGN_MIX -> {
                 NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
                 FPAHook.log0("FPA", "xp mix redirect " + AppEnv.selfApk + " -> " + target);

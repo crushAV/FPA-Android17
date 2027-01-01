@@ -137,3 +137,11 @@ fun LiquidBottomBar(
     - `PatchConfigScreen.kt`：只保留状态、`runPatch` / `beginPatch` 流程与弹窗编排
 - **协程化**：`AppPickerActivity`、`ModuleScopeScreen`、`PatchConfigScreen`、`RepoDetailScreen`、`RepoListScreen` 里 7 处 `Thread {}` + `Handler(Looper.getMainLooper()).post` 改为 `LaunchedEffect` / `rememberCoroutineScope` + `withContext(Dispatchers.IO)`，回调经 `Dispatchers.Main.immediate` 回到主线程
 - **Activity 归位**：`LogViewerActivity`、`RepoAct`、`RepoItemAct`、`AppPatchConfigActivity` 移入 `fpa.ui.pages` 包（`AndroidManifest` 中改为全限定名 `fpa.ui.pages.*`），`Patcher_PrePatch` 增加 `import fpa.ui.pages.AppPatchConfigActivity`
+
+## 7. 5.4 补充
+
+- **启动页**：`fpa/ui/SplashScreen.kt` 提供 `FpaSplashHost(state, settings)` / `SplashContent`，由 `MainActivity` 在根 `Box` 最上层挂载；首屏数据就绪后 `AnimatedVisibility(fadeOut(360ms))` 淡出。系统 Splash 由 `Theme.FPA` 的 `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon` 指定，底色为 `fpa_splash_background`（浅色 `#F7F9FC`、深色 `#0A0C10`，见 `values-night/colors.xml`）
+- **关于页作者与社区图标**：`AuthorEntry.avatar` 保存 drawable 资源 id（`ic_author_wxichen`、`ic_author_flutter`），社区行 `startAction` 改用 `ic_group_telegram` / `ic_group_qq`；作者行右侧 `ActionChip` 分别绑定 `actions.openLink` 与 `actions.openQq`
+- **NPatch SeccompV**：`core/core/src/main/cpp/seccomp_redirect_np.cpp`（移植自 NPatch `seccompv.cpp`，`624973e3`）由 `NativeCalls.enable_io_redirect_seccomp_np` 调用，`NpSignBypass` 第 4 档优先使用，失败回退 `enable_io_redirect_np`
+- **XPatch io_redirect**：`np_io_redirect.cpp` 增加 `openat2` hook 与 `/proc/self/maps` / `smaps` 的 memfd 过滤；`enable_io_redirect_dobby` 返回 `boolean`，由 `XpSignBypass` 2 档、`LevelTwoSignBypass` 与 `NpSignBypass` 非 seccomp 档共同使用
+- **checkSignatures 伪装**：`PMSignBypass.hookCheckSignatures()` 覆盖 `ApplicationPackageManager.checkSignatures(String, String)` 与 `(int, int)` 两个重载

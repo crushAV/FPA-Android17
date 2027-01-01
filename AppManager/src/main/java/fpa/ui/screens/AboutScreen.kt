@@ -69,10 +69,10 @@ private val openSourceLicenses = listOf(
     )
 )
 
-/** 作者条目：首字母头像 + 名字 + 角色 + 可选联系方式（url 打开链接，qq 直接跳到对应 QQ 号）。*/
+/** 作者条目：头像 + 名字 + 角色 + 联系方式入口（GitHub / QQ 各自一个按钮）。*/
 private data class AuthorEntry(
     val name: String,
-    val initial: String,
+    val avatar: Int,
     val role: Int,
     val detail: String? = null,
     val url: String? = null,
@@ -82,23 +82,17 @@ private data class AuthorEntry(
 private val authors = listOf(
     AuthorEntry(
         name = "wxichen",
-        initial = "W",
+        avatar = R.drawable.ic_author_wxichen,
         role = R.string.about_role_upstream,
         detail = "github.com/wxichen/FPA-Android17",
         url = "https://github.com/wxichen/FPA-Android17"
     ),
     AuthorEntry(
-        name = "crushAV",
-        initial = "C",
-        role = R.string.about_role_maintainer,
-        detail = "github.com/crushAV",
-        url = "https://github.com/crushAV"
-    ),
-    AuthorEntry(
         name = "𝓕𝓵𝓾𝓽𝓽𝓮𝓻",
-        initial = "𝓕",
-        role = R.string.about_role_author,
-        detail = "QQ 180132763",
+        avatar = R.drawable.ic_author_flutter,
+        role = R.string.about_role_author_maintainer,
+        detail = "github.com/crushAV · QQ 180132763",
+        url = "https://github.com/crushAV",
         qq = "180132763"
     )
 )
@@ -168,16 +162,11 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
             SectionTitle(stringResource(R.string.about_section_authors))
             Card(modifier = Modifier.fillMaxWidth()) {
                 authors.forEach { author ->
-                    val qq = author.qq
-                    val url = author.url
                     AuthorRow(
                         author = author,
                         accent = accent,
-                        onClick = when {
-                            qq != null -> ({ actions.openQq(qq) })
-                            url != null -> ({ actions.openLink(url) })
-                            else -> null
-                        }
+                        onOpenUrl = author.url?.let { url -> { actions.openLink(url) } },
+                        onOpenQq = author.qq?.let { qq -> { actions.openQq(qq) } }
                     )
                 }
             }
@@ -188,11 +177,13 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     title = stringResource(R.string.about_join_channel),
                     summary = "Telegram · @QToolCI",
                     startAction = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_tab_about),
+                        Image(
+                            painter = painterResource(R.drawable.ic_group_telegram),
                             contentDescription = null,
-                            modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = accent
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
                     },
                     onClick = { actions.openLink("https://t.me/QToolCI") }
@@ -201,11 +192,13 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     title = stringResource(R.string.about_join_qq_group),
                     summary = stringResource(R.string.about_qq_group_number),
                     startAction = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_person),
+                        Image(
+                            painter = painterResource(R.drawable.ic_group_qq),
                             contentDescription = null,
-                            modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = accent
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
                     },
                     onClick = { actions.openLink("https://qm.qq.com/q/766234575") }
@@ -289,32 +282,26 @@ private fun FeatureChip(text: String, accent: Color) {
 }
 
 @Composable
-private fun AuthorRow(author: AuthorEntry, accent: Color, onClick: (() -> Unit)?) {
+private fun AuthorRow(
+    author: AuthorEntry,
+    accent: Color,
+    onOpenUrl: (() -> Unit)?,
+    onOpenQq: (() -> Unit)?
+) {
     val colors = MiuixTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        Image(
+            painter = painterResource(author.avatar),
+            contentDescription = null,
             modifier = Modifier
-                .size(40.dp)
+                .size(44.dp)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(accent, accent.copy(alpha = 0.62f))
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = author.initial,
-                style = MiuixTheme.textStyles.title4,
-                color = Color.White
-            )
-        }
+        )
         Spacer(Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -337,6 +324,33 @@ private fun AuthorRow(author: AuthorEntry, accent: Color, onClick: (() -> Unit)?
                 )
             }
         }
+        if (onOpenUrl != null || onOpenQq != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onOpenUrl != null) {
+                    ActionChip(label = "GitHub", accent = accent, onClick = onOpenUrl)
+                }
+                if (onOpenQq != null) {
+                    ActionChip(label = "QQ", accent = accent, onClick = onOpenQq)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionChip(label: String, accent: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote2,
+            color = accent
+        )
     }
 }
 

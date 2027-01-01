@@ -78,9 +78,9 @@
     <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
     <string name="patch_bypass_gb_minimal">Binder rewrite</string>
     <string name="patch_bypass_engine_fpa_hint">FPA built-in seccomp / inline hook / mix redirections</string>
-    <string name="patch_bypass_engine_npatch_hint">Adds Java IO redirection and PM hooks for self-read APK checks</string>
+    <string name="patch_bypass_engine_npatch_hint">Adds Java IO redirection and PM hooks; the seccomp level uses a pure Seccomp-BPF + SIGSYS trap redirect</string>
     <string name="patch_bypass_engine_gotbinder_hint">Intercepts libbinder ioctl and rewrites PM replies in place; never swaps the buffer pointer</string>
-    <string name="patch_bypass_engine_xpatch_hint">libc hooks plus GOT/PLT slot patching for inline svc calls</string>
+    <string name="patch_bypass_engine_xpatch_hint">libc hooks (openat2 + stat spoofing + maps filtering) plus GOT/PLT slot patching for inline svc calls</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
@@ -236,8 +236,7 @@ Alias: %2$s</string>
     <string name="signature_delete_confirm_format">Delete the custom signature “%1$s”?</string>
     <string name="user_manage_service_unavailable">Shizuku service unavailable</string>
     <string name="about_role_upstream">Upstream author · FPA-Android17</string>
-    <string name="about_role_maintainer">Android 17 branch maintainer</string>
-    <string name="about_role_author">Author · UI &amp; engine</string>
+    <string name="about_role_author_maintainer">Author · Android 17 branch maintainer</string>
     <string name="about_version_format">Version %1$s (%2$d)</string>
     <string name="about_chip_no_root">No root</string>
     <string name="about_description">An instrumentation-based Xposed framework that is compiled straight into the target APK. No root or LSPosed environment is required — just install and run. Pick one of four signature-bypass engines (FPA · NPatch · XPatch · GOTBinder) and switch between the LSPlant and Pine hook cores as needed.</string>
@@ -352,5 +351,8 @@ Alias: %2$s</string>
     <string name="patch_signature_missing_action">Add a signature</string>
     <string name="patch_signature_missing_retry">Retry</string>
     <string name="log_viewer_export_share">Export / share</string>
+    <string name="splash_tagline">Android 17 · Miuix · Liquid Glass</string>
+    <string name="splash_loading">Preparing the interface…</string>
+    <string name="splash_version_format">v%1$s · Android 17</string>
 </resources>
 

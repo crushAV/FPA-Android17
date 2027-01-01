@@ -33,6 +33,8 @@
         <item name="colorControlHighlight">@color/fpa_primary_container</item>
 
         <item name="android:windowBackground">@color/fpa_background</item>
+        <item name="android:windowSplashScreenBackground">@color/fpa_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/app_icon</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>

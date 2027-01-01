@@ -40,6 +40,8 @@ public class PMSignBypass {
     /** native hook 本身幂等，但回调会被重复追加，这里兜住重复初始化（需线程安全）。 */
     private static final java.util.concurrent.atomic.AtomicBoolean hooksInstalled =
             new java.util.concurrent.atomic.AtomicBoolean();
+    /** checkSignatures 首次命中日志标记。 */
+    private static volatile boolean checkSignaturesHitLogged;
     /**
      * 处理enableSignBypassByHook相关逻辑。
      */
@@ -66,6 +68,7 @@ public class PMSignBypass {
                 }
             });
             hookHasSigningCertificate();
+            hookCheckSignatures();
             // 与 3.8 发布包对齐：只装上面两个 hook。
             // 4.0 曾额外 hook PackageManager 上全部 getPackageInfo 重载，
             // 实测会让部分应用（com.snda.wifilocating）在 Android 17 上启动卡死，
@@ -213,6 +216,64 @@ public class PMSignBypass {
             }
         });
         hookHasSigningCertificate();
+    }
+
+    /**
+     * 移植自 XPatch 上游 CheckSignaturesBypass：hook checkSignatures 的
+     * (String, String) 与 (int uid, int uid) 两个重载，本包参与比较时直接返回
+     * SIGNATURE_MATCH，覆盖安全 SDK 用 checkSignatures 做自校验的路径。
+     */
+    private static void hookCheckSignatures() {
+        Class<?> manager;
+        try {
+            manager = XClass.loadEx("android.app.ApplicationPackageManager");
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "skip checkSignatures hook: " + t);
+            return;
+        }
+        if (manager == null) {
+            return;
+        }
+        hookCheckSignatures(manager, new Class<?>[]{String.class, String.class});
+        hookCheckSignatures(manager, new Class<?>[]{int.class, int.class});
+    }
+
+    private static void hookCheckSignatures(Class<?> manager, Class<?>[] params) {
+        try {
+            Method method = manager.getMethod("checkSignatures", params);
+            FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
+                @Override
+                public void onHook(FPAHook.FPAParam param) throws Throwable {
+                    Object[] args = param.args;
+                    if (args == null || args.length < 2) {
+                        param.proceed();
+                        return;
+                    }
+                    if (isSelfCheckSignaturesArg(args[0]) || isSelfCheckSignaturesArg(args[1])) {
+                        if (!checkSignaturesHitLogged) {
+                            checkSignaturesHitLogged = true;
+                            FPAHook.log0("FPASignBypass", "checkSignatures hit -> MATCH: (" + args[0] + ", " + args[1] + ")");
+                        }
+                        param.setResult(PackageManager.SIGNATURE_MATCH);
+                        return;
+                    }
+                    param.proceed();
+                }
+            });
+            FPAHook.log0("FPASignBypass", "hook checkSignatures ok: " + method);
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "hook checkSignatures fail: " + Log.getStackTraceString(t));
+        }
+    }
+
+    private static boolean isSelfCheckSignaturesArg(Object value) {
+        if (value instanceof String packageName) {
+            return AppEnv.packageName != null && AppEnv.packageName.equals(packageName);
+        }
+        if (value instanceof Integer uid) {
+            return uid == android.os.Process.myUid();
+        }
+        return false;
     }
 
     /**

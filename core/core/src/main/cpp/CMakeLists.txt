@@ -51,6 +51,7 @@ add_library(fpacore SHARED
         bypass_state.cpp
         xp_plt_redirect.cpp
         np_io_redirect.cpp
+        seccomp_redirect_np.cpp
         invoke_helper.cpp
         art_cc.cpp
         elfutils/elf_util.cpp

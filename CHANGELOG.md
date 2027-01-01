@@ -2,6 +2,32 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.4] - 2027-01-01
+
+功能版本：关于页作者与社区图标专属化、新增液态玻璃品牌启动页、过签引擎同步 NPatch / XPatch 上游更新。
+
+### 关于页
+
+- **作者合并**：`crushAV`（Android 17 分支维护 · github.com/crushAV）并入 `𝓕𝓵𝓾𝓽𝓽𝓮𝓻` 条目，作者区收敛为两位：上游作者 `wxichen`、作者兼维护者 `𝓕𝓵𝓾𝓽𝓽𝓮𝓻`（QQ 180132763）
+- **作者专属头像**：`wxichen` 使用新绘制的靛蓝渐变「W」徽标（`ic_author_wxichen`），`𝓕𝓵𝓾𝓽𝓽𝓮𝓻` 使用水墨头像（`ic_author_flutter`）
+- **联系方式入口**：作者行右侧提供 GitHub / QQ 两个胶囊按钮，分别跳转 GitHub 主页或 QQ 资料卡，不再整行只有一个跳转
+- **社区图标各用各的**：Telegram 频道使用 FUN 开箱图标（`ic_group_telegram`），QQ 群使用「为」字徽标（`ic_group_qq`）；删除不再使用的 `ic_person`
+- 过签引擎说明文案同步最新能力：NPatch 的 seccomp 档为纯 Seccomp-BPF 重定向，XPatch 的 dobby 档覆盖 openat2 + stat 伪装 + maps 过滤
+
+### 液态玻璃启动页
+
+- 新增 `fpa/ui/SplashScreen.kt`：`FpaSplashHost` 覆盖在首屏之上，双色柔光背景 + 半透明玻璃卡片承载应用图标，弹簧缩放入场，下方显示 `FPA` 标题、`Android 17 · Miuix · Liquid Glass` 副标、进度条、加载提示与版本号
+- 首屏应用列表加载完成后 360ms 淡出（最少展示约 0.65s，最多等待 3.6s）；展示期间拦截点击，避免误触底下还不可见的首页；深浅色主题跟随设置
+- 主题补充 `windowSplashScreenBackground`（新增 `fpa_splash_background`，含 `values-night` 深色值）与 `windowSplashScreenAnimatedIcon`，冷启动的系统 Splash 与 Compose 启动层同色系衔接
+
+### 过签引擎同步上游
+
+- **NPatch · SeccompV（4 档 seccomp）**：移植 `7723mod/NPatch` dev 分支 `624973e3` 的 `seccompv.cpp` 为 `seccomp_redirect_np.cpp`。纯 Seccomp-BPF + `SIGSYS` 信号处理器，不 inline hook 任何 libc 导出：拦截 `openat` / `openat2` / `readlinkat` / `newfstatat` / `statx` / `faccessat` / `faccessat2` / `statfs`，把指向补丁包的访问重定向到原始 APK，并伪造 `readlinkat` 结果；带 RW→RX 匿名 `ori_syscall_page` 指令页（BPF 白名单 IP）、`rt_sigaction(SIGSYS)` / `prctl(PR_SET_NO_NEW_PRIVS)` 影子、`/data/data` ↔ `/data/user/0` 双路径匹配与 ` (deleted)` 后缀容忍；豁免 `libfpacore` / `libfpa` / `liblsplant` / `libpine` / `libdobby` 自身的调用。成功后额外叠加 `enable_io_redirect_np` 的 open/stat/maps/dl_iterate_phdr 过滤，补齐 seccompV 不处理的 maps 与模块枚举隐藏；安装失败时自动回退旧的 `enable_io_redirect_np`
+- **XPatch · dobby 档升级为完整 io_redirect**：`np_io_redirect.cpp` 新增 `openat2` hook、`/proc/self/maps` / `smaps` 过滤（memfd 输出，剔除 libfpacore / libpine / liblsplant 等注入条目），与原有的 openat / open / fopen / stat / lstat / fstatat / statx 大小伪装、`dl_iterate_phdr` 过滤组成完整实现；`enable_io_redirect_dobby` 改为返回 `boolean`，FPA 2 档与 XPatch 2 档都取到真实安装结果并写日志
+- **XPatch · 签名校验层**：移植上游 `CheckSignaturesBypass` 到 `PMSignBypass.hookCheckSignatures()`，hook `ApplicationPackageManager.checkSignatures(String, String)` 与 `(int, int)`，本包参与比较时返回 `SIGNATURE_MATCH`
+- XPatch 3 档 mix（FPA 自有 seccomp 用户态通知 + binder 重定向）与 4 档 plt（GOT/PLT 槽改写）保持不变
+- 版本号 5.4（versionCode 57）
+
 ## [5.3.1] - 2027-01-01
 
 细节打磨版本：补齐 5.3 留下的旧问题，不改界面结构。

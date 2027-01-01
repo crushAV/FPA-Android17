@@ -39,24 +39,12 @@ static int seccomp_fd = 0;
 #define __NR_process_vm_writev 271
 #endif
 
-int (*_openat_backup)(int dfd, const char *filename, int flags, int mode);
-int _openat_new(int dfd, const char *filename, int flags, int mode) {
-
-    if (strcmp(filename, source) == 0) {
-        return _openat_backup(dfd, target, flags, mode);
-    } else {
-        return _openat_backup(dfd, filename, flags, mode);
-    }
-}
+// XPatch Level2 / FPA Level2 的 dobby 档：直接复用 np_io_redirect 的完整实现
+// （openat/open/fopen/openat2 + stat 系列大小伪装 + /proc/maps 过滤 + dl_iterate 过滤），
+// 比早期只 hook __openat 的版本覆盖面更大，并与上游 xpatch-manager 的 io_redirect 对齐。
 __attribute__((visibility("hidden")))
-void do_io_redirect_dobby(JNIEnv *env, jclass clazz,  jstring source_,jstring target_) {
-    source = env->GetStringUTFChars(source_, nullptr);
-    target = env->GetStringUTFChars(target_, nullptr);
-
-    auto __openat = DobbySymbolResolver("libc.so", "__openat");
-    if (__openat){
-        DobbyHook(__openat, (dobby_dummy_func_t)_openat_new, (dobby_dummy_func_t *)&_openat_backup);
-    }
+jboolean do_io_redirect_dobby(JNIEnv *env, jclass clazz, jstring source_, jstring target_) {
+    return do_io_redirect_np(env, clazz, source_, target_);
 }
 
 

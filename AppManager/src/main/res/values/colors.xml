@@ -36,4 +36,6 @@
     <color name="fpa_surface_container">#E8F2EC</color>
     <color name="fpa_surface_container_high">#E2EDE7</color>
     <color name="fpa_surface_container_highest">#DCE8E1</color>
+    <!-- 启动页品牌底色：与 Compose 启动层渐变顶部一致，避免冷启动闪屏跳色 -->
+    <color name="fpa_splash_background">#F7F9FC</color>
 </resources>
