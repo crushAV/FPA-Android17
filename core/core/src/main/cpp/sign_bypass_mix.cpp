@@ -1789,10 +1789,18 @@ static void mix_seccomp_notify_handler(){
 
     req = static_cast<seccomp_notif *>(malloc(sizes.seccomp_notif));
     resp = static_cast<seccomp_notif_resp *>(malloc(sizes.seccomp_notif_resp));
+    if (req == nullptr || resp == nullptr) {
+        free(resp);
+        free(req);
+        return;
+    }
 
     memset(req, 0, sizes.seccomp_notif);
     memset(resp, 0, sizes.seccomp_notif_resp);
     if (ioctl(mix_seccomp_fd, SECCOMP_IOCTL_NOTIF_RECV, req) < 0) {
+        // 失败分支（EINTR/ENOENT 等）必须释放，否则高频失败会持续泄漏缓冲。
+        free(resp);
+        free(req);
         return;
     }
 

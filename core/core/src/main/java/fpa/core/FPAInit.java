@@ -119,7 +119,6 @@ public class FPAInit {
             showDebugBuildToast();
             initModules();
 
-            doLoop();
         }catch (Throwable e){
             FPAHook.log0(TAG,"create app failed " + Log.getStackTraceString(e));
         }
@@ -180,10 +179,17 @@ public class FPAInit {
      */
     private static void injectFileProviderDexFile() throws Exception {
         if (AppEnv.fp){
-            ZipFile zf = new ZipFile(AppEnv.selfApk);
-            var ze = zf.getEntry("fpa/fp");
-            byte[] data = DataUtils.readAllBytes(zf.getInputStream(ze));
-            zf.close();
+            byte[] data;
+            try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+                var ze = zf.getEntry("fpa/fp");
+                if (ze == null) {
+                    FPAHook.log0(TAG, "fpa/fp entry missing, skip file provider dex");
+                    return;
+                }
+                try (InputStream is = zf.getInputStream(ze)) {
+                    data = DataUtils.readAllBytes(is);
+                }
+            }
 
             // Android 17 上 DexFile 已没有内存构造器，只能借 InMemoryDexClassLoader
             // 建一个临时加载器，再把它的 dexElements 接到应用加载器后面。
@@ -360,6 +366,9 @@ public class FPAInit {
     private static void loadFPALib() throws Exception {
         FPAHook.log0(TAG, "loading core.so, standalone=" + AppEnv.standalone);
         String path = FPAHelper.extractSo("core.so");
+        if (path.isEmpty()) {
+            throw new Exception("core.so missing in package");
+        }
 
         System.load(path);
         new File(path).delete();
@@ -410,88 +419,122 @@ public class FPAInit {
      * 读取补丁包中的配置与原始 APK 文件，并填充运行时环境参数。
      */
     private static void performFPAConfig() throws IOException {
-        ZipFile zf = new ZipFile(AppEnv.selfApk);
-
-        ZipEntry config_entry = zf.getEntry(CONFIG_PATH);
-        try (var configReader = zf.getInputStream(config_entry)){
-            String data = new String(DataUtils.readAllBytes(configReader));
-            JSONObject json = new JSONObject(data);
-            AppEnv.baseApp.appComponentFactory = json.getString("app_component_name");
-
-
-            AppEnv.sign_bypass_engine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
-            AppEnv.sign_bypass_type = SignBypass.coerceType(AppEnv.sign_bypass_engine, json.optInt("bypass_sign_type"));
-            AppEnv.core_ver = json.optInt("ver");
-            AppEnv.dynamicMode = json.optBoolean("dynamic_mode");
-            AppEnv.read_version_code = json.optLong("real_version_code", -1);
-            AppEnv.fp = json.optBoolean("fp");
-            AppEnv.sign_bypass_enhance = json.optBoolean("bypass_sign_enhance", false);
-            AppEnv.standalone = json.optBoolean("standalone", false);
-            AppEnv.buildNonce = json.optString("build_nonce", "");
-
-            if (AppEnv.sign_bypass_type > 0){
-                String sign = json.getString("sign");
-                JSONArray signs = new JSONArray(sign);
-                AppEnv.signatures = new Signature[signs.length()];
-                for (int i = 0; i < signs.length(); i++) {
-                    AppEnv.signatures[i] = new Signature(DataUtils.hexToByteArray(signs.getString(i)));
-                }
-            }
-
-        }catch (Exception e){
-            FPAHook.log0(TAG,"can't read config file: " + CONFIG_PATH);
+        File cacheRoot = new File(AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID);
+        if (!cacheRoot.isDirectory() && !cacheRoot.mkdirs() && !cacheRoot.isDirectory()) {
+            FPAHook.log0(TAG, "can't create cache dir: " + cacheRoot);
         }
-
-        if (AppEnv.needsOriginApk()) {
-            ZipEntry origin_entry = zf.getEntry(ORIGIN_PATH);
-            if (origin_entry == null) {
-                FPAHook.log0(TAG, "origin apk missing in package: " + ORIGIN_PATH);
+        try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+            ZipEntry configEntry = zf.getEntry(CONFIG_PATH);
+            if (configEntry == null) {
+                FPAHook.log0(TAG, "config entry missing: " + CONFIG_PATH);
             } else {
-                String originTarget = AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID + "/" + origin_entry.getCrc() + ".apk";
-                File originFile = new File(originTarget);
-                if (!originFile.getParentFile().exists() || originFile.length() != origin_entry.getSize()) {
-                    originFile.getParentFile().mkdirs();
-                    FileOutputStream fos = new FileOutputStream(originFile);
-                    InputStream is = zf.getInputStream(origin_entry);
-                    DataUtils.copyStream(is, fos);
-                    is.close();
-                    fos.close();
-                }
-                AppEnv.source_apk_path = originTarget;
+                try (InputStream configReader = zf.getInputStream(configEntry)) {
+                    String data = new String(DataUtils.readAllBytes(configReader));
+                    JSONObject json = new JSONObject(data);
+                    AppEnv.baseApp.appComponentFactory = json.optString("app_component_name", null);
+                    AppEnv.sign_bypass_engine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
+                    AppEnv.sign_bypass_type = SignBypass.coerceType(AppEnv.sign_bypass_engine, json.optInt("bypass_sign_type"));
+                    AppEnv.core_ver = json.optInt("ver");
+                    AppEnv.dynamicMode = json.optBoolean("dynamic_mode");
+                    AppEnv.read_version_code = json.optLong("real_version_code", -1);
+                    AppEnv.fp = json.optBoolean("fp");
+                    AppEnv.sign_bypass_enhance = json.optBoolean("bypass_sign_enhance", false);
+                    AppEnv.standalone = json.optBoolean("standalone", false);
+                    AppEnv.buildNonce = json.optString("build_nonce", "");
 
-                new File(originTarget).setWritable(false);
+                    if (AppEnv.sign_bypass_type > 0) {
+                        String sign = json.optString("sign", "");
+                        if (!sign.isEmpty()) {
+                            JSONArray signs = new JSONArray(sign);
+                            AppEnv.signatures = new Signature[signs.length()];
+                            for (int i = 0; i < signs.length(); i++) {
+                                AppEnv.signatures[i] = new Signature(DataUtils.hexToByteArray(signs.getString(i)));
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    FPAHook.log0(TAG, "can't read config file: " + CONFIG_PATH + "\n" + Log.getStackTraceString(e));
+                }
+            }
+
+            if (AppEnv.needsOriginApk()) {
+                File originFile = extractEmbeddedApk(zf, ORIGIN_PATH, cacheRoot);
+                if (originFile != null) {
+                    AppEnv.source_apk_path = originFile.getAbsolutePath();
+                } else {
+                    FPAHook.log0(TAG, "origin apk missing in package: " + ORIGIN_PATH);
+                }
+            }
+
+            File oApkFile = extractEmbeddedApk(zf, O_ORIGIN_PATH, cacheRoot);
+            if (oApkFile != null) {
+                AppEnv.o_apk_path = oApkFile.getAbsolutePath();
             }
         }
+    }
 
-        try {
-            ZipEntry origin_entry = zf.getEntry(O_ORIGIN_PATH);
-
-            String originTarget = AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID + "/" + origin_entry.getCrc() + ".apk";
-            File originFile = new File(originTarget);
-            if (!originFile.getParentFile().exists() || originFile.length() != origin_entry.getSize()) {
-                originFile.getParentFile().mkdirs();
-                FileOutputStream fos = new FileOutputStream(originFile);
-                InputStream is = zf.getInputStream(origin_entry);
-                DataUtils.copyStream(is, fos);
-                is.close();
-                fos.close();
+    /**
+     * 把补丁包内嵌的 APK 解包到缓存目录。
+     *
+     * 多进程应用的每个进程都会执行初始化，若同时往同一个目标文件写会互相截断。
+     * 这里每个进程先写自己的临时文件，完整写完后再原子改名；已有同长度的完整文件直接复用。
+     */
+    private static File extractEmbeddedApk(ZipFile zf, String entryPath, File cacheRoot) {
+        ZipEntry entry = zf.getEntry(entryPath);
+        if (entry == null) {
+            return null;
+        }
+        File target = new File(cacheRoot, entry.getCrc() + ".apk");
+        long expected = entry.getSize();
+        if (target.isFile() && (expected < 0 || target.length() == expected)) {
+            target.setWritable(false);
+            return target;
+        }
+        if (!cacheRoot.isDirectory() && !cacheRoot.mkdirs() && !cacheRoot.isDirectory()) {
+            FPAHook.log0(TAG, "can't create cache dir for " + entryPath);
+            return null;
+        }
+        File tmp = new File(cacheRoot, entryPath.hashCode() + "-" + android.os.Process.myPid() + ".tmp");
+        try (InputStream is = zf.getInputStream(entry);
+             FileOutputStream fos = new FileOutputStream(tmp)) {
+            DataUtils.copyStream(is, fos);
+        } catch (Exception e) {
+            tmp.delete();
+            FPAHook.log0(TAG, "extract " + entryPath + " failed: " + e);
+            return null;
+        }
+        if (expected >= 0 && tmp.length() != expected) {
+            tmp.delete();
+            FPAHook.log0(TAG, "extract " + entryPath + " incomplete: " + tmp.length() + "/" + expected);
+            return null;
+        }
+        if (target.isFile() && target.length() == tmp.length()) {
+            tmp.delete();
+        } else if (!tmp.renameTo(target)) {
+            if (!(target.delete() && tmp.renameTo(target))) {
+                tmp.delete();
+                FPAHook.log0(TAG, "rename extracted " + entryPath + " failed");
+                return null;
             }
-            AppEnv.o_apk_path = originTarget;
-
-            new File(originTarget).setWritable(false);
-        }catch (Exception ignored){}
-        zf.close();
-
+        }
+        target.setWritable(false);
+        return target;
     }
 
     /**
      * 加载 Hook Core dex，并调用入口完成底层 Hook 能力初始化。
      */
     private static void initHookCore() throws Exception {
-        ZipFile zf = new ZipFile(AppEnv.selfApk);
-        ZipEntry ze = zf.getEntry(HOOK_CORE_PATH);
-        byte[] data = DataUtils.readAllBytes(zf.getInputStream(ze));
-        zf.close();
+        byte[] data;
+        try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+            ZipEntry ze = zf.getEntry(HOOK_CORE_PATH);
+            if (ze == null) {
+                throw new IOException("package missing " + HOOK_CORE_PATH);
+            }
+            try (InputStream is = zf.getInputStream(ze)) {
+                data = DataUtils.readAllBytes(is);
+            }
+        }
         AppEnv.hook_core_cl = SimpleClassLoader.loadDex(new ByteBuffer[]{ByteBuffer.wrap(data)}, FPAInit.class.getClassLoader());
         Method m = AppEnv.hook_core_cl.loadClass("fpa.core.entry.CoreEntry").getMethod("InitHookCore");
         m.invoke(null);
@@ -512,27 +555,6 @@ public class FPAInit {
         }
     }
 
-    /**
-     * 保留一个轻量后台线程，兼容旧流程中的循环保活逻辑。
-     */
-    private static void doLoop(){
-        new Thread(()->{
-            while (true){
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-
-                if (System.currentTimeMillis() < 999L){
-                    FPAHook.log0(TAG,"loop");
-                }else {
-                    break;
-                }
-
-            }
-        }).start();;
-    }
     /**
      * 调试签名构建时，在目标应用启动后提示仅供测试使用。
      */

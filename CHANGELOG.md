@@ -2,6 +2,41 @@
 
 本分支的变更记录，版本号沿用 `AppManager/build.gradle` 中的 `versionName`。
 
+## [5.1] - 2027-01-01
+
+以 v5.0-android17 为基线做的一轮全面缺陷修复，覆盖核心运行时、各过签引擎、打包器与 UI。完整分析与影响面见 `docs/BUGFIX_5.1.md`。
+
+### 核心运行时 / 模块加载
+
+- `NpSignBypass.hookJavaIo` 在 `proceed()` 之后才改写构造参数，ZipFile / FileInputStream 的路径重定向实际从未生效；改为先改参数再执行
+- 多进程并发解包改为「各自写临时文件 + 原子改名」：修复 `fpa/source.apk`、内置模块 APK、`core.so` 在多进程应用启动时被并发截断导致的校验失败/崩溃
+- 解包与拷贝流失败不再被静默吞掉（`copyStream` 改为抛错），并校验解包后大小
+- `ModuleClassLoader` / `FPAClassLoader.getResourceAsStream` 读完资源即关闭 ZipFile/JarFile，修复 fd 泄漏
+- `EmbeddedModuleProvider` 的 CRC 缓存改为并发安全，`preload` 加锁并兜底异常
+- `FPAInit` 配置解析改用 `optString`，单个可选字段缺失不再中断后续配置读取；补全 ZipFile/流关闭与空条目检查
+- `FPAInit` 移除每次启动都创建、1 秒后即退出的无效保活线程
+
+### 签名绕过层
+
+- `PMSignBypass`：`packageInfo.packageName` 为空时的 NPE；`hooksInstalled` 改原子布尔避免重复安装
+- `PMSignBypass.hasSigningCertificate` 同时 hook `(String, byte[], int)` 与 `(int uid, byte[], int)` 两个重载
+- 摘要 hook 的算法名归一化（兼容 `SHA256` / `SHA-256`）
+- `checkAndFillTargetAppSign` 补齐 ZipFile 关闭、applicationInfo/sign 空值保护
+- `AppEntry.resolveDelegate` 在目标没有自定义工厂时标记已解析，避免每次实例化都加锁重试
+- `HookBridge` 的 hookMap 改为 `ConcurrentHashMap`，避免多线程首次调用竞态
+- Native：seccomp 通知线程在 `NOTIF_RECV` 失败分支泄漏请求/响应缓冲的问题（两处）；`np_io_redirect` 安装失败仍误报成功、stat 计数数据竞争；PLT 轮询线程无锁读 `g_patched` 以及 `g_slots` 只增不读
+
+### 打包器 / AppManager
+
+- 修复 `writeTargetApkNoNested` 开启文件提供器时漏写 `fpa/fp` 条目、fp dex 槽位多跳一位（classesN 不连续导致 dex 不被加载）的问题
+- 统一 hook core/包装 dex 的资源流关闭，缺失资源时明确报错
+- `get_signature` 兼容 Android 14+：优先读 `SigningInfo`，为空再回退 `signatures`，失败直接报错而不是 NPE
+- `Patcher_PrePatch`：`.apks` 解包跳过目录与 `toc.pb` 等非 APK 条目、防路径穿越、补 mkdirs 与 ZipFile/流关闭
+- 重新 Patch 时独立模式开关通过 Intent 正确带回配置页
+- 版本号输入校验限制在 1..2100000000，避免写入 manifest 后安装解析失败
+- `MainActivity` 后台扫描线程未捕获异常会直接崩溃进程并卡死加载框，已加兜底并保证 UI 清理
+- `AppPatchDialog` 安装前签名比较的空值保护；导出 APK/APKS 用 try-with-resources 并在失败时清理半截文件
+
 ## [5.0] - 2026-12-06
 
 修 Android 14+ 禁止从可写目录加载 dex，导致独立模式内置模块 `load module failed`。

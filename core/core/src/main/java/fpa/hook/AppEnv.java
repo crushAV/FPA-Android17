@@ -76,7 +76,7 @@ public class AppEnv {
      * 判断当前进程是否为目标应用主进程。
      */
     public static boolean isInMainProc(){
-        return processName.equals(packageName);
+        return packageName != null && packageName.equals(processName);
     }
 
 }
