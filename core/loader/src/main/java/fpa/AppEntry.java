@@ -56,6 +56,8 @@ public class AppEntry extends AppComponentFactory {
             try {
                 String name = AppStubLoader.getOriginalComponentFactory();
                 if (name == null || name.isEmpty() || AppEntry.class.getName().equals(name)) {
+                    // 目标应用没有自定义工厂：标记已解析，避免每次实例化都重复加锁读取。
+                    sDelegateResolved = true;
                     return null;
                 }
                 // 应用自身的类只有在其 ClassLoader 建立后才可见；

@@ -496,13 +496,18 @@ public class MainActivity extends AppCompatActivity {
      */
     private static void syncPatchedAppScopes(){
         new Thread(()->{
-            var provider = IAppInfoProvider.checkAndGetProvider(FPAApp.appContext);
-            List<IAppInfoProvider.AppInfo> info = provider.queryAllAppInfo();
-            for (IAppInfoProvider.AppInfo appInfo : info) {
-                AppHelper.PatchAppInfo patchAppInfo = AppHelper.checkApkIsPatched(appInfo.apkPath);
-                if (patchAppInfo != null) {
-                    ModuleScopeProvider.syncScopeToFile(appInfo.packageName);
+            try {
+                var provider = IAppInfoProvider.checkAndGetProvider(FPAApp.appContext);
+                List<IAppInfoProvider.AppInfo> info = provider.queryAllAppInfo();
+                for (IAppInfoProvider.AppInfo appInfo : info) {
+                    AppHelper.PatchAppInfo patchAppInfo = AppHelper.checkApkIsPatched(appInfo.apkPath);
+                    if (patchAppInfo != null) {
+                        ModuleScopeProvider.syncScopeToFile(appInfo.packageName);
+                    }
                 }
+            } catch (Throwable throwable) {
+                // 后台线程未捕获异常会让整个进程崩溃（Shizuku 未授权/服务断开时很常见）。
+                Log.w("MainActivity", "syncPatchedAppScopes failed: " + throwable);
             }
         }).start();
 
@@ -525,48 +530,55 @@ public class MainActivity extends AppCompatActivity {
         loadingDialog = pd;
 
         new Thread(()->{
-            var provider = IAppInfoProvider.checkAndGetProvider(this);
-            List<IAppInfoProvider.AppInfo> info = provider.queryAllAppInfo();
             ArrayList<PatchedAppAdapter.Item> items = new ArrayList<>();
-            for (IAppInfoProvider.AppInfo appInfo : info) {
-                AppHelper.PatchAppInfo patchAppInfo = AppHelper.checkApkIsPatched(appInfo.apkPath);
-                if (patchAppInfo == null) {
-                    continue;
+            try {
+                var provider = IAppInfoProvider.checkAndGetProvider(this);
+                List<IAppInfoProvider.AppInfo> info = provider.queryAllAppInfo();
+                for (IAppInfoProvider.AppInfo appInfo : info) {
+                    AppHelper.PatchAppInfo patchAppInfo = AppHelper.checkApkIsPatched(appInfo.apkPath);
+                    if (patchAppInfo == null) {
+                        continue;
+                    }
+                    ModuleScopeProvider.syncScopeToFile(appInfo.packageName);
+                    items.add(new PatchedAppAdapter.Item(
+                            appInfo.packageName,
+                            getString(R.string.main_app_name_format, appInfo.name,
+                                    getHookCoreDesc(patchAppInfo.core_type), String.valueOf(patchAppInfo.vercode)),
+                            getString(R.string.main_app_version_format, appInfo.versionName,
+                                    String.valueOf(appInfo.versionCode)),
+                            provider.getAppIconByPackageName(appInfo.packageName),
+                            patchAppInfo.vercode,
+                            appInfo.apkPath,
+                            appInfo.splitPath,
+                            appInfo.name));
                 }
-                ModuleScopeProvider.syncScopeToFile(appInfo.packageName);
-                items.add(new PatchedAppAdapter.Item(
-                        appInfo.packageName,
-                        getString(R.string.main_app_name_format, appInfo.name,
-                                getHookCoreDesc(patchAppInfo.core_type), String.valueOf(patchAppInfo.vercode)),
-                        getString(R.string.main_app_version_format, appInfo.versionName,
-                                String.valueOf(appInfo.versionCode)),
-                        provider.getAppIconByPackageName(appInfo.packageName),
-                        patchAppInfo.vercode,
-                        appInfo.apkPath,
-                        appInfo.splitPath,
-                        appInfo.name));
+            } catch (Throwable throwable) {
+                // 扫描失败不能让后台线程带着未捕获异常退出：那会直接崩溃整个应用，
+                // 并且 loading 弹窗永远关不掉。这里兜底记录并继续走清理流程。
+                Log.w("MainActivity", "reloadPatchedAppList failed: " + throwable);
+            } finally {
+                final ArrayList<PatchedAppAdapter.Item> finalItems = items;
+                runOnUiThread(()->{
+                    try {
+                        // Activity 已销毁时直接丢弃结果，避免 BadTokenException / WindowLeaked
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        appAdapter.submit(finalItems);
+                        boolean empty = finalItems.isEmpty();
+                        binding.emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
+                        binding.appList.setVisibility(empty ? View.GONE : View.VISIBLE);
+                    } finally {
+                        reloadingApps = false;
+                        if (pd.isShowing()) {
+                            pd.dismiss();
+                        }
+                        if (loadingDialog == pd) {
+                            loadingDialog = null;
+                        }
+                    }
+                });
             }
-
-            runOnUiThread(()->{
-                try {
-                    // Activity 已销毁时直接丢弃结果，避免 BadTokenException / WindowLeaked
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    appAdapter.submit(items);
-                    boolean empty = items.isEmpty();
-                    binding.emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
-                    binding.appList.setVisibility(empty ? View.GONE : View.VISIBLE);
-                } finally {
-                    reloadingApps = false;
-                    if (pd.isShowing()) {
-                        pd.dismiss();
-                    }
-                    if (loadingDialog == pd) {
-                        loadingDialog = null;
-                    }
-                }
-            });
         }, "fpa-app-list").start();
     }
 

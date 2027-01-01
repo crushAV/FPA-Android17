@@ -51,14 +51,18 @@ public class EmbeddedModuleProvider implements IModuleProvider {
     /**
      * 在签名绕过的 IO 重定向开启前预解包内置模块。
      */
-    public static void preload() {
+    public static synchronized void preload() {
         if (preloadDone) {
             return;
         }
         preloadDone = true;
-        List<RemoteModule> modules = new EmbeddedModuleProvider(AppEnv.appContext).readModules();
-        preloaded = modules;
-        FPAHook.log0(TAG, "preload embedded modules: " + modules.size());
+        try {
+            List<RemoteModule> modules = new EmbeddedModuleProvider(AppEnv.appContext).readModules();
+            preloaded = modules;
+            FPAHook.log0(TAG, "preload embedded modules: " + modules.size());
+        } catch (Throwable throwable) {
+            FPAHook.log0(TAG, "preload embedded modules failed\n" + Log.getStackTraceString(throwable));
+        }
     }
 
     /**
@@ -135,8 +139,8 @@ public class EmbeddedModuleProvider implements IModuleProvider {
         return modules;
     }
 
-    /** 记录已解包文件的 CRC，避免每次都算一遍整个 APK。 */
-    private static final java.util.Map<String, Long> CRC_CACHE = new java.util.HashMap<>();
+    /** 记录已解包文件的 CRC，避免每次都算一遍整个 APK；多进程/多线程下需并发安全。 */
+    private static final java.util.Map<String, Long> CRC_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * 内置模块解包目录：优先用 Context，早期没有 Context 时直接走 baseApp.dataDir。
@@ -162,7 +166,7 @@ public class EmbeddedModuleProvider implements IModuleProvider {
         byte[] buffer = new byte[8192];
         try (InputStream inputStream = new java.io.FileInputStream(file)) {
             int read;
-            while ((read = inputStream.read(buffer)) > 0) {
+            while ((read = inputStream.read(buffer)) != -1) {
                 crc32.update(buffer, 0, read);
             }
             crc = crc32.getValue();
@@ -213,15 +217,30 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                 makeReadOnly(target);
                 return target;
             }
-            File tmp = new File(dir, packageName + ".apk.tmp");
+            // 每个进程写自己的临时文件：多进程应用同时初始化时共写 .apk.tmp 会互相截断，
+            // 解出来的模块 APK 损坏后 PathClassLoader 加载直接失败。
+            File tmp = new File(dir, packageName + "." + android.os.Process.myPid() + ".apk.tmp");
             try (InputStream inputStream = zipFile.getInputStream(entry);
                  FileOutputStream outputStream = new FileOutputStream(tmp)) {
                 DataUtils.copyStream(inputStream, outputStream);
+            } catch (Throwable copyError) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                throw copyError;
+            }
+            if (entry.getSize() >= 0 && tmp.length() != entry.getSize()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                FPAHook.log0(TAG, "内置模块解包不完整 " + entryName + ": "
+                        + tmp.length() + "/" + entry.getSize());
+                return null;
             }
             if (target.exists() && !target.delete()) {
                 FPAHook.log0(TAG, "无法覆盖旧的内置模块 " + target);
             }
             if (!tmp.renameTo(target)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
                 FPAHook.log0(TAG, "无法重命名内置模块 " + tmp);
                 return null;
             }

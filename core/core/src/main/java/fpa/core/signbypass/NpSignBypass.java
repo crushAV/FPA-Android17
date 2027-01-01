@@ -90,16 +90,17 @@ class NpSignBypass extends BaseNativeSignBypass {
     void hookJavaIo(String target) {
         try {
             FPAHook.doHook(XClass.getInit(ZipFile.class, File.class), 0, param -> {
-                param.proceed();
+                // 必须先改参数再 proceed：proceed 之后再改 args 不会影响已执行的构造器。
                 redirectArg(param, target);
+                param.proceed();
             });
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook ZipFile failed: " + t);
         }
         try {
             FPAHook.doHook(XClass.getInit(FileInputStream.class, File.class), 0, param -> {
-                param.proceed();
                 redirectArg(param, target);
+                param.proceed();
             });
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook FileInputStream failed: " + t);
@@ -139,6 +140,7 @@ class NpSignBypass extends BaseNativeSignBypass {
                     param.proceed();
                     if (param.getResult() instanceof ApplicationInfo info
                             && AppEnv.packageName.equals(info.packageName)
+                            && AppEnv.selfApk != null
                             && AppEnv.selfApk.equals(info.sourceDir)) {
                         info.sourceDir = target;
                         info.publicSourceDir = target;
@@ -239,10 +241,12 @@ class NpSignBypass extends BaseNativeSignBypass {
      * 把与本包相关的 sourceDir 恢复成原始 APK 路径，供调用方读取原包内容。
      */
     private static void hidePatchedPath(PackageInfo info) {
-        if (info == null || info.applicationInfo == null) {
+        if (info == null || info.applicationInfo == null || AppEnv.source_apk_path == null) {
             return;
         }
-        if (AppEnv.packageName.equals(info.packageName) && AppEnv.selfApk.equals(info.applicationInfo.sourceDir)) {
+        if (AppEnv.packageName.equals(info.packageName)
+                && AppEnv.selfApk != null
+                && AppEnv.selfApk.equals(info.applicationInfo.sourceDir)) {
             info.applicationInfo.sourceDir = AppEnv.source_apk_path;
             info.applicationInfo.publicSourceDir = AppEnv.source_apk_path;
         }

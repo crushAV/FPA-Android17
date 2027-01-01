@@ -161,7 +161,9 @@ public class AppPatchDialog {
         }).start();
 
         btn_install.setOnClickListener(v-> {
-            if (PMUtils.getApkSign(context, config.targetApkPath).equals(PMUtils.getInstallSign(context, config.packageName)) || TextUtils.isEmpty(PMUtils.getInstallSign(context, config.packageName))){
+            String apkSign = PMUtils.getApkSign(context, config.targetApkPath);
+            String installSign = PMUtils.getInstallSign(context, config.packageName);
+            if (TextUtils.equals(apkSign, installSign) || TextUtils.isEmpty(installSign)){
                 doInstall(context, config);
             }else {
                 new AlertDialog.Builder(context)
@@ -183,45 +185,48 @@ public class AppPatchDialog {
             try {
                 Async.runLoading(mDialog.getContext(), operator -> {
                     operator.setText(context.getString(R.string.patch_writing_file));
+                    File download = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FPA");
+                    if (!download.exists() && !download.mkdirs()) {
+                        throw new IOException("Failed to create download directory");
+                    }
                     if (config.splitApkPaths == null || config.splitApkPaths.isEmpty()){
-                        File download = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FPA");
-                        if (!download.exists() && !download.mkdirs()) {
-                            throw new IOException("Failed to create download directory");
-                        }
                         String fileName = "FPA_Patch_" + format.format(System.currentTimeMillis())+ ".apk";
                         File targetFile = new File(download, fileName);
-
-                        FileOutputStream fos = new FileOutputStream(targetFile);
-                        InputStream ins = new FileInputStream(config.targetApkPath);
-                        DataUtils.copyStream(ins, fos);
-                        fos.close();
-                        ins.close();
+                        try {
+                            try (InputStream ins = new FileInputStream(config.targetApkPath);
+                                 FileOutputStream fos = new FileOutputStream(targetFile)) {
+                                DataUtils.copyStream(ins, fos);
+                            }
+                        } catch (Exception e) {
+                            //noinspection ResultOfMethodCallIgnored
+                            targetFile.delete();
+                            throw e;
+                        }
                         FPAApp.toast(context.getString(R.string.patch_saved_to_download_format, fileName));
                     }else {
-
-                        File download = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FPA");
-                        if (!download.exists() && !download.mkdirs()) {
-                            throw new IOException("Failed to create download directory");
-                        }
                         String fileName = "FPA_Patch_" + format.format(System.currentTimeMillis())+ ".apks";
                         File targetFile = new File(download, fileName);
-
-                        ZipOutputStream zOut = new ZipOutputStream(new FileOutputStream(targetFile));
-                        ZipEntry ze_base_apk = new ZipEntry("base.apk");
-                        zOut.putNextEntry(ze_base_apk);
-                        InputStream baseIns = new FileInputStream(config.targetApkPath);
-                        DataUtils.copyStream(baseIns, zOut);
-                        baseIns.close();
-
-                        for (String split_apk_path : config.splitApkPaths){
-                            String split_name = new File(split_apk_path).getName();
-                            ZipEntry ze_split_apk = new ZipEntry(split_name);
-                            zOut.putNextEntry(ze_split_apk);
-                            InputStream splitIns = new FileInputStream(split_apk_path);
-                            DataUtils.copyStream(splitIns, zOut);
-                            splitIns.close();
+                        try {
+                            try (ZipOutputStream zOut = new ZipOutputStream(new FileOutputStream(targetFile))) {
+                                zOut.putNextEntry(new ZipEntry("base.apk"));
+                                try (InputStream baseIns = new FileInputStream(config.targetApkPath)) {
+                                    DataUtils.copyStream(baseIns, zOut);
+                                }
+                                zOut.closeEntry();
+                                for (String split_apk_path : config.splitApkPaths){
+                                    String split_name = new File(split_apk_path).getName();
+                                    zOut.putNextEntry(new ZipEntry(split_name));
+                                    try (InputStream splitIns = new FileInputStream(split_apk_path)) {
+                                        DataUtils.copyStream(splitIns, zOut);
+                                    }
+                                    zOut.closeEntry();
+                                }
+                            }
+                        } catch (Exception e) {
+                            //noinspection ResultOfMethodCallIgnored
+                            targetFile.delete();
+                            throw e;
                         }
-                        zOut.close();
 
                         Async.runOnUi(()->{
                             Toast.makeText(context, context.getString(R.string.patch_saved_to_download_format, fileName), Toast.LENGTH_SHORT).show();

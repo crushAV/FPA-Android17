@@ -16,6 +16,7 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -48,6 +49,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
     private static final String EXTRA_USE_DYNAMIC_LOADER = "use_dynamic_loader";
     private static final String EXTRA_EXTRA_APP_APK_PATH = "extra_app_apk_path";
     private static final String EXTRA_BYPASS_SIGN_ENGINE = "bypass_sign_engine";
+    private static final String EXTRA_STANDALONE = "standalone";
 
     private ActivityAppPatchConfigBinding binding;
     private AppPatchConfigRootBinding contentBinding;
@@ -82,6 +84,8 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_INJECT_FILE_PROVIDER, config.inject_file_provider);
         intent.putExtra(EXTRA_USE_DYNAMIC_LOADER, config.useDynamicLoader);
         intent.putExtra(EXTRA_EXTRA_APP_APK_PATH, config.extra_app_apk_path);
+        // 重新 Patch 时把上次的独立模式状态带回来（以前漏传，导致独立模式应用重新 Patch 后开关被重置为关）。
+        intent.putExtra(EXTRA_STANDALONE, config.standalone);
         return intent;
     }
 
@@ -191,6 +195,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         config.inject_file_provider = intent.getBooleanExtra(EXTRA_INJECT_FILE_PROVIDER, false);
         config.useDynamicLoader = intent.getBooleanExtra(EXTRA_USE_DYNAMIC_LOADER, false);
         config.extra_app_apk_path = intent.getStringExtra(EXTRA_EXTRA_APP_APK_PATH);
+        config.standalone = intent.getBooleanExtra(EXTRA_STANDALONE, false);
         return config;
     }
 
@@ -480,6 +485,9 @@ public class AppPatchConfigActivity extends AppCompatActivity {
                 .setItems(R.array.patch_prebuilt_apk_actions, (dialog, which) -> {
                     if (which == 0) {
                         SystemFileSelector.selectFiles(getString(R.string.patch_select_apk_for_signature), "application/vnd.android.package-archive", files -> {
+                            if (files == null) {
+                                return;
+                            }
                             String cachePath = getCacheDir().getAbsolutePath() + "/sign_temp.apk";
                             try (InputStream is = getContentResolver().openInputStream(files.getUri());
                                  OutputStream os = new FileOutputStream(cachePath)) {
@@ -490,6 +498,10 @@ public class AppPatchConfigActivity extends AppCompatActivity {
                                 patchConfig.extra_app_apk_path = cachePath;
                                 updateExtraSignText();
                             } catch (Exception e) {
+                                // 拷贝失败时删掉半截临时文件，避免保留一个损坏的签名来源。
+                                new File(cachePath).delete();
+                                patchConfig.extra_app_apk_path = null;
+                                updateExtraSignText();
                                 Toast.makeText(this, getString(R.string.patch_fetch_prebuilt_signature_failed_format, e), Toast.LENGTH_LONG).show();
                             }
                         });
@@ -596,6 +608,13 @@ public class AppPatchConfigActivity extends AppCompatActivity {
         }
 
         try {
+            long newVersionCode = Long.parseLong(versionCodeValue);
+            // android:versionCode 是 int32 字段，超范围会在安装解析 manifest 时失败。
+            if (newVersionCode <= 0 || newVersionCode > 2100000000L) {
+                contentBinding.tilExtraChangeVersionCode.setError(getString(R.string.patch_invalid_version_code));
+                Toast.makeText(this, R.string.patch_invalid_version_code, Toast.LENGTH_SHORT).show();
+                return;
+            }
             patchConfig.targetApkPath = getCacheDir() + "/" + applicationInfo.packageName + ".apk";
             patchConfig.signaturePath = signConfigs.get(selectedSignatureIndex.get());
             patchConfig.inject_file_provider = contentBinding.cbExtraInjectFileProvider.isChecked();
@@ -603,7 +622,7 @@ public class AppPatchConfigActivity extends AppCompatActivity {
             patchConfig.standalone = contentBinding.cbStandalone.isChecked();
             syncEmbeddedModules();
             patchConfig.real_version_code = packageInfo.getLongVersionCode();
-            patchConfig.patch_version_code = Long.parseLong(versionCodeValue);
+            patchConfig.patch_version_code = newVersionCode;
 
             if (contentBinding.rbCoreLsplant.isChecked()) {
                 patchConfig.hook_core = PatchConfig.HOOK_CORE_LSPLANT;

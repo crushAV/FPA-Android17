@@ -40,34 +40,51 @@ public class Patcher_PrePatch {
                 if (!preInitDir.exists() && !preInitDir.mkdirs()) {
                     throw new IllegalStateException("Failed to create pre_init_apks cache");
                 }
+                String canonicalDir = preInitDir.getCanonicalPath();
+                String baseApkPath = null;
                 newConfig.splitApkPaths = new ArrayList<>();
-                ZipFile zf = new ZipFile(input_base_apk);
-                var zes = zf.entries();
-                while (zes.hasMoreElements()){
-                    ZipEntry ze = zes.nextElement();
-                    String name = ze.getName();
-                    String targetPath = pkg_dec_cache_path + name;
-                    InputStream zIns = zf.getInputStream(ze);
-                    FileOutputStream fOus = new FileOutputStream(targetPath);
-                    DataUtils.copyStream(zIns, fOus);
-                    zIns.close();
-                    fOus.close();
-                    if ("base.apk".equals(name)){
-                        newConfig.sourceApkPath = targetPath;
-                    }else {
-                        newConfig.splitApkPaths.add(targetPath);
+                try (ZipFile zf = new ZipFile(input_base_apk)) {
+                    var zes = zf.entries();
+                    while (zes.hasMoreElements()){
+                        ZipEntry ze = zes.nextElement();
+                        if (ze.isDirectory()) continue;
+                        String name = ze.getName();
+                        // apks 里可能混着 toc.pb 等非 APK 条目，只解 apk；
+                        // 同时拒绝 ../ 和绝对路径，避免写到缓存目录之外。
+                        if (!name.endsWith(".apk")) continue;
+                        File targetFile = new File(preInitDir, name);
+                        String canonicalTarget = targetFile.getCanonicalPath();
+                        if (!canonicalTarget.startsWith(canonicalDir + File.separator)) {
+                            continue;
+                        }
+                        File parent = targetFile.getParentFile();
+                        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                            throw new IllegalStateException("Failed to create cache dir for " + name);
+                        }
+                        try (InputStream zIns = zf.getInputStream(ze);
+                             FileOutputStream fOus = new FileOutputStream(targetFile)) {
+                            DataUtils.copyStream(zIns, fOus);
+                        }
+                        if ("base.apk".equals(name)){
+                            baseApkPath = targetFile.getAbsolutePath();
+                        }else {
+                            newConfig.splitApkPaths.add(targetFile.getAbsolutePath());
+                        }
                     }
                 }
+                if (baseApkPath == null) {
+                    throw new IllegalStateException("apks archive has no base.apk");
+                }
+                newConfig.sourceApkPath = baseApkPath;
             }
             if (is_read_from_source){
-                try {
-                    ZipFile zf = new ZipFile(newConfig.sourceApkPath);
+                try (ZipFile zf = new ZipFile(newConfig.sourceApkPath)) {
                     ZipEntry ze = zf.getEntry("fpa/config.json");
                     if (ze != null) {
-                        InputStream is = zf.getInputStream(ze);
-                        String s = new String(DataUtils.readAllBytes(is));
-                        is.close();
-                        zf.close();
+                        String s;
+                        try (InputStream is = zf.getInputStream(ze)) {
+                            s = new String(DataUtils.readAllBytes(is));
+                        }
                         JSONObject json = new JSONObject(s);
                         newConfig.hook_core = PatchConfig.normalizeHookCore(json.optInt("hook_core"));
                         newConfig.bypass_sign_engine = PatchConfig.normalizeBypassEngine(
@@ -78,21 +95,16 @@ public class Patcher_PrePatch {
                         newConfig.useDynamicLoader = json.optBoolean("dynamic_mode");
                         newConfig.standalone = json.optBoolean("standalone");
                     }
-
-                    zf.close();
                 }catch (Exception ignored){ }
 
-                try {
-                    ZipFile zf = new ZipFile(newConfig.sourceApkPath);
+                try (ZipFile zf = new ZipFile(newConfig.sourceApkPath)) {
                     ZipEntry ze = zf.getEntry("fpa/o_app.apk");
                     if (ze != null) {
-                        InputStream is = zf.getInputStream(ze);
                         String mCache = context.getCacheDir().getAbsolutePath() + "/o_app_temp.apk";
-                        OutputStream os = new FileOutputStream(mCache);
-                        DataUtils.copyStream(is, os);
-                        is.close();
-                        os.close();
-                        zf.close();
+                        try (InputStream is = zf.getInputStream(ze);
+                             OutputStream os = new FileOutputStream(mCache)) {
+                            DataUtils.copyStream(is, os);
+                        }
                         newConfig.extra_app_apk_path = mCache;
                     }
                 }catch (Exception ignored){}

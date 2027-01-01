@@ -54,7 +54,6 @@ struct PltSlot {
 std::recursive_mutex g_lock;
 bool g_installed = false;
 bool g_hooks_installed = false;
-std::vector<PltSlot> g_slots;
 std::unordered_set<uintptr_t> g_patched;
 open_t g_open_raw = nullptr;
 openat_t g_openat_raw = nullptr;
@@ -486,6 +485,11 @@ uintptr_t target_of(int kind) {
     }
 }
 
+size_t patched_count() {
+    std::lock_guard<std::recursive_mutex> guard(g_lock);
+    return g_patched.size();
+}
+
 int apply_slots(const std::vector<PltSlot> &slots) {
     int patched = 0;
     for (const auto &slot : slots) {
@@ -509,10 +513,9 @@ void refresh() {
     {
         std::lock_guard<std::recursive_mutex> guard(g_lock);
         patched = apply_slots(found);
-        g_slots.insert(g_slots.end(), found.begin(), found.end());
     }
     if (patched > 0) {
-        logp("plt refresh patched=%d total=%d", patched, static_cast<int>(g_patched.size()));
+        logp("plt refresh patched=%d total=%d", patched, static_cast<int>(patched_count()));
     }
     g_in_refresh = false;
 }
@@ -520,9 +523,9 @@ void refresh() {
 void *poll_thread(void *) {
     int idle = 0;
     for (int i = 0; i < 600; i++) {
-        int before = static_cast<int>(g_patched.size());
+        int before = static_cast<int>(patched_count());
         refresh();
-        if (static_cast<int>(g_patched.size()) == before) {
+        if (static_cast<int>(patched_count()) == before) {
             idle++;
         } else {
             idle = 0;
@@ -532,7 +535,7 @@ void *poll_thread(void *) {
         if (idle > 200) break;
     }
     logp("plt poll finished total=%d scan_failures=%lu",
-         static_cast<int>(g_patched.size()),
+         static_cast<int>(patched_count()),
          static_cast<unsigned long>(g_last_scan_failures));
     return nullptr;
 }
@@ -587,7 +590,6 @@ bool install(const std::string &self, const std::string &source) {
     std::vector<PltSlot> found;
     dl_iterate_phdr(scan_module, &found);
     int patched = apply_slots(found);
-    g_slots.insert(g_slots.end(), found.begin(), found.end());
     g_installed = true;
     logp("plt redirect initial modules=%lu candidates=%d patched=%d scan_failures=%lu",
          static_cast<unsigned long>(g_last_scanned_modules), static_cast<int>(found.size()), patched,

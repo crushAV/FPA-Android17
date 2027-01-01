@@ -155,10 +155,19 @@ static void seccomp_notify_handler(){
 
     req = static_cast<seccomp_notif *>(malloc(sizes.seccomp_notif));
     resp = static_cast<seccomp_notif_resp *>(malloc(sizes.seccomp_notif_resp));
+    if (req == nullptr || resp == nullptr) {
+        free(resp);
+        free(req);
+        return;
+    }
 
     memset(req, 0, sizes.seccomp_notif);
     memset(resp, 0, sizes.seccomp_notif_resp);
     if (ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_RECV, req) < 0) {
+        // 信号打断（EINTR）或目标退出（ENOENT）都会走到这里；
+        // 不释放就直接 return 会在每次失败时泄漏一块请求/响应缓冲。
+        free(resp);
+        free(req);
         return;
     }
 

@@ -7,7 +7,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import fpa.hook.FPAHook;
 import fpa.hook.FPAHookDispatcher;
@@ -16,7 +17,7 @@ import fpa.hook.FPAHookDispatcher;
  * HookBridge 桥接类，负责连接不同层级的调用逻辑。
  */
 public class HookBridge {
-    private static HashMap<Executable, HookCallback> hookMap = new HashMap<>();
+    private static final Map<Executable, HookCallback> hookMap = new ConcurrentHashMap<>();
     /**
      * 负责HookApi相关逻辑。
      */

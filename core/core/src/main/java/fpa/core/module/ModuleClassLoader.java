@@ -71,14 +71,15 @@ public class ModuleClassLoader extends PathClassLoader {
 
     @Override
     public InputStream getResourceAsStream(String name) {
-        try {
-            ZipFile zipFile = new ZipFile(apkPath);
+        // 先把资源完整读进内存再关 ZipFile：直接返回 ZipFile 的流会让每个 ZipFile 都不释放，
+        // 资源读取次数多了会耗尽进程 fd。
+        try (ZipFile zipFile = new ZipFile(apkPath)) {
             ZipEntry entry = zipFile.getEntry(name);
             if (entry != null) {
-                // 流依赖 ZipFile 存活，不能在这里关闭。
-                return zipFile.getInputStream(entry);
+                try (InputStream in = zipFile.getInputStream(entry)) {
+                    return new java.io.ByteArrayInputStream(fpa.utils.DataUtils.readAllBytes(in));
+                }
             }
-            zipFile.close();
         } catch (IOException ignored) {
         }
         return super.getResourceAsStream(name);

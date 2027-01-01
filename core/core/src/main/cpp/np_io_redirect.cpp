@@ -4,6 +4,7 @@
 #include <jni.h>
 
 #include <android/log.h>
+#include <atomic>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -41,6 +42,7 @@ using dl_iterate_phdr_t = int (*)(int (*)(struct dl_phdr_info *, size_t, void *)
 
 std::recursive_mutex g_lock;
 bool g_installed = false;
+bool g_install_ok = false;
 
 dobby_dummy_func_t g_openat_raw = nullptr;
 dobby_dummy_func_t g_open_raw = nullptr;
@@ -50,7 +52,7 @@ dobby_dummy_func_t g_lstat_raw = nullptr;
 dobby_dummy_func_t g_fstatat_raw = nullptr;
 dobby_dummy_func_t g_statx_raw = nullptr;
 dobby_dummy_func_t g_dl_iterate_raw = nullptr;
-int g_stat_hit = 0;
+std::atomic<int> g_stat_hit{0};
 
 int openat_hook(int dirfd, const char *path, int flags, ...) {
     mode_t mode = 0;
@@ -170,9 +172,9 @@ void spoof_stat_size(const char *path, struct stat *buf) {
         return;
     }
     buf->st_size = src.st_size;
-    if (g_stat_hit < 6) {
-        g_stat_hit++;
-        logp("stat size 已伪装 #%d -> %lld", g_stat_hit, static_cast<long long>(src.st_size));
+    int hit = g_stat_hit.fetch_add(1);
+    if (hit < 6) {
+        logp("stat size 已伪装 #%d -> %lld", hit + 1, static_cast<long long>(src.st_size));
     }
 }
 
@@ -229,9 +231,9 @@ int statx_hook(int dirfd, const char *path, int flags, unsigned mask, struct sta
             && (buf->stx_mask & STATX_SIZE) != 0
             && buf->stx_size != src.stx_size) {
             buf->stx_size = src.stx_size;
-            if (g_stat_hit < 6) {
-                g_stat_hit++;
-                logp("statx size 已伪装 #%d -> %llu", g_stat_hit,
+            int hit = g_stat_hit.fetch_add(1);
+            if (hit < 6) {
+                logp("statx size 已伪装 #%d -> %llu", hit + 1,
                      static_cast<unsigned long long>(src.stx_size));
             }
         }
@@ -272,14 +274,13 @@ do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
 
     std::lock_guard<std::recursive_mutex> guard(g_lock);
     fpa_bypass::set_paths(self, target);
-    bool installed = g_installed;
-    g_installed = true;
 
     env->ReleaseStringUTFChars(source_, self);
     env->ReleaseStringUTFChars(target_, target);
 
-    if (installed) {
-        return JNI_TRUE;
+    if (g_installed) {
+        // 重复调用直接返回上次的安装结果；原实现会在安装失败后仍误报成功。
+        return g_install_ok ? JNI_TRUE : JNI_FALSE;
     }
 
     hook_one("openat", reinterpret_cast<dobby_dummy_func_t>(openat_hook), &g_openat_raw);
@@ -292,6 +293,8 @@ do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
     hook_one("dl_iterate_phdr", reinterpret_cast<dobby_dummy_func_t>(dl_iterate_phdr_hook), &g_dl_iterate_raw);
 
     bool ok = g_openat_raw != nullptr || g_open_raw != nullptr || g_fopen_raw != nullptr;
+    g_installed = true;
+    g_install_ok = ok;
     logp("np redirect 安装完成 ok=%d (openat=%p open=%p fopen=%p)", ok ? 1 : 0,
          g_openat_raw, g_open_raw, g_fopen_raw);
     return ok ? JNI_TRUE : JNI_FALSE;

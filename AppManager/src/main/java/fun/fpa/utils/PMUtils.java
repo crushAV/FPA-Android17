@@ -63,13 +63,8 @@ public class PMUtils {
      * 判断apks相关状态。
      */
     public static boolean isapks(String path){
-        try {
-            ZipFile zf = new ZipFile(path);
-            ZipEntry ze = zf.getEntry("base.apk");
-            zf.close();
-            if (ze != null) {
-                return true;
-            }
+        try (ZipFile zf = new ZipFile(path)) {
+            return zf.getEntry("base.apk") != null;
         }catch (Exception ignored){}
         return false;
     }

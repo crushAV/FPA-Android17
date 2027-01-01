@@ -23,20 +23,31 @@ public class FPAHelper {
      * 处理extractSo相关逻辑。
      */
     public static String extractSo(String libName) throws Exception {
-        ZipFile zf = new ZipFile(AppEnv.selfApk);
-        ZipEntry ze = zf.getEntry("fpa/" + libName);
-        if (ze != null){
-            InputStream is = zf.getInputStream(ze);
-            String targetPath = AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID + "/" + libName.hashCode();
-            OutputStream os = new FileOutputStream(targetPath);
-            DataUtils.copyStream(is, os);
-            is.close();
-            os.close();
-            zf.close();
-            return targetPath;
+        try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+            ZipEntry ze = zf.getEntry("fpa/" + libName);
+            if (ze == null) {
+                return "";
+            }
+            java.io.File dir = new java.io.File(AppEnv.baseApp.dataDir + "/cache/" + Settings.Secure.ANDROID_ID);
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+                throw new java.io.IOException("cannot create native lib cache dir: " + dir);
+            }
+            // 多进程应用（主进程 + :remote 等）会同时初始化并加载 core.so。
+            // 共写同一个目标文件会互相截断，可能让某个进程 dlopen 到半截 so 直接崩溃，
+            // 所以每个进程写自己的文件名，加载后由调用方删除。
+            java.io.File target = new java.io.File(dir, libName + "-" + android.os.Process.myPid() + ".so");
+            try (InputStream is = zf.getInputStream(ze);
+                 FileOutputStream os = new FileOutputStream(target)) {
+                DataUtils.copyStream(is, os);
+            }
+            if (ze.getSize() >= 0 && target.length() != ze.getSize()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                throw new java.io.IOException("extract " + libName + " incomplete: "
+                        + target.length() + "/" + ze.getSize());
+            }
+            return target.getAbsolutePath();
         }
-        zf.close();
-        return "";
     }
 
     /**

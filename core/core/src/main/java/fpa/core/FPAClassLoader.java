@@ -54,11 +54,13 @@ public class FPAClassLoader extends ClassLoader {
     @Override
     public InputStream getResourceAsStream(String name) {
         if (apkPath != null){
-            try {
-                JarFile jarFile = new JarFile(apkPath);
+            // 读完即关 JarFile，避免资源流把 JarFile 一直挂在 fd 上。
+            try (JarFile jarFile = new JarFile(apkPath)) {
                 ZipEntry entry = jarFile.getEntry(name);
-                if (entry != null ) {
-                    return jarFile.getInputStream(entry);
+                if (entry != null) {
+                    try (InputStream in = jarFile.getInputStream(entry)) {
+                        return new java.io.ByteArrayInputStream(fpa.utils.DataUtils.readAllBytes(in));
+                    }
                 }
             } catch (IOException ignored) { }
         }

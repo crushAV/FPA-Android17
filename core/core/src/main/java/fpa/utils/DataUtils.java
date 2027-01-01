@@ -169,11 +169,13 @@ public class DataUtils {
      */
     public static void copyStream(InputStream ins, OutputStream out){
         try {
-            byte[] buffer = new byte[4096];
+            byte[] buffer = new byte[8192];
             int read;
             while ((read = ins.read(buffer)) != -1) out.write(buffer, 0, read);
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (IOException e) {
+            // 写文件场景（解包原包、模块 APK、core.so）里静默吞掉异常会留下截断文件，
+            // 后续校验/加载直接失败且难以定位；这里必须把错误抛给调用方。
+            throw new RuntimeException("stream copy failed", e);
         }
     }
     /**
