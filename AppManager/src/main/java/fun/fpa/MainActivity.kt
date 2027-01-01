@@ -485,7 +485,7 @@ class MainActivity : FpaActivity() {
         })
     }
 
-    private fun cleanAppData() {
+    private fun clearAppData() {
         val appContext = applicationContext
         Async.runCommon("fpa-clear-data", {
             try {
