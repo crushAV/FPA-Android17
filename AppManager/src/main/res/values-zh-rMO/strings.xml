@@ -455,76 +455,20 @@
     <string name="signature_alias_follow_name_summary">打开后别名自动跟着上面的签名名字走喵</string>
     <string name="signature_alias_key_follow_store">别名猫锁密码跟密钥库一样喵</string>
     <string name="signature_alias_key_follow_store_summary">打开后别名密码自动跟着上面的密钥库密码走喵</string>
-    <string name="patch_advisor_title">修补小体检喵</string>
-    <string name="patch_advisor_hint">照 APK 特征同设备环境畀只读建议，唔会改 APK 喵</string>
-    <string name="patch_advisor_ok">检查好好，冇发现明显风险喵</string>
-    <string name="patch_advisor_summary_format">%1$d 项提示 · %2$d 项风险喵</string>
-    <string name="patch_advisor_issue_low_storage_title">储存空间可能唔够喵</string>
-    <string name="patch_advisor_issue_low_storage_detail_format">预计要约 %1$d MB，依家得约 %2$d MB；快啲清理空间或者改导出/缓存位置啦喵</string>
-    <string name="patch_advisor_issue_large_apk_title">APK 有啲大件喵</string>
-    <string name="patch_advisor_issue_large_apk_detail_format">APK 约 %1$d MB，修补同签名可能要耐啲喵</string>
-    <string name="patch_advisor_issue_already_patched_title">嗅到 FPA 补丁标记喵</string>
-    <string name="patch_advisor_issue_already_patched_detail">呢个 APK 可能已经补过；再补可能叠多个入口，最好用返原始 APK 喵</string>
-    <string name="patch_advisor_issue_split_apk_title">有 Split APK 喵</string>
-    <string name="patch_advisor_issue_split_apk_detail_format">搵到 %1$d 个 Split，记得所选 APK 同 Split 要同一版本喵</string>
-    <string name="patch_advisor_issue_no_shizuku_title">未连到 Shizuku 喵</string>
-    <string name="patch_advisor_issue_no_shizuku_detail">照样补得，不过安装同卸载要走系统安装器或者手动确认喵</string>
-    <string name="patch_advisor_issue_no_all_files_title">未畀所有文件访问权限喵</string>
-    <string name="patch_advisor_issue_no_all_files_detail">模块作用域同步去 Android/media 可能失败，可以去系统设置开权限喵</string>
-    <string name="patch_advisor_issue_signature_missing_title">仲未拣签名喵</string>
-    <string name="patch_advisor_issue_signature_missing_detail">补丁产物必须要签名，先去拣或者开个签名啦喵</string>
-    <string name="patch_advisor_issue_embedded_without_standalone_title">内置模块唔会生效喵</string>
-    <string name="patch_advisor_issue_embedded_without_standalone_detail_format">拣咗 %1$d 个内置模块，但系未开独立模式；开独立模式或者移除内置模块啦喵</string>
-    <string name="patch_advisor_issue_bypass_disabled_title">已经闩咗过签喵</string>
-    <string name="patch_advisor_issue_bypass_disabled_detail">只适合冇签名校验又唔使过签嘅应用，记得确认目标应用特性喵</string>
-    <string name="patch_advisor_issue_large_modules_title">内置模块有啲多喵</string>
-    <string name="patch_advisor_issue_large_modules_detail_format">成 %1$d 个内置模块，可能令包变大同启动慢啲喵</string>
-    <string name="patch_advisor_issue_export_lost_title">导出目录权限失效咗喵</string>
-    <string name="patch_advisor_issue_export_lost_detail">上次拣嘅导出目录用唔到，导出时会退回默认目录；可以去工具页再拣过喵</string>
-    <string name="patch_advisor_apply_recommended">用稳定推荐配置喵</string>
-    <string name="patch_advisor_recommended_applied">已经用咗稳定推荐配置：LSPlant + FPA seccomp 喵</string>
-    <string name="patch_preset_section_title">修补预设喵</string>
-    <string name="patch_preset_section_hint">存低常用修补配置一掂即用；最近用嘅配置会自动记低喵</string>
-    <string name="patch_preset_current_row">当前预设</string>
-    <string name="patch_preset_current_none">未配到预设喵</string>
-    <string name="patch_preset_default_row">默认预设</string>
-    <string name="patch_preset_default_none">未设喵</string>
-    <string name="patch_preset_sheet_title">修补预设喵</string>
-    <string name="patch_preset_sheet_empty">仲未有存低嘅预设；填个名就可以将当前配置存做预设喵</string>
-    <string name="patch_preset_name_label">预设名</string>
-    <string name="patch_preset_save_current">存低当前配置</string>
-    <string name="patch_preset_saved_format">已经存好预设“%1$s”喵</string>
-    <string name="patch_preset_name_required">请输入预设名喵</string>
-    <string name="patch_preset_apply">套用</string>
-    <string name="patch_preset_set_default">设做默认</string>
-    <string name="patch_preset_default_badge">默认</string>
-    <string name="patch_preset_delete">删咗佢</string>
-    <string name="patch_preset_delete_confirm_title">删预设</string>
-    <string name="patch_preset_delete_confirm_format">确定删咗预设“%1$s”喵？</string>
-    <string name="patch_preset_deleted">预设删咗啦喵</string>
-    <string name="patch_preset_applied_format">已经套用预设“%1$s”喵</string>
-    <string name="patch_preset_applied_with_skipped_format">已经套用预设“%1$s”，跳过咗 %2$d 个失效内置模块喵</string>
-    <string name="patch_preset_default_set_format">已经将“%1$s”设做默认预设喵</string>
-    <string name="patch_preset_last_used_title">最近用过</string>
-    <string name="patch_preset_last_used_none">仲未有记录喵</string>
-    <string name="patch_preset_apply_last_used">恢复上次配置</string>
-    <string name="patch_preset_last_used_applied">已经恢复上次修补配置喵</string>
-    <string name="patch_preset_summary_format">%1$s · %2$s · %3$s</string>
     <string name="tools_section_backup">备份同迁移喵</string>
     <string name="tools_backup_export_title">导出配置备份</string>
-    <string name="tools_backup_export_summary">导出预设、作用域、外观同通用偏好；唔包签名私钥同密码喵</string>
+    <string name="tools_backup_export_summary">导出作用域、外观同通用偏好；唔包签名私钥同密码喵</string>
     <string name="tools_backup_import_title">导入配置备份</string>
     <string name="tools_backup_import_summary">由 .fpa-backup.json 恢复配置，导入前有预览兼拣合并定覆盖喵</string>
     <string name="tools_backup_export_success_format">配置备份导出好喇：%1$s</string>
     <string name="tools_backup_export_failed_format">导出配置备份失败：%1$s</string>
     <string name="tools_backup_import_failed_format">导入配置备份失败：%1$s</string>
-    <string name="tools_backup_import_success_format">导入完成：预设 %1$d 项，作用域 %2$d 个应用，主题：%3$s</string>
+    <string name="tools_backup_import_success_format">导入完成：作用域 %1$d 个应用，主题：%2$s</string>
     <string name="tools_backup_import_preview_title">导入配置备份</string>
     <string name="tools_backup_import_preview_message_format">导出时间：%1$s
-预设：%2$d 个（新增 %3$d，覆盖 %4$d）
-作用域：%5$d 个应用
-外观设置：%6$s
-通用偏好：%7$d 项
+作用域：%2$d 个应用
+外观设置：%3$s
+通用偏好：%4$d 项
 校验和：通过
 
 继续后拣合并定覆盖导入；导入前会自动存低当前配置快照喵。</string>
@@ -537,10 +481,6 @@
     <string name="tools_backup_preview_failed_format">读取备份失败：%1$s</string>
     <string name="module_scope_enable_recommended_format">一掂开推荐模块喵（%1$d）</string>
     <string name="module_scope_enabled_recommended_format">已经开好 %1$d 个推荐模块啦喵</string>
-    <string name="patch_preset_rename">改个名</string>
-    <string name="patch_preset_clone">分身</string>
-    <string name="patch_preset_renamed_format">预设改咗名做“%1$s”喵</string>
-    <string name="patch_preset_cloned_format">已经分身做预设“%1$s”喵</string>
-    <string name="patch_preset_clone_suffix"> 分身喵</string>
-    <string name="patch_preset_clone_suffix_index"> 分身喵 %1$d</string>
+    <string name="patch_embed_modules_confirm_format">确定 · 拣咗 %1$d 个喵</string>
+    <string name="patch_android17_large_screen_warning">目标应用 targetSdk %1$d：Android 17 喺大屏/折叠屏会忽略固定方向同不可调整大小嘅设置，若果出现布局异常，系目标应用未适配。</string>
 </resources>

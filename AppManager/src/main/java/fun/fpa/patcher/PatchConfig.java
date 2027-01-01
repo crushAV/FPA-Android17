@@ -141,4 +141,105 @@ public class PatchConfig {
     public static int defaultBypassType(int engine) {
         return BYPASS_SIGN_SECCOMP;
     }
+
+    /**
+     * 语义别名解析（与 core 的 BypassAlias 表保持一致）。
+     * 例如 seccomp_only / hook_only / mix / got_plt / binder_safe，
+     * 打包与启动配置同时写数值档位和 bypass_sign_alias，避免跨引擎语义混淆。
+     * 未知或该引擎不支持的别名返回 -1。
+     */
+    public static int resolveBypassAlias(int engine, String alias) {
+        if (alias == null) return -1;
+        String a = alias.trim().toLowerCase(java.util.Locale.ROOT).replace('-', '_');
+        int type;
+        switch (normalizeBypassEngine(engine)) {
+            case BYPASS_ENGINE_FPA -> {
+                type = switch (a) {
+                    case "off", "none", "disable", "disabled" -> BYPASS_SIGN_DISABLE;
+                    case "seccomp", "seccomp_only", "basic" -> BYPASS_SIGN_SECCOMP;
+                    case "hook", "hook_only", "dobby" -> BYPASS_SIGN_HOOK;
+                    case "mix", "full" -> BYPASS_SIGN_MIX;
+                    default -> -1;
+                };
+            }
+            case BYPASS_ENGINE_NPATCH -> {
+                type = switch (a) {
+                    case "off", "none", "disable", "disabled" -> BYPASS_SIGN_DISABLE;
+                    case "basic", "seccomp_only", "seccomp" -> BYPASS_SIGN_SECCOMP;
+                    case "high", "hook_only", "dobby" -> BYPASS_SIGN_HOOK;
+                    case "extreme", "mix", "full" -> BYPASS_SIGN_MIX;
+                    case "seccomp_v", "seccomp_plt", "plt" -> BYPASS_SIGN_PLT;
+                    default -> -1;
+                };
+            }
+            case BYPASS_ENGINE_XPATCH -> {
+                type = switch (a) {
+                    case "seccomp", "seccomp_only", "basic" -> BYPASS_SIGN_SECCOMP;
+                    case "hook", "hook_only", "dobby" -> BYPASS_SIGN_HOOK;
+                    case "mix", "full" -> BYPASS_SIGN_MIX;
+                    case "plt", "got_plt", "got_plt_only" -> BYPASS_SIGN_PLT;
+                    case "off", "none", "disable", "disabled" -> BYPASS_SIGN_DISABLE;
+                    default -> -1;
+                };
+            }
+            case BYPASS_ENGINE_GOTBINDER -> {
+                type = ("binder_safe".equals(a) || "mix".equals(a)
+                        || "seccomp_only".equals(a) || "seccomp".equals(a))
+                        ? BYPASS_SIGN_SECCOMP : -1;
+            }
+            default -> type = -1;
+        }
+        return isBypassTypeSupported(engine, type) ? type : -1;
+    }
+
+    public static String describeBypassEngine(int engine) {
+        return switch (normalizeBypassEngine(engine)) {
+            case BYPASS_ENGINE_FPA -> "fpa";
+            case BYPASS_ENGINE_NPATCH -> "npatch";
+            case BYPASS_ENGINE_XPATCH -> "xpatch";
+            case BYPASS_ENGINE_GOTBINDER -> "gotbinder";
+            default -> "fpa";
+        };
+    }
+
+    /** 数值档位转稳定语义别名，写入 config.json 的 bypass_sign_alias。 */
+    public static String describeBypassAlias(int engine, int type) {
+        if (!isBypassTypeSupported(engine, type)) {
+            return "invalid";
+        }
+        return switch (engine) {
+            case BYPASS_ENGINE_FPA -> switch (type) {
+                case BYPASS_SIGN_DISABLE -> "off";
+                case BYPASS_SIGN_SECCOMP -> "seccomp_only";
+                case BYPASS_SIGN_HOOK -> "hook_only";
+                default -> "mix";
+            };
+            case BYPASS_ENGINE_NPATCH -> switch (type) {
+                case BYPASS_SIGN_DISABLE -> "off";
+                case BYPASS_SIGN_SECCOMP -> "basic";
+                case BYPASS_SIGN_HOOK -> "high";
+                case BYPASS_SIGN_MIX -> "extreme";
+                default -> "seccomp_v";
+            };
+            case BYPASS_ENGINE_XPATCH -> switch (type) {
+                case BYPASS_SIGN_SECCOMP -> "seccomp_only";
+                case BYPASS_SIGN_HOOK -> "hook_only";
+                case BYPASS_SIGN_MIX -> "mix";
+                default -> "got_plt";
+            };
+            case BYPASS_ENGINE_GOTBINDER -> "binder_safe";
+            default -> "invalid";
+        };
+    }
+
+    /**
+     * 打包阶段静态校验 engine + type 组合；非法直接抛异常终止 Patch，不再静默收敛。
+     */
+    public static void validateBypassCombination(int engine, int type) {
+        int normalizedEngine = normalizeBypassEngine(engine);
+        if (normalizedEngine != engine || !isBypassTypeSupported(engine, type)) {
+            throw new IllegalArgumentException("非法过签组合: engine=" + engine + " type=" + type
+                    + "（可用组合见 PatchConfig.isBypassTypeSupported）");
+        }
+    }
 }

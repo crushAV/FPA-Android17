@@ -9,6 +9,8 @@
  */
 
 #include "sign_bypass.h"
+#include "native_diag.h"
+#include "native_guard.h"
 
 #include <android/log.h>
 #include <cerrno>
@@ -377,32 +379,67 @@ bool patch_got(uintptr_t slot, void *replace, void **origin) {
     if (slot == 0) {
         return false;
     }
+    // 防御性校验：槽位必须按指针宽度对齐、落在可读映射内且原值可读。
+    if ((slot % sizeof(void *)) != 0 || !fpa_validate_pointer_range(slot, sizeof(void *), false)) {
+        GOT_BINDER_LOG("patch_got rejected invalid slot %p", reinterpret_cast<void *>(slot));
+        fpa_diag_log("gotbinder", "got_patch", "failed", "invalid_slot_or_alignment");
+        return false;
+    }
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) {
         return false;
     }
     uintptr_t page = slot & ~(static_cast<uintptr_t>(page_size) - 1);
     int saved = page_protection(page);
-    if (saved < 0) {
-        GOT_BINDER_LOG("page %p not found in maps", reinterpret_cast<void *>(page));
+    if (saved < 0 || (saved & PROT_READ) == 0) {
+        GOT_BINDER_LOG("page %p not found or unreadable in maps", reinterpret_cast<void *>(page));
+        fpa_diag_log("gotbinder", "got_patch", "failed", "page_mapping_unreadable");
         return false;
     }
     if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size),
                  saved | PROT_WRITE) != 0) {
         GOT_BINDER_LOG("mprotect rw failed: %s", strerror(errno));
+        fpa_diag_log("gotbinder", "got_patch", "failed", "mprotect_rw_failed");
         return false;
     }
     auto **cell = reinterpret_cast<void **>(slot);
     void *old = *cell;
+    if (old == nullptr || old == replace) {
+        mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved);
+        GOT_BINDER_LOG("patch_got unexpected old=%p", old);
+        fpa_diag_log("gotbinder", "got_patch", "failed", "old_pointer_invalid");
+        return false;
+    }
     *cell = replace;
     __builtin___clear_cache(reinterpret_cast<char *>(page),
                             reinterpret_cast<char *>(page + static_cast<uintptr_t>(page_size)));
-    if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved) != 0) {
-        GOT_BINDER_LOG("restore prot failed: %s", strerror(errno));
+    // 影子校验：写入后重新读取入口指针，确认内存中的值确实是替换函数。
+    void *shadow = *cell;
+    bool write_ok = (shadow == replace);
+    int restore_rc = mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved);
+    int restored_prot = page_protection(page);
+    bool restore_ok = restore_rc == 0 && restored_prot == saved;
+    if (!write_ok || !restore_ok) {
+        GOT_BINDER_LOG("patch_got shadow verify failed write_ok=%d restore_ok=%d got=%p expect=%p",
+                       write_ok ? 1 : 0, restore_ok ? 1 : 0, shadow, replace);
+        fpa_diag_log("gotbinder", "got_patch", "failed",
+                     !write_ok ? "shadow_verify_write_mismatch" : "page_protect_restore_failed");
+        // 尽量回滚为原值，避免留下半改写状态。
+        if (!write_ok) {
+            if (mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size),
+                         saved | PROT_WRITE) == 0) {
+                *cell = old;
+                __builtin___clear_cache(reinterpret_cast<char *>(page),
+                                        reinterpret_cast<char *>(page + static_cast<uintptr_t>(page_size)));
+                mprotect(reinterpret_cast<void *>(page), static_cast<size_t>(page_size), saved);
+            }
+        }
+        return false;
     }
     if (origin != nullptr) {
         *origin = old;
     }
+    fpa_diag_log("gotbinder", "got_patch", "ok", "shadow_verify_ok prot_restored=true");
     return true;
 }
 
@@ -826,6 +863,7 @@ bool install(const std::string &target_package, int has_cert_code, int check_sig
     g_installed = true;
     GOT_BINDER_LOG("got binder installed slot=%p target=%s level=%d",
                    reinterpret_cast<void *>(slot), g_target_package.c_str(), g_level);
+    fpa_diag_log("gotbinder", "hook_install", "ok", "shadow_verify_ok ioctl_got_patched=true");
     return true;
 }
 

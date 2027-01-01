@@ -601,6 +601,19 @@ bool DoHook(ArtMethod *target, ArtMethod *hook, ArtMethod *backup) {
 
         target->SetEntryPoint(entrypoint);
 
+        // 影子校验：写入 ArtMethod 入口后回读，确认入口指针与 backup 状态正常；
+        // 若不一致立即报错并回滚 backup，避免把 ART 留在半改写状态。
+        void *shadowEntry = target->GetEntryPoint();
+        bool shadowOk = shadowEntry == entrypoint
+                && (reinterpret_cast<uintptr_t>(shadowEntry) & 0x1u) == 0
+                && backup->GetEntryPoint() != nullptr;
+        if (!shadowOk) {
+            LOGE("shadow verify failed: target=%p expect=%p actual=%p backupEntry=%p",
+                 target, entrypoint, shadowEntry, backup->GetEntryPoint());
+            target->CopyFrom(backup);
+            return false;
+        }
+
         LOGV("Done hook: target(%p:0x%x) -> %p; backup(%p:0x%x) -> %p; hook(%p:0x%x) -> %p", target,
              target->GetAccessFlags(), target->GetEntryPoint(), backup, backup->GetAccessFlags(),
              backup->GetEntryPoint(), hook, hook->GetAccessFlags(), hook->GetEntryPoint());

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -251,37 +253,114 @@ fun FpaPage(
     subtitle: String? = null,
     onBack: () -> Unit,
     backEnabled: Boolean = true,
+    interceptBack: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
+    val animationColor = LocalAnimationColor.current
     val backdrop = rememberLayerBackdrop()
-    BackHandler(enabled = backEnabled, onBack = onBack)
+    val pageBack = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // 默认不注册返回拦截，让系统在 Android 15+ / 17 上直接驱动跨 Activity 的预测性返回转场；
+    // 只有页面自身需要“返回前确认/取消”时才接管并做应用内跟手动画。
+    if (interceptBack) {
+        val settleBack: () -> Unit = {
+            if (backEnabled) {
+                scope.launch {
+                    try {
+                        pageBack.animateTo(1f, tween(120, easing = FastOutSlowInEasing))
+                        onBack()
+                        pageBack.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+                    } catch (c: CancellationException) {
+                        pageBack.snapTo(0f)
+                    }
+                }
+            }
+        }
+        PredictiveBackHandler(enabled = backEnabled) { backEvents ->
+            try {
+                backEvents.collect { event ->
+                    pageBack.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+                settleBack()
+            } catch (c: CancellationException) {
+                scope.launch {
+                    pageBack.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                    )
+                }
+                throw c
+            }
+        }
+    } else if (!backEnabled) {
+        // 非拦截页面把返回临时关掉（例如内部全屏编辑层由外层 PredictiveBackHandler 接管）时由调用方负责；
+        // 这里不再注册 BackHandler，避免抢占外层手势。真正需要“开启返回拦截但暂时不可返回”的页面
+        // 由 interceptBack 分支下面的 BackHandler 吞掉。
+    }
+    if (interceptBack && !backEnabled) {
+        // 页面声明了返回拦截（例如退出确认/正在 Patch）但当前不可返回：吞掉系统返回，避免穿透结束宿主 Activity。
+        BackHandler(enabled = true) { }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .preferredFrameRate(FrameRateCategory.High)
             .background(colors.background)
+            .drawBehind {
+                val p = pageBack.value
+                if (p > 0.001f) {
+                    drawRect(animationColor.copy(alpha = 0.16f * p))
+                }
+            }
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(backdrop)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .graphicsLayer {
+                    val p = pageBack.value
+                    alpha = 1f - p * 0.18f
+                    translationX = p * size.width * 0.24f
+                    val scale = 1f - p * 0.045f
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
         ) {
-            Spacer(Modifier.height(PageTopBarHeight))
-            content()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(backdrop)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            ) {
+                Spacer(Modifier.height(PageTopBarHeight))
+                // 大屏/折叠屏适配：内容区限制最大宽度并居中，避免超宽列表拉伸难读。
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .widthIn(max = 840.dp)
+                            .fillMaxWidth()
+                    ) {
+                        content()
+                    }
+                }
+            }
+            PageTopBar(
+                title = title,
+                subtitle = subtitle,
+                onBack = onBack,
+                actions = actions,
+                backdrop = backdrop,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            )
         }
-        PageTopBar(
-            title = title,
-            subtitle = subtitle,
-            onBack = onBack,
-            actions = actions,
-            backdrop = backdrop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        )
     }
 }
 
@@ -459,6 +538,8 @@ fun FpaSheet(
             }
         }
     }
+    // 不可关闭或正在播放关闭动画时必须吞掉系统返回，避免手势穿透后直接结束宿主 Activity。
+    BackHandler(enabled = !dismissable || closing) { }
     PredictiveBackHandler(enabled = dismissable && !closing) { backEvents ->
         try {
             backEvents.collect { event ->
@@ -520,7 +601,20 @@ fun FpaSheet(
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             ) {
                 Spacer(Modifier.height(PageTopBarHeight))
-                content()
+                // 大屏/折叠屏适配：内容区限制最大宽度并居中，避免超宽列表拉伸难读。
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .widthIn(max = 840.dp)
+                            .fillMaxWidth()
+                    ) {
+                        content()
+                    }
+                }
             }
             PageTopBar(
                 title = title,
@@ -535,7 +629,7 @@ fun FpaSheet(
     }
 }
 
-/** 简单提示弹窗（确认 / 取消）。Miuix 0.9.4 的 WindowDialog 已内置预测性返回手势跟手动画。 */
+/** 简单提示弹窗（确认 / 取消）。Miuix WindowDialog 基于 Compose Dialog，返回手势由系统预测性返回处理。 */
 @Composable
 fun FpaMessageDialog(
     title: String,
@@ -577,7 +671,7 @@ fun FpaMessageDialog(
     }
 }
 
-/** 动作选择弹窗：一个标题 + 若干可选项。Miuix WindowDialog 自带预测性返回跟手动画。 */
+/** 动作选择弹窗：一个标题 + 若干可选项。Miuix WindowDialog 基于 Compose Dialog，返回手势由系统预测性返回处理。 */
 @Composable
 fun FpaActionListDialog(
     title: String,

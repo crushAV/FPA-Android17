@@ -14,10 +14,14 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
+
+import fpa.core.diagnostics.DiagnosticEvents;
 
 import dalvik.system.InMemoryDexClassLoader;
 import sun.misc.CompoundEnumeration;
@@ -33,13 +37,41 @@ public class FPAClassLoader extends ClassLoader {
     private final ClassLoader dexLoader;
     private final List<File> nativeLibraryDirs = new ArrayList<>();
     private static final String zipSeparator = "!/";
+    private static final int MAX_TRACE_ENTRIES = 1024;
+    /**
+     * InMemoryDexClassLoader 在本 ClassLoader 生命周期内持有 dex 缓冲区；
+     * 这里保存一份独立 duplicate 强引用，避免调用方释放原始 ByteBuffer 后 ART 读取失效。
+     * 只要该 ClassLoader 仍可能加载类，就不能释放这些缓冲区；整体回收随 ClassLoader GC。
+     */
+    private final ByteBuffer[] ownedDexBuffers;
+    private final long dexBufferBytes;
+    private final ThreadLocal<Boolean> loadingClass = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private final Map<String, String> classSources = new ConcurrentHashMap<>();
     /**
      * 初始化FPAClassLoader实例。
      */
     public FPAClassLoader(ByteBuffer[] dexFiles, String librarySearchPath, ClassLoader parent, String apkPath) {
         super(parent);
         this.apkPath = apkPath;
-        this.dexLoader = new InMemoryDexClassLoader(dexFiles, librarySearchPath, parent);
+        ByteBuffer[] safeInput = dexFiles == null ? new ByteBuffer[0] : dexFiles;
+        ByteBuffer[] owned = new ByteBuffer[safeInput.length];
+        long totalBytes = 0;
+        for (int i = 0; i < safeInput.length; i++) {
+            ByteBuffer src = safeInput[i];
+            if (src == null) {
+                owned[i] = ByteBuffer.allocate(0);
+                continue;
+            }
+            // duplicate 共享底层内存但拥有独立 position/limit，防止加载器读取期间原 buffer 被改写位置。
+            ByteBuffer dup = src.duplicate();
+            owned[i] = dup;
+            totalBytes += Math.max(0, dup.remaining());
+        }
+        this.ownedDexBuffers = owned;
+        this.dexBufferBytes = totalBytes;
+        this.dexLoader = new InMemoryDexClassLoader(owned, librarySearchPath, parent);
+        DiagnosticEvents.record("classloader", "ready", "ok",
+                "dexCount=" + owned.length + " dexBytes=" + totalBytes);
         if (librarySearchPath != null && !librarySearchPath.isEmpty()) {
             for (String part : librarySearchPath.split(File.pathSeparator)) {
                 if (!part.isEmpty()) {
@@ -74,22 +106,65 @@ public class FPAClassLoader extends ClassLoader {
      */
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        var cl = findLoadedClass(name);
-        if (cl != null) {
-            return cl;
-        }
-        ClassLoader bootLoader = Object.class.getClassLoader();
-        if (bootLoader != null) {
-            try {
-                return bootLoader.loadClass(name);
-            } catch (ClassNotFoundException ignored) {
-            }
-        }
-        try {
-            return dexLoader.loadClass(name);
-        } catch (ClassNotFoundException ex) {
+        // loadClass 重入保护：部分类加载回调会再次进入当前 loader，直接委派父加载器避免无限递归。
+        if (Boolean.TRUE.equals(loadingClass.get())) {
             return super.loadClass(name, resolve);
         }
+        loadingClass.set(Boolean.TRUE);
+        try {
+            var cl = findLoadedClass(name);
+            if (cl != null) {
+                traceClassLoad(name, "loaded", cl);
+                return cl;
+            }
+            ClassLoader bootLoader = Object.class.getClassLoader();
+            if (bootLoader != null) {
+                try {
+                    Class<?> booted = bootLoader.loadClass(name);
+                    traceClassLoad(name, "boot", booted);
+                    return booted;
+                } catch (ClassNotFoundException ignored) {
+                }
+            }
+            try {
+                Class<?> loaded = dexLoader.loadClass(name);
+                String source = loaded.getClassLoader() == dexLoader ? "dex" : "dex-parent";
+                traceClassLoad(name, source, loaded);
+                return loaded;
+            } catch (ClassNotFoundException ex) {
+                Class<?> fallback = super.loadClass(name, resolve);
+                traceClassLoad(name, "super", fallback);
+                return fallback;
+            }
+        } finally {
+            loadingClass.set(Boolean.FALSE);
+        }
+    }
+
+    private void traceClassLoad(String name, String source, Class<?> cl) {
+        ClassLoader owner = cl == null ? null : cl.getClassLoader();
+        String loaderName = owner == null ? "boot" : owner.getClass().getName();
+        if (BuildConfig.DEBUG || Log.isLoggable("FPA_CLASS_TRACE", Log.DEBUG)) {
+            Log.d(TAG, "loadClass " + name + " source=" + source + " loader=" + loaderName
+                    + " dexBytes=" + dexBufferBytes);
+        }
+        if (classSources.size() < MAX_TRACE_ENTRIES) {
+            classSources.put(name, source + "/" + loaderName);
+        }
+    }
+
+    /** 调试用：返回某个类最近一次由哪个 loader/dex 来源加载（仅保留前 1024 条）。 */
+    public String getClassSource(String name) {
+        return classSources.get(name);
+    }
+
+    /** 当前加载器持有的 dex 缓冲区数量与总字节数。 */
+    public int getDexBufferCount() {
+        return ownedDexBuffers.length;
+    }
+
+    public long getDexBufferBytes() {
+        return dexBufferBytes;
     }
 
     /**

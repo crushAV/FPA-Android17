@@ -1,5 +1,8 @@
 #include <jni.h>
 #include <android/log.h>
+#include "native_diag.h"
+#include <atomic>
+#include "native_guard.h"
 #include <sys/system_properties.h>
 #include <android/dlext.h>
 #include <dlfcn.h>
@@ -456,6 +459,14 @@ bool patch_got(uintptr_t *slot, uintptr_t value, int restoreProt) {
     long page = sysconf(_SC_PAGESIZE);
     if (page < 4096) page = 4096;
     uintptr_t addr = reinterpret_cast<uintptr_t>(slot);
+    // 防御性校验：槽位对齐 + 可读映射 + 恢复后的原保护位一致。
+    if (addr == 0 || (addr % sizeof(uintptr_t)) != 0 || value == 0
+            || !fpa_validate_pointer_range(addr, sizeof(uintptr_t), false)
+            || fpa_mapping_protection(addr, sizeof(uintptr_t)) != (restoreProt | PROT_READ)) {
+        logp("patch_got rejected invalid slot addr=0x%lx restoreProt=0x%x", addr, restoreProt);
+        fpa_diag_log("bypass", "plt_got_patch", "failed", "invalid_slot_or_protection");
+        return false;
+    }
     uintptr_t first = addr & ~(static_cast<uintptr_t>(page) - 1);
     uintptr_t last = (addr + sizeof(uintptr_t) - 1) & ~(static_cast<uintptr_t>(page) - 1);
     size_t span = static_cast<size_t>(last - first) + static_cast<size_t>(page);
@@ -464,14 +475,34 @@ bool patch_got(uintptr_t *slot, uintptr_t value, int restoreProt) {
     if (mprotect(page_start, span, writeProt) != 0) {
         logp("patch_got mprotect(rw) failed addr=0x%lx span=%zu errno=%d",
              first, span, errno);
+        fpa_diag_log("bypass", "plt_got_patch", "failed", "mprotect_rw_failed");
         return false;
     }
     *slot = value;
     __builtin___clear_cache(reinterpret_cast<char *>(slot),
                             reinterpret_cast<char *>(slot) + sizeof(uintptr_t));
-    if (mprotect(page_start, span, static_cast<int>(restoreProt)) != 0) {
-        logp("patch_got mprotect(restore 0x%x) failed addr=0x%lx span=%zu errno=%d",
-             restoreProt, first, span, errno);
+    // 影子校验：写后回读确认替换值落地，并确认页权限恢复。
+    uintptr_t shadow = *slot;
+    bool write_ok = shadow == value;
+    int restore_rc = mprotect(page_start, span, static_cast<int>(restoreProt));
+    int restored = fpa_mapping_protection(addr, sizeof(uintptr_t));
+    bool restore_ok = restore_rc == 0 && restored == restoreProt;
+    if (!write_ok || !restore_ok) {
+        logp("patch_got shadow verify failed write_ok=%d restore_ok=%d got=0x%lx expect=0x%lx",
+             write_ok ? 1 : 0, restore_ok ? 1 : 0, static_cast<unsigned long>(shadow),
+             static_cast<unsigned long>(value));
+        fpa_diag_log("bypass", "plt_got_patch", "failed",
+                     !write_ok ? "shadow_verify_write_mismatch" : "page_protect_restore_failed");
+        if (restore_rc != 0) {
+            logp("patch_got mprotect(restore 0x%x) failed addr=0x%lx span=%zu errno=%d",
+                 restoreProt, first, span, errno);
+        }
+        return false;
+    }
+    static std::atomic<int> g_plt_patch_count{0};
+    int patched = g_plt_patch_count.fetch_add(1);
+    if (patched < 8) {
+        fpa_diag_log("bypass", "plt_got_patch", "ok", "shadow_verify_ok prot_restored=true");
     }
     return true;
 }
@@ -595,6 +626,8 @@ bool install(const std::string &self, const std::string &source) {
          static_cast<unsigned long>(g_last_scanned_modules), static_cast<int>(found.size()), patched,
          static_cast<unsigned long>(g_last_scan_failures));
     install_hooks();
+    fpa_diag_log("bypass", "plt_install", patched > 0 ? "ok" : "degraded",
+                 patched > 0 ? "initial_slots_patched" : "no_initial_slots_polling");
     if (patched == 0) {
         logp("plt redirect: 初始 0 覆盖（目标库尚未加载），轮询=%d 后续补齐",
              g_thread_started ? 1 : 0);

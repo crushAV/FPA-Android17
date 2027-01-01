@@ -10,8 +10,6 @@ import fpa.ui.theme.ThemePreferences
 import fpa.ui.theme.ThemeSettings
 import `fun`.fpa.BuildConfig
 import `fun`.fpa.patcher.PatchConfig
-import `fun`.fpa.patcher.PatchPresetStore
-import `fun`.fpa.patcher.PresetImportStats
 import `fun`.fpa.scope.ModuleScopeProvider
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -23,16 +21,12 @@ class BackupException(message: String, cause: Throwable? = null) : Exception(mes
 data class BackupPreview(
     val exportedAt: Long,
     val appVersion: String,
-    val presetIncoming: Int,
-    val presetNew: Int,
-    val presetOverwrite: Int,
     val scopeTargetCount: Int,
     val hasTheme: Boolean,
     val configKeyCount: Int
 )
 
 data class BackupImportResult(
-    val presets: PresetImportStats,
     val scopeTargets: Int,
     val configKeys: Int,
     val themeRestored: Boolean
@@ -61,7 +55,7 @@ private data class BackupExportDir(val uri: String, val label: String)
 
 /**
  * 备份与迁移中心：导出/导入 .fpa-backup.json。
- * 默认只导出预设、作用域、外观、通用偏好与导出目录设置，
+ * 只导出作用域、外观、通用偏好与导出目录设置，
  * 不包含任何签名 jks 私钥、证书库或密码。
  */
 object BackupManager {
@@ -90,7 +84,6 @@ object BackupManager {
         val payload = JSONObject()
         payload.put("exportedAt", System.currentTimeMillis())
         payload.put("appVersion", BuildConfig.VERSION_NAME)
-        payload.put("presets", PatchPresetStore.exportPayload(appContext))
         payload.put("scopes", ModuleScopeProvider.exportScopesForBackup())
         payload.put("theme", themeToJson(ThemePreferences(appContext).load()))
         payload.put("config", configToJson(appContext))
@@ -106,15 +99,11 @@ object BackupManager {
     fun preview(context: Context, json: String): BackupPreview {
         val appContext = context.applicationContext
         val payload = validateAndExtract(json)
-        val presetPreview = PatchPresetStore.previewImport(appContext, payload.getJSONObject("presets"))
         val scopeCount = ModuleScopeProvider.validateScopesForBackup(payload.getJSONObject("scopes"))
         val config = parseConfig(payload.getJSONObject("config"))
         return BackupPreview(
             exportedAt = payload.optLong("exportedAt", 0L),
             appVersion = payload.optString("appVersion", ""),
-            presetIncoming = presetPreview.incomingCount,
-            presetNew = presetPreview.newCount,
-            presetOverwrite = presetPreview.overwriteCount,
             scopeTargetCount = scopeCount,
             hasTheme = payload.optJSONObject("theme") != null,
             configKeyCount = config.fieldCount
@@ -148,20 +137,14 @@ object BackupManager {
         val theme = parseTheme(payload.getJSONObject("theme"))
         val config = parseConfig(payload.getJSONObject("config"))
         val exportDir = parseExportDir(payload.optJSONObject("exportDir"))
-        val presetsObj = payload.getJSONObject("presets")
         val scopesObj = payload.getJSONObject("scopes")
-        if (presetsObj.optJSONArray("presets") == null) {
-            throw BackupException("preset list missing")
-        }
         ModuleScopeProvider.validateScopesForBackup(scopesObj)
 
         ThemePreferences(context).save(theme)
         applyConfig(context, config, merge)
         applyExportDir(context, exportDir, merge)
-        val presetStats = PatchPresetStore.importPayload(context, presetsObj, merge)
         val scopeCount = ModuleScopeProvider.importScopesFromBackup(scopesObj, merge)
         return BackupImportResult(
-            presets = presetStats,
             scopeTargets = scopeCount,
             configKeys = config.fieldCount,
             themeRestored = true
@@ -187,10 +170,6 @@ object BackupManager {
         val expected = root.optString("checksum", "")
         if (expected.isEmpty() || expected != checksum(payload)) {
             throw BackupException("backup checksum mismatch")
-        }
-        val presets = payload.optJSONObject("presets") ?: throw BackupException("presets missing")
-        if (presets.optJSONArray("presets") == null) {
-            throw BackupException("preset array missing")
         }
         val scopes = payload.optJSONObject("scopes") ?: throw BackupException("scopes missing")
         val theme = payload.optJSONObject("theme") ?: throw BackupException("theme missing")

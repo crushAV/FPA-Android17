@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "description": "FPA Android 17 最小冒烟回归矩阵：覆盖无签名校验、Java 校验、native 校验与大体积四类代表 APK。",
+  "cases": [
+    {
+      "id": "no_sign_check",
+      "name": "无签名校验",
+      "sample": "no_check",
+      "package": "fun.fpa.smoke.nocheck",
+      "activity": ".MainActivity",
+      "expect_alive_seconds": 4,
+      "required_events": ["config_ready", "engine_ready"],
+      "optional_events": ["signature_hooks_installed"]
+    },
+    {
+      "id": "java_signature_check",
+      "name": "简单 Java 签名校验",
+      "sample": "java_check",
+      "package": "fun.fpa.smoke.javacheck",
+      "activity": ".MainActivity",
+      "expect_alive_seconds": 4,
+      "required_events": ["config_ready", "engine_ready", "signature_replace"],
+      "optional_events": ["check_signatures_hit"]
+    },
+    {
+      "id": "native_signature_check",
+      "name": "native 读取自身 APK 校验",
+      "sample": "native_check",
+      "package": "fun.fpa.smoke.nativecheck",
+      "activity": ".MainActivity",
+      "expect_alive_seconds": 4,
+      "required_events": ["config_ready", "engine_ready", "native_redirect", "redirect_hit"],
+      "optional_events": ["raw_svc_observed"]
+    },
+    {
+      "id": "large_apk",
+      "name": "大体积 APK（60MB 资源）",
+      "sample": "large_apk",
+      "package": "fun.fpa.smoke.large",
+      "activity": ".MainActivity",
+      "expect_alive_seconds": 5,
+      "required_events": ["config_ready", "engine_ready"],
+      "optional_events": ["signature_hooks_installed"]
+    }
+  ]
+}

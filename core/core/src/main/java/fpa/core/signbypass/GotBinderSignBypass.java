@@ -1,6 +1,7 @@
 package fpa.core.signbypass;
 
 import fpa.core.NativeCalls;
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.hook.AppEnv;
 import fpa.hook.FPAHook;
 
@@ -43,6 +44,8 @@ class GotBinderSignBypass extends BaseNativeSignBypass {
             FPAHook.log0(TAG, "seccomp entry missing: " + e);
             return;
         }
+        DiagnosticEvents.record("bypass", "native_redirect", seccompOk ? "ok" : "failed",
+                "engine=gotbinder type=" + level + " method=mix_seccomp");
         FPAHook.log0(TAG, "seccomp redirect=" + seccompOk + " " + AppEnv.selfApk + " -> " + target);
 
         // binder 层：按 cookie 配对，原地改写固定长度的 PM 查询应答。
@@ -53,6 +56,9 @@ class GotBinderSignBypass extends BaseNativeSignBypass {
         try {
             boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
                     hasCertCode, checkSigsCode, getInfoCode, level);
+            DiagnosticEvents.record("bypass", "got_binder_hook", binderOk ? "ok" : "failed",
+                    "level=" + level + " hasCert=" + hasCertCode + " checkSigs=" + checkSigsCode
+                            + " getInfo=" + getInfoCode);
             FPAHook.log0(TAG, "binder=" + binderOk
                     + " level=" + level
                     + " hasCert=" + hasCertCode

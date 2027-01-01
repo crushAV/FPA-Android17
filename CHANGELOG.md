@@ -1,5 +1,37 @@
 # Changelog
 
+## [5.8.1] - 2027-01-02
+
+Android 17 预测性返回 × 应用内返回手势全面适配，并按 12 条 Android 17 优化建议升级过签、Native、打包与测试链路；同时彻底移除 5.8.0 的修补智能体检与修补预设。
+
+### 预测性返回（系统 + 应用内）
+
+- 系统跨 Activity：`FpaPage` 默认不再注册 `BackHandler`，交还 Android 15+/17 的预测性返回转场框架，由 `overrideActivityTransition` 驱动跟手侧滑/渐隐；仅退出确认、Patch 中等需要拦截的页面声明 `interceptBack` 并播放应用内跟手动画（含取消回弹）
+- 应用内：主界面非首页标签支持返回手势跟手侧滑/缩放并回到「应用」页，首页标签交给系统退出动画；`FpaSheet` 与签名编辑浮层在关闭动画或不可关闭阶段吞掉返回避免穿透宿主 Activity；签名编辑内层不再抢占外层手势；所有返回回调与弹窗路径复核三语
+
+### 移除 5.8.0 实验功能
+
+- 彻底移除「修补智能体检」与「修补预设」：删除 `PatchAdvisor`、`PatchPreset`、`PatchInsights` 及对应 JVM 单测，清理修补配置页入口/浮层、工具页提示、备份格式中的 `presets` 字段（旧备份中的 presets 会被忽略）、三语 `patch_advisor_*`/`patch_preset_*` 字符串与相关文档宣传
+
+### 内置模块选择
+
+- 内置模块选择页底部确认键改为悬浮液态玻璃胶囊，显示「确定 · 已选 N 个」，滚动列表底部预留胶囊空间，三语同步
+
+### 过签与 Native（12 条 Android 17 优化建议）
+
+1. 过签引擎抽象：新增 `SignBypassEngine` 插件接口、`BypassEngineRegistry` 工厂与独立引擎实现；`JNI_OnLoad` 生成能力自检字符串（seccomp/dobby/plt/binder/user_notif/api），`SignBypass.enable()` 按能力记录错误码并降级（`ERR_SECCOMP_UNAVAILABLE`、`ERR_DOBBY_UNAVAILABLE`、`ERR_USER_NOTIF_UNAVAILABLE`、`ERR_BINDER_UNAVAILABLE` 等）
+2. GOTBinder 防御性编程：改写 GOT 槽位前校验对齐、可读映射与页权限，写入后回读影子校验并验证页权限恢复，失败回滚原值；PLT 槽位同样增加对齐/映射校验与写后回读
+3. ArtMethod 入口替换影子校验：LSPlant / LSPlantNoInline 在写入入口回读比对，不一致立即恢复 backup 并报错
+4. 签名链路不可变快照：新增 `SignatureSnapshot`（v1），启动时一次性捕获当前/历史签名与 SHA-256，`PackageInfo`、`SigningInfo`、`InstallSourceInfo`、`MessageDigest`、`hasSigningCertificate` 与 NPatch archive 路径统一从快照读取
+5. SVC 直接系统调用观测：seccomp 通知路径识别指令指针不在 libc 映射内的 `openat` 访问并记录 `raw_svc_observed`；XPatch PLT 档安装非阻塞 `SECCOMP_RET_USER_NOTIF` 观察器（全部 CONTINUE，不硬拦）并提示切换 seccomp/GOTBinder
+6. 引擎档位语义别名与组合校验：`config.json` 增加 `bypass_sign_alias`（seccomp_only/hook_only/mix/got_plt/binder_safe 等），核心与打包侧统一语义表；打包阶段非法 engine+type 组合直接报错
+7. Android 17 大屏适配：Manifest 复核无 `screenOrientation`/`resizeableActivity`/`min|maxAspectRatio` opt-out；`FpaPage`/`FpaSheet` 内容限制最大宽度 840dp 居中；修补时检测目标 targetSdk≥37 与 Manifest opt-out 并输出大屏异常提示 + 配置页提示卡
+8. MessageQueue 无锁兼容性探测：新增 `MessageQueueCompat`，启动时只读探测 Android 17 MessageQueue 私有字段/方法可访问性并记录 `message_queue_probe`，失败标注降级建议
+9. 类加载路径加固：`FPAClassLoader` 增加 loadClass 重入保护、debug 下记录类来源（boot/dex/dex-parent/super）与 loader、dex buffer duplicate 强引用生命周期管理及诊断事件
+10. 过签可诊断性：新增 `DiagnosticEvents`（FPADiag JSON 行 + FPA 日志文件 `_framework/FPADIAG`）与 native `fpa_diag_log`，覆盖过签自检/引擎/redirect/signature_replace/signing_info/install_source/checkSignatures/PLT/GOT/raw_svc；未捕获异常处理器附带最近事件关联崩溃
+11. 打包完整性校验：新增 `tools/verify_apk_integrity.py` 接入 CI，校验 `resources.arsc` STORED+4 字节对齐、所有 .so 的 ELF64 PT_LOAD 16KB 对齐与 STORED 偏移、渠道块 `0x71777777/0x71777775`；`libpine.so` 重排为 16KB 兼容 ELF 布局；修补完成校验渠道块保留
+12. 上游基线与测试矩阵：新增 `UPSTREAM_DIFF.md` 记录上游基线/分支差异；README 补充支持范围与已知不兼容类型；新增 `tools/smoke/`（4 类代表样例构建脚本、矩阵 JSON 与 adb 自动化冒烟执行器）；新增过签别名与组合校验 JVM 单测
+
 ## [5.8.0] - 2027-01-01
 
 功能创新版本：修补智能体检、修补预设、备份与迁移中心、模块作用域一键推荐与修补配置状态恢复，并补充 JVM 单元测试。

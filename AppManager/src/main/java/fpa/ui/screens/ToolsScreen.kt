@@ -208,7 +208,6 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                     )
                     val message = appContext.getString(
                         R.string.tools_backup_import_success_format,
-                        imported.presets.total,
                         imported.scopeTargets,
                         themePart
                     )
@@ -551,9 +550,6 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
         val previewMessage = stringResource(
             R.string.tools_backup_import_preview_message_format,
             exportedAtText,
-            backupPreview.presetIncoming,
-            backupPreview.presetNew,
-            backupPreview.presetOverwrite,
             backupPreview.scopeTargetCount,
             themeText,
             backupPreview.configKeyCount

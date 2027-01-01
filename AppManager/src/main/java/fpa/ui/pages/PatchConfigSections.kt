@@ -1,6 +1,9 @@
 package fpa.ui.pages
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -427,15 +430,18 @@ internal fun EmbedModulesSheet(
         mutableStateListOf<String>().apply { addAll(initialPicked) }
     }
     var query by remember { mutableStateOf("") }
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     FpaSheet(
         title = context.getString(R.string.patch_embed_modules_pick_title),
         onClose = onClose
     ) {
+      Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.horizontal, vertical = 6.dp)
+                .padding(bottom = navBottom + 84.dp)
         ) {
             TextField(
                 value = query,
@@ -524,13 +530,30 @@ internal fun EmbedModulesSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = { onConfirm(picked.toSet()) },
-                modifier = Modifier.fillMaxWidth()
+        }
+        // 悬浮胶囊确认键：固定在底部安全区上方，列表滚动时始终可见且不遮挡最后一项。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 24.dp, end = 24.dp, bottom = navBottom + 14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .shadow(10.dp, RoundedCornerShape(percent = 50), clip = false)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(accent)
+                    .clickable { onConfirm(picked.toSet()) }
+                    .padding(horizontal = 30.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = context.getString(R.string.dialog_ok), style = MiuixTheme.textStyles.button)
+                Text(
+                    text = context.getString(R.string.patch_embed_modules_confirm_format, picked.size),
+                    style = MiuixTheme.textStyles.button,
+                    color = Color.White
+                )
             }
         }
+      }
     }
 }
 

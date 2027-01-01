@@ -17,6 +17,7 @@
 #include "linux_syscall_support.h"
 #include "zip_helper.h"
 #include "md5.h"
+#include "native_diag.h"
 
 #define PROT_READ      0x1
 #define PROT_WRITE     0x2
@@ -267,11 +268,18 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"enable_io_redirect_seccomp_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_seccomp_np)},
             {"enable_got_binder", "(Ljava/lang/String;IIII)Z", reinterpret_cast<void*>(fpa_got_binder_enable)},
             {"enable_binder_engine", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_binder_engine)},
+            {"self_check", "()Ljava/lang/String;", reinterpret_cast<void*>(fpa_native_self_check_jni)},
+            {"install_svc_observer", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_svc_observer_install)},
     };
     if (getuid() / 100000 != 0 || check_fpa_signature(env)){
         if (env->RegisterNatives(hooker_clz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
+            fpa_diag_log("init", "jni_register", "failed", "RegisterNatives failed");
             return -1;
         }
+        // JNI_OnLoad 阶段完成 native 能力自检并落一条结构化事件，供 Java 层降级与排障。
+        fpa_svc_detector_init();
+        const char *caps = fpa_native_self_check();
+        fpa_diag_log("init", "native_loaded", "ok", caps);
     } else{
         crashWithSignatureVerifyCode();
     }

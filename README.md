@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **5.8.0**（versionCode 64）：新增修补智能体检、可保存/重命名/克隆/套用的修补预设、备份与迁移中心（`.fpa-backup.json`，默认不包含签名私钥与密码）、模块作用域一键启用推荐模块；修补配置页关键状态支持旋转与进程重建恢复，并补充 JVM 单元测试。
+当前版本 **5.8.1**（versionCode 65）：Android 17 预测性返回同时适配系统跨 Activity 与应用内页面/浮层/弹窗/主标签返回手势；彻底移除修补智能体检与修补预设；内置模块选择确认键改为底部悬浮胶囊；按 12 条 Android 17 优化建议补齐过签引擎自检降级、GOT/ArtMethod 影子校验、SignatureSnapshot、raw SVC 观测、语义化档位别名、大屏适配、MessageQueue 探测、类加载加固、结构化诊断、APK 完整性校验与冒烟矩阵。
 
 5.7.9 修复：修补临时文件与导出产物清理边界、dex 槽位冲突、下载校验与原子落盘；安装结果三语提示与 staging 冲突；签名/作用域文件原子写入与清理；仓库失败重试与版本加载错误态；数据清理残留作用域；页面返回/弹窗取消/加载计数；核心 Hook 分发与原生过签边界保护。
 
@@ -78,10 +78,13 @@
 
 ### Android 17 适配
 
-- native 层在 `sdk_int >= 37` 时跳过 ART 内部 hook（`ClassLinker`、`Class::SetStatus`、JIT），只保留 `ArtMethod` 入口替换
-- `BaseDexClassLoader` 内存构造器已被移除，`FPAClassLoader` 改为组合 `InMemoryDexClassLoader`
-- 符号缺失时降级处理，不再让 `JNI_OnLoad` 返回 `JNI_ERR`
-- 打包产物满足 16 KB 页设备要求（`zipalign -P 16`）
+- native 层在 `sdk_int >= 37` 时跳过 ART 内部 hook（`ClassLinker`、`Class::SetStatus`、JIT），只保留 `ArtMethod` 入口替换，并在替换后做入口回读影子校验
+- `BaseDexClassLoader` 内存构造器已被移除，`FPAClassLoader` 改为组合 `InMemoryDexClassLoader`，带重入保护、来源追踪与 dex buffer 生命周期管理
+- 符号缺失/能力自检失败时记录结构化错误码并降级，不再让 `JNI_OnLoad` 返回 `JNI_ERR`；`SignBypass` 通过引擎插件注册表（`BypassEngineRegistry`）加载
+- `targetSdk 37` 无锁 `MessageQueue`：FPA 不 Hook `MessageQueue`；启动时只读探测私有字段可访问性并记录 `FPADiag` 的 `message_queue_probe` 事件，模块开发者不要依赖 `mQueue` / `mMessages` / `mBlocked` 等私有成员
+- 大屏/折叠屏：应用内 `FpaPage` / `FpaSheet` 内容最大宽度 840dp 居中；修补时检测目标应用 `targetSdk >= 37` 及 Manifest 的 `screenOrientation` / `resizeableActivity` / `min|maxAspectRatio` opt-out 并在修补日志/配置页提示；FPA 自身 Manifest 不设置这些 opt-out
+- 预测性返回：系统跨 Activity 转场（`overrideActivityTransition`）与页内 `PredictiveBackHandler`/`BackHandler` 分层协作；主界面非首页标签支持跟手返回首页；`FpaSheet`、签名编辑浮层、退出确认与 Patch 进行中状态均正确拦截/放行，不穿透宿主 Activity
+- 打包产物满足 16 KB 页设备要求（`zipalign -P 16` + `tools/verify_apk_integrity.py` 校验所有 `.so` 的 ELF64 PT_LOAD 16KB 对齐）
 
 ### 四套过签引擎
 
@@ -98,15 +101,19 @@ GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写�
 
 ### 签名替换链路
 
+- `SignatureSnapshot`（v1）在启动时一次性捕获官方当前签名、历史签名与 SHA-256，后续 `PackageInfo` / `SigningInfo` / `getInstallSourceInfo` / `MessageDigest` / `hasSigningCertificate` 全部从快照读取
 - `SigningInfo` 是不可变对象，原代码修改的是数组副本，已改为用公开构造器重建
 - 空签名时新建 `SigningInfo`，历史签名与当前保持一致
 - 补齐 `getInstallSourceInfo` 的 `mInitiatingPackageSigningInfo`
+- 结构化诊断事件统一写 logcat tag `FPADiag` 与 `_framework` 日志，可在崩溃前关联最近过签事件
 
 ### 打包链路
 
 - 逐条复制原包条目时保持原有存储方式；`resources.arsc` 保持 STORED 并 4 字节对齐（Android R+ 安装硬性要求）
-- 重签时保留 APK Signing Block 中的渠道块（`0x71777777` / `0x71777775`）
-- `zipalign` 使用 `-P 16`
+- 重签时保留 APK Signing Block 中的渠道块（`0x71777777` / `0x71777775`），打包完成后自动比对原包与产物并校验
+- `zipalign` 使用 `-P 16`；CI 运行 `tools/verify_apk_integrity.py` 校验 `resources.arsc`、全部 `.so` 的 ELF64 PT_LOAD 16KB 对齐与 STORED 偏移、渠道块
+- 引擎/档位可用语义别名（`seccomp_only` / `hook_only` / `mix` / `got_plt` / `binder_safe` 等）写入 `bypass_sign_alias`，打包阶段非法 engine+type 组合直接报错
+- 上游基线与分支差异见 [UPSTREAM_DIFF.md](./UPSTREAM_DIFF.md)；冒烟回归矩阵见 `tools/smoke/`（4 类样例 + adb 自动安装/启动/存活/关键事件检查）
 
 5.0 以来的运行时、过签与打包器缺陷修复清单见 [docs/BUGFIX_5.1.md](./docs/BUGFIX_5.1.md)。
 
@@ -114,10 +121,11 @@ GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写�
 
 本分支已移除上游的实验引擎与「保留已有过签」档位。该档位不做任何 native 重定向，对存在 native 签名校验的应用无效；需要保留其他工具过签链路的场景请直接使用那些工具。
 
-### 已知限制
+### 支持范围与已知不兼容
 
-- 部分应用（尤其是自带 native 签名校验的安全 SDK）可能无法通过过签，这是客户端侧方案的能力边界
-- 大体积 APK（>500 MB）打包后体积接近翻倍，因为需要内嵌未修改的原包供 IO 重定向使用
+- 支持 Android 12（API 32）及以上，重点适配 Android 17（API 37）；仅提供 `arm64-v8a`
+- 已知不兼容/高风险类型：强 native 签名校验/完整性校验的安全 SDK（如部分银行、支付、风控 SDK）可能仍检测到重签名；依赖 `MessageQueue` 私有字段或反射私有 ART 成员的模块在 Android 17 上可能失效，需按 `MessageQueueCompat` 事件降级；大体积 APK（>500 MB）打包后体积接近翻倍；64 位 only 设备外的 32 位环境不支持
+- 大屏/折叠屏上，目标应用若仍依赖被 API 37 忽略的 `screenOrientation` / `resizeableActivity` / `maxAspectRatio` opt-out，可能出现布局异常（修补日志会提示）
 
 ---
 

@@ -38,6 +38,7 @@ import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Collections;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -138,8 +139,12 @@ public class AppPatchHandler {
     public boolean startPatch(){
         log_print.println("开始执行Patch");
         try {
+            // 打包阶段静态校验 engine + type 合法组合，非法直接报错而不是静默改写。
+            PatchConfig.validateBypassCombination(config.bypass_sign_engine, config.bypass_sign_type);
             config.bypass_sign_engine = PatchConfig.normalizeBypassEngine(config.bypass_sign_engine);
-            config.bypass_sign_type = PatchConfig.coerceBypassType(config.bypass_sign_engine, config.bypass_sign_type);
+            log_print.println("过签引擎: " + PatchConfig.describeBypassEngine(config.bypass_sign_engine)
+                    + " / " + PatchConfig.describeBypassAlias(config.bypass_sign_engine, config.bypass_sign_type)
+                    + " (" + config.bypass_sign_type + ")");
             updateStage(STAGE_PREPARE_APK, STAGE_STATUS_RUNNING, "正在准备 apk");
             reloadSourceApk();
             PackageInfo sourceInfo = getArchiveInfo(config.sourceApkPath);
@@ -151,6 +156,7 @@ public class AppPatchHandler {
                 if (r_version_code > 0) {
                     config.real_version_code = r_version_code;
                 }
+                logAndroid17LargeScreenWarning(sourceInfo);
             }
             if (TextUtils.isEmpty(config.packageName)) {
                 config.packageName = PMUtils.getApkPackageName(FPAApp.appContext, config.sourceApkPath);
@@ -176,6 +182,7 @@ public class AppPatchHandler {
                 log_print.println("apk文件不符合预期，将使用整体复制打包方式(文件较大)");
                 writeTargetApkNoNested();
             }
+            verifyPreservedCustomBlocks();
             updateStage(STAGE_BUILD_TARGET_APK, STAGE_STATUS_SUCCESS, "目标 apk 生成完成");
 
             if (config.splitApkPaths != null && !config.splitApkPaths.isEmpty()){
@@ -639,6 +646,9 @@ public class AppPatchHandler {
 
         Document doc = DocumentHelper.fromBytes(DataUtils.readAllBytes(zf.getInputStream(ze)));
 
+        // Android 17 大屏：检查目标应用是否还声明了被 API 37 忽略的开发者 opt-out。
+        checkManifestLargeScreenOptOut(doc);
+
         //修改appComponentFactory以实现数据初始化
         Element root = doc.getDocumentElement();
         root.setAttribute("android:versionCode", String.valueOf(config.patch_version_code));
@@ -852,6 +862,8 @@ public class AppPatchHandler {
             configJson.put("build_nonce", BuildConfig.BUILD_NONCE);
             configJson.put("bypass_sign_engine", config.bypass_sign_engine);
             configJson.put("bypass_sign_type", config.bypass_sign_type);
+            configJson.put("bypass_sign_alias",
+                    PatchConfig.describeBypassAlias(config.bypass_sign_engine, config.bypass_sign_type));
             configJson.put("app_application_name", config.old_application_name);
             configJson.put("dynamic_mode", config.useDynamicLoader);
             configJson.put("fp", config.inject_file_provider);
@@ -896,5 +908,93 @@ public class AppPatchHandler {
         }
         log_print.println(message + ":\n" + Log.getStackTraceString(exception));
         Log.e(TAG, message, exception);
+    }
+
+    /**
+     * Android 17 大屏检测：目标应用 targetSdk >= 37 或在 Manifest 中保留了
+     * screenOrientation / resizeableActivity / minAspectRatio / maxAspectRatio 时，
+     * 在修补日志中给出明确提示（API 37 起这些开发者 opt-out 在大屏上被忽略）。
+     */
+    private void logAndroid17LargeScreenWarning(PackageInfo sourceInfo) {
+        if (sourceInfo == null || sourceInfo.applicationInfo == null) {
+            return;
+        }
+        int targetSdk = sourceInfo.applicationInfo.targetSdkVersion;
+        if (targetSdk >= 37) {
+            log_print.println("Android 17 大屏提示: 目标应用 targetSdk=" + targetSdk
+                    + "，系统会忽略固定方向/不可调整大小等 opt-out；如在大屏或折叠屏出现布局异常，属于目标应用自身未完成 API 37 大屏适配。");
+        }
+    }
+
+    /** 解析 AndroidManifest 检查被 API 37 忽略的开发者 opt-out 属性。 */
+    private void checkManifestLargeScreenOptOut(Document doc) {
+        try {
+            String[] attrs = {
+                    "android:screenOrientation", "android:resizeableActivity",
+                    "android:minAspectRatio", "android:maxAspectRatio"
+            };
+            List<String> found = new ArrayList<>();
+            NodeList activities = doc.getElementsByTagName("activity");
+            for (int i = 0; i < activities.getLength(); i++) {
+                if (!(activities.item(i) instanceof Element activity)) continue;
+                for (String attr : attrs) {
+                    String value = activity.getAttribute(attr);
+                    if (!TextUtils.isEmpty(value)) {
+                        String name = activity.getAttribute("android:name");
+                        String item = name + ":" + attr.replace("android:", "") + "=" + value;
+                        if (!found.contains(item)) found.add(item);
+                        if (found.size() >= 12) break;
+                    }
+                }
+                if (found.size() >= 12) break;
+            }
+            NodeList apps = doc.getElementsByTagName("application");
+            if (apps.getLength() > 0 && apps.item(0) instanceof Element app) {
+                for (String attr : attrs) {
+                    String value = app.getAttribute(attr);
+                    if (!TextUtils.isEmpty(value)) {
+                        String item = "application:" + attr.replace("android:", "") + "=" + value;
+                        if (!found.contains(item)) found.add(item);
+                    }
+                }
+            }
+            if (!found.isEmpty()) {
+                log_print.println("Android 17 大屏提示: 目标 Manifest 包含 API 37 将忽略的开发者 opt-out -> "
+                        + String.join(", ", found)
+                        + "；大屏/折叠屏可能按系统强制 resize 显示，属于预期行为。");
+            }
+        } catch (Throwable t) {
+            log_print.println("Android 17 大屏检查跳过: " + t);
+        }
+    }
+
+    /**
+     * 打包完成后校验 APK Signing Block 中的渠道块（0x71777777 / 0x71777775）是否原样保留。
+     * 原包没有这些块时视为正常；原包有而产物丢失/变化则直接判定打包失败。
+     */
+    private void verifyPreservedCustomBlocks() throws IOException {
+        try {
+            File source = new File(config.sourceApkPath);
+            File target = new File(config.targetApkPath);
+            Map<Integer, byte[]> expected = SigningBlockUtils.extractCustomBlocks(source);
+            if (expected.isEmpty()) {
+                log_print.println("签名块校验: 原包无 0x71777777/0x71777775 渠道块，跳过");
+                return;
+            }
+            Map<Integer, byte[]> actual = SigningBlockUtils.extractCustomBlocks(target);
+            for (Map.Entry<Integer, byte[]> entry : expected.entrySet()) {
+                byte[] got = actual.get(entry.getKey());
+                if (got == null || !java.util.Arrays.equals(entry.getValue(), got)) {
+                    throw new IOException("APK Signing Block 渠道块丢失或被改写: id=0x"
+                            + Integer.toHexString(entry.getKey()));
+                }
+            }
+            log_print.println("签名块校验通过: 保留渠道块 " + expected.size() + " 个");
+        } catch (IOException e) {
+            throw e;
+        } catch (Throwable t) {
+            // 没有 Signing Block / 旧包解析失败不阻断；只记录。
+            log_print.println("签名块校验跳过: " + t);
+        }
     }
 }

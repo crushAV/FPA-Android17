@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipFile;
 
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.core.reflect.XClass;
 import fpa.hook.AppEnv;
 import fpa.core.reflect.XField;
@@ -83,10 +84,14 @@ public class PMSignBypass {
             // 确认 hook 真的装上了；成功时也必须留一条记录，
             // 否则无法从日志区分「hook 未生效」与「应用没调用」。
             FPAHook.log0("FPASignBypass", "bypass hooks installed");
+            DiagnosticEvents.record("bypass", "signature_hooks_installed", "ok",
+                    "mode=hook snapshot=" + describeSnapshot());
         }catch (Exception e){
             // 安装失败时回滚标记，允许后续重试。
             hooksInstalled.set(false);
             FPAHook.log0("FPASignBypass", "signBypassByHooker fail: " + Log.getStackTraceString(e));
+            DiagnosticEvents.record("bypass", "signature_hooks_installed", "failed",
+                    "error=" + e.getClass().getName() + ": " + e.getMessage());
             enableSignBypass();
         }
 
@@ -98,25 +103,38 @@ public class PMSignBypass {
      * 历史与当前签名保持一致：官方包本身就是单一证书，
      * 空历史会让 getSigningCertificateHistory 看到一个不存在的签名轮换记录。
      */
+    private static SignatureSnapshot snapshot() {
+        SignatureSnapshot snapshot = AppEnv.signatureSnapshot;
+        if (snapshot == null) {
+            snapshot = SignatureSnapshot.capture(AppEnv.signatures);
+            AppEnv.signatureSnapshot = snapshot;
+        }
+        return snapshot;
+    }
+
+    private static String describeSnapshot() {
+        SignatureSnapshot snapshot = snapshot();
+        return snapshot == null ? "empty" : snapshot.describe();
+    }
+
     private static SigningInfo rebuildSigningInfo(SigningInfo original) {
-        if (original == null || AppEnv.signatures == null || AppEnv.signatures.length == 0) {
+        if (original == null) {
             return null;
         }
-        try {
-            List<Signature> current = new ArrayList<>();
-            Collections.addAll(current, cloneSignatures(AppEnv.signatures));
-            List<Signature> history = new ArrayList<>();
-            Collections.addAll(history, cloneSignatures(AppEnv.signatures));
-            List<PublicKey> keys = new ArrayList<>();
-            java.util.Collection<PublicKey> originalKeys = original.getPublicKeys();
-            if (originalKeys != null) {
-                keys.addAll(originalKeys);
-            }
-            return new SigningInfo(original.getSchemeVersion(), current, keys, history);
-        } catch (Throwable t) {
-            FPAHook.log0("FPASignBypass", "rebuild SigningInfo failed: " + t);
+        SignatureSnapshot snapshot = snapshot();
+        if (snapshot == null || snapshot.isEmpty()) {
             return null;
         }
+        SigningInfo rebuilt = snapshot.buildSigningInfo(original);
+        if (rebuilt == null) {
+            FPAHook.log0("FPASignBypass", "rebuild SigningInfo failed: snapshot=" + snapshot.describe());
+            DiagnosticEvents.record("bypass", "signing_info_rebuild", "failed",
+                    "snapshot=" + snapshot.describe());
+            return null;
+        }
+        DiagnosticEvents.record("bypass", "signing_info_rebuild", "ok",
+                "snapshot=" + snapshot.describe() + " scheme=" + rebuilt.getSchemeVersion());
+        return rebuilt;
     }
 
     /**
@@ -253,6 +271,8 @@ public class PMSignBypass {
                         if (!checkSignaturesHitLogged) {
                             checkSignaturesHitLogged = true;
                             FPAHook.log0("FPASignBypass", "checkSignatures hit -> MATCH: (" + args[0] + ", " + args[1] + ")");
+                            DiagnosticEvents.record("bypass", "check_signatures_hit", "ok",
+                                    "arg0=" + args[0] + " arg1=" + args[1]);
                         }
                         param.setResult(PackageManager.SIGNATURE_MATCH);
                         return;
@@ -261,8 +281,11 @@ public class PMSignBypass {
                 }
             });
             FPAHook.log0("FPASignBypass", "hook checkSignatures ok: " + method);
+            DiagnosticEvents.record("bypass", "hook_check_signatures", "ok", "method=" + method);
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook checkSignatures fail: " + Log.getStackTraceString(t));
+            DiagnosticEvents.record("bypass", "hook_check_signatures", "failed",
+                    "params=" + java.util.Arrays.toString(params) + " error=" + t.getClass().getSimpleName());
         }
     }
 
@@ -359,16 +382,8 @@ public class PMSignBypass {
      * 判断是否存在对应SHA-256证书。
      */
     private static boolean hasSignatureSha256(byte[] expectedSha256) {
-        if (expectedSha256 == null || AppEnv.signatures == null) {
-            return false;
-        }
-        for (Signature signature : AppEnv.signatures) {
-            byte[] digest = sha256(signature.toByteArray());
-            if (Arrays.equals(expectedSha256, digest)) {
-                return true;
-            }
-        }
-        return false;
+        SignatureSnapshot snapshot = snapshot();
+        return snapshot != null && snapshot.hasSha256(expectedSha256);
     }
 
     /**
@@ -422,9 +437,13 @@ public class PMSignBypass {
                 SigningInfo rebuilt = rebuildSigningInfo(signingInfo);
                 if (rebuilt != null) {
                     field.set(target, rebuilt);
+                    DiagnosticEvents.record("bypass", "install_source_signing_info", "ok",
+                            "field=" + fieldName + " snapshot=" + describeSnapshot());
                 }
             }
         } catch (Throwable ignored) {
+            DiagnosticEvents.record("bypass", "install_source_signing_info", "failed",
+                    "field=" + fieldName);
         }
     }
 
@@ -437,14 +456,15 @@ public class PMSignBypass {
      * 只处理「输入正好是官方签名 DER」的情况，避免影响其它摘要运算。
      */
     private static void hookSignatureDigest() {
-        if (AppEnv.signatures == null || AppEnv.signatures.length == 0) {
+        SignatureSnapshot snapshot = snapshot();
+        if (snapshot == null || snapshot.isEmpty()) {
             return;
         }
         try {
-            // 预计算官方签名的 SHA-256
-            final byte[] official = AppEnv.signatures[0].toByteArray();
-            final byte[] officialSha256 = sha256(official);
-            if (officialSha256 == null) {
+            // 快照一次性预计算官方签名 DER 与 SHA-256
+            final byte[] official = snapshot.firstDer();
+            final byte[] officialSha256 = snapshot.firstSha256();
+            if (official == null || officialSha256 == null) {
                 return;
             }
 
@@ -459,6 +479,7 @@ public class PMSignBypass {
                             Object thiz = param.this0;
                             byte[] input = (byte[]) param.args[0];
                             if (thiz instanceof MessageDigest md
+                                    && snapshot.matchesDer(input)
                                     && isOfficialSignatureInput(input, official, md)) {
                                 // 应用算的是官方签名的指纹，直接返回官方值。
                                 param.setResult(officialSha256.clone());
@@ -553,8 +574,9 @@ public class PMSignBypass {
         if (AppEnv.packageName.equals(packageInfo.packageName)) {
             boolean hadSignatures = packageInfo.signatures != null && packageInfo.signatures.length > 0;
             boolean hadSigningInfo = packageInfo.signingInfo != null;
-            if (AppEnv.signatures != null && AppEnv.signatures.length > 0) {
-                packageInfo.signatures = cloneSignatures(AppEnv.signatures);
+            SignatureSnapshot snapshot = snapshot();
+            if (snapshot != null && !snapshot.isEmpty()) {
+                snapshot.applyTo(packageInfo);
                 if (!hadSigningInfo) {
                     packageInfo.signingInfo = buildSigningInfo(packageInfo.signingInfo);
                 } else {
@@ -565,10 +587,14 @@ public class PMSignBypass {
                 }
             }
             // 留痕：区分「应用没请求签名」与「替换未生效」。
-            if (detailedLogCount.getAndIncrement() < 6) {
+            int hit = detailedLogCount.getAndIncrement();
+            if (hit < 6) {
                 FPAHook.log0("FPASignBypass", "replaceSignature hadSig=" + hadSignatures
                         + " hadInfo=" + hadSigningInfo
-                        + " official=" + (AppEnv.signatures == null ? "null" : AppEnv.signatures.length));
+                        + " snapshot=" + describeSnapshot());
+                DiagnosticEvents.record("bypass", "signature_replace", "ok",
+                        "hadSig=" + hadSignatures + " hadInfo=" + hadSigningInfo
+                                + " snapshot=" + describeSnapshot());
             }
         }else {
             checkAndFillTargetAppSign(packageInfo);
@@ -581,24 +607,20 @@ public class PMSignBypass {
      * 签名方案版本取 V3：抖音这样声明了 v3 签名的应用，报 v1/v2 会与实际安装包对不上。
      */
     private static SigningInfo buildSigningInfo(SigningInfo original) {
-        try {
-            List<Signature> current = new ArrayList<>();
-            Collections.addAll(current, cloneSignatures(AppEnv.signatures));
-            List<PublicKey> keys = new ArrayList<>();
-            if (original != null) {
-                java.util.Collection<PublicKey> originalKeys = original.getPublicKeys();
-                if (originalKeys != null) {
-                    keys.addAll(originalKeys);
-                }
-            }
-            int scheme = original != null ? original.getSchemeVersion() : SigningInfo.VERSION_SIGNING_BLOCK_V3;
-            List<Signature> history = new ArrayList<>();
-            Collections.addAll(history, cloneSignatures(AppEnv.signatures));
-            return new SigningInfo(scheme, current, keys, history);
-        } catch (Throwable t) {
-            FPAHook.log0("FPASignBypass", "build SigningInfo failed: " + t);
+        SignatureSnapshot snapshot = snapshot();
+        if (snapshot == null || snapshot.isEmpty()) {
             return null;
         }
+        SigningInfo built = snapshot.buildSigningInfo(original);
+        if (built == null) {
+            FPAHook.log0("FPASignBypass", "build SigningInfo failed: snapshot=" + snapshot.describe());
+            DiagnosticEvents.record("bypass", "signing_info_build", "failed",
+                    "snapshot=" + snapshot.describe());
+        } else {
+            DiagnosticEvents.record("bypass", "signing_info_build", "ok",
+                    "snapshot=" + snapshot.describe() + " scheme=" + built.getSchemeVersion());
+        }
+        return built;
     }
 
     /**

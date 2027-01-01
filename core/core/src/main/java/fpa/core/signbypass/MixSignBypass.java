@@ -1,6 +1,7 @@
 package fpa.core.signbypass;
 
 import fpa.core.NativeCalls;
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.hook.AppEnv;
 import fpa.hook.FPAHook;
 
@@ -17,7 +18,9 @@ class MixSignBypass extends BaseNativeSignBypass {
             FPAHook.log0("FPA", "mix native redirect skipped: no usable redirect target");
             return;
         }
-        NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
-        FPAHook.log0("FPA", "mix native redirect enabled from " + AppEnv.selfApk + " to " + target);
+        boolean ok = NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
+        DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                "engine=fpa type=3 method=mix source=" + AppEnv.selfApk + " target=" + target);
+        FPAHook.log0("FPA", "mix native redirect enabled=" + ok + " from " + AppEnv.selfApk + " to " + target);
     }
 }

@@ -1,4 +1,5 @@
 #include "sign_bypass.h"
+#include <atomic>
 
 #include <android/log.h>
 #include <asm-generic/fcntl.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 
 #include "dobby.h"
+#include "native_diag.h"
 
 const char *source;
 const char *target;
@@ -170,8 +172,21 @@ static void seccomp_notify_handler(){
 
     if (req->data.nr == __NR_openat) {
         char real_path[PATH_MAX] = {};
-        if (read_remote_path(req, real_path) && strcmp(real_path, source) == 0) {
-            write_remote_path(req);
+        if (read_remote_path(req, real_path)) {
+            fpa_svc_detector_on_syscall(req->data.instruction_pointer,
+                                        static_cast<long>(req->data.nr),
+                                        real_path, source, target);
+            if (strcmp(real_path, source) == 0) {
+                bool wrote = write_remote_path(req);
+                static std::atomic<int> fpa_seccomp_hits{0};
+                int hit = fpa_seccomp_hits.fetch_add(1);
+                if (hit < 4) {
+                    char detail[320];
+                    snprintf(detail, sizeof(detail), "engine=fpa type=seccomp wrote=%d path=%s",
+                             wrote ? 1 : 0, real_path);
+                    fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
+                }
+            }
         }
     } else if (req->data.nr == __NR_openat2){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "openat2 not support");
@@ -264,6 +279,8 @@ jboolean do_io_redirect(JNIEnv *env, jclass clazz, jstring source_, jstring targ
     source = srcCopy;
     target = dstCopy;
     io_redirect_register();
+    fpa_diag_log("bypass", "seccomp_install", seccomp_fd > 0 ? "ok" : "failed",
+                 seccomp_fd > 0 ? "engine=fpa type=seccomp" : "engine=fpa type=seccomp seccomp_fd_error");
     if (seccomp_fd <= 0){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "seccomp_fd error");
         free(srcCopy);

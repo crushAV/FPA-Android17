@@ -39,7 +39,10 @@ import fpa.core.module.RemoteModule;
 import fpa.core.module.EmbeddedModuleProvider;
 import fpa.core.module.RemoteModuleProvider;
 import fpa.core.remote.RemoteAccessBridge;
+import fpa.core.diagnostics.DiagnosticEvents;
+import fpa.core.signbypass.BypassAlias;
 import fpa.core.signbypass.SignBypass;
+import fpa.core.signbypass.SignatureSnapshot;
 import fpa.hook.AppEnv;
 import fpa.hook.FPAHelper;
 import fpa.hook.FPAHook;
@@ -68,9 +71,19 @@ public class FPAInit {
             AppUtils.remoteOATFiles(AppEnv.packageName);
 
             performFPAConfig();
+            DiagnosticEvents.installCrashRecorder();
+            DiagnosticEvents.record("init", "config_ready", "ok",
+                    "standalone=" + AppEnv.standalone
+                            + " engine=" + AppEnv.sign_bypass_engine
+                            + " type=" + AppEnv.sign_bypass_type
+                            + " alias=" + BypassAlias.describeType(
+                                    AppEnv.sign_bypass_engine, AppEnv.sign_bypass_type)
+                            + " snapshot=" + (AppEnv.signatureSnapshot == null
+                                    ? "none" : AppEnv.signatureSnapshot.describe()));
             FPAHook.log0(TAG, "config ready, standalone=" + AppEnv.standalone
                     + ", engine=" + AppEnv.sign_bypass_engine
                     + ", type=" + AppEnv.sign_bypass_type);
+            MessageQueueCompat.probeAndRecord();
             initHookCore();
             FPAHook.log0(TAG, "hook core ready");
             preDeopt();
@@ -112,6 +125,10 @@ public class FPAInit {
             EmbeddedModuleProvider.preload();
             loadNativeBypass();
             verifySelfApkRedirect();
+            DiagnosticEvents.record("init", "startup_complete", "ok",
+                    "activeEngine=" + SignBypass.lastActiveEngine
+                            + " activeType=" + SignBypass.lastActiveType
+                            + " code=" + SignBypass.lastDiagnosticCode);
             refreshScopeModulePaths();
 
             showDebugBuildToast();
@@ -437,8 +454,26 @@ public class FPAInit {
                     String componentFactory = json.optString("app_component_name", "");
                     AppEnv.baseApp.appComponentFactory = componentFactory == null || componentFactory.trim().isEmpty()
                             ? null : componentFactory.trim();
-                    AppEnv.sign_bypass_engine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
-                    AppEnv.sign_bypass_type = SignBypass.coerceType(AppEnv.sign_bypass_engine, json.optInt("bypass_sign_type"));
+                    int requestedEngine = SignBypass.normalizeEngine(json.optInt("bypass_sign_engine"));
+                    int requestedType = json.optInt("bypass_sign_type");
+                    String requestedAlias = json.optString("bypass_sign_alias", "");
+                    int aliasType = BypassAlias.resolveType(requestedEngine, requestedAlias);
+                    if (aliasType >= 0) {
+                        requestedType = aliasType;
+                    } else if (!requestedAlias.isEmpty()) {
+                        DiagnosticEvents.record("bypass", "alias_unknown", "degraded",
+                                "engine=" + requestedEngine + " alias=" + requestedAlias
+                                        + " fallbackType=" + requestedType);
+                    }
+                    if (!BypassAlias.isLegalCombination(requestedEngine, requestedType)) {
+                        int coerced = SignBypass.coerceType(requestedEngine, requestedType);
+                        DiagnosticEvents.record("bypass", "combination_invalid", "degraded",
+                                "engine=" + requestedEngine + " type=" + requestedType
+                                        + " coerced=" + coerced);
+                        requestedType = coerced;
+                    }
+                    AppEnv.sign_bypass_engine = requestedEngine;
+                    AppEnv.sign_bypass_type = SignBypass.coerceType(requestedEngine, requestedType);
                     AppEnv.core_ver = json.optInt("ver");
                     AppEnv.dynamicMode = json.optBoolean("dynamic_mode");
                     AppEnv.read_version_code = json.optLong("real_version_code", -1);
@@ -455,6 +490,7 @@ public class FPAInit {
                             for (int i = 0; i < signs.length(); i++) {
                                 AppEnv.signatures[i] = new Signature(DataUtils.hexToByteArray(signs.getString(i)));
                             }
+                            AppEnv.signatureSnapshot = SignatureSnapshot.capture(AppEnv.signatures);
                         }
                     }
                 } catch (Exception e) {

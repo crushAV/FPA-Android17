@@ -1,4 +1,5 @@
 #include "sign_bypass.h"
+#include "native_diag.h"
 
 #include <android/log.h>
 #include <asm-generic/fcntl.h>
@@ -1807,6 +1808,9 @@ static void mix_seccomp_notify_handler(){
     if (req->data.nr == __NR_openat) {
         char real_path[PATH_MAX] = {};
         if (mix_read_remote_path(req, real_path)) {
+            fpa_svc_detector_on_syscall(req->data.instruction_pointer,
+                                        static_cast<long>(req->data.nr),
+                                        real_path, mix_source, mix_target);
             if (strcmp(real_path, mix_source) == 0 || mix_is_source_inode(real_path)) {
                 if (mix_send_redirect_fd(req)) {
                     free(resp);
@@ -1961,6 +1965,8 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
     mix_capture_status_baseline();
     mix_ensure_proc_fd_apk_fd();
     mix_io_redirect_register();
+    fpa_diag_log("bypass", "seccomp_install", mix_seccomp_fd > 0 ? "ok" : "failed",
+                 with_binder ? "engine=fpa type=mix" : "engine=gotbinder type=1");
     if (mix_seccomp_fd <= 0){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix seccomp_fd error");
         return false;

@@ -2,6 +2,7 @@ package fpa.ui.pages
 
 import android.os.Bundle
 import fpa.ui.FpaActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -274,6 +275,8 @@ fun SignatureScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            // 关闭动画进行期间吞掉返回，避免手势穿透外层页面直接结束宿主 Activity
+            BackHandler(enabled = formClosing) { }
             PredictiveBackHandler(enabled = !formClosing) { backEvents ->
                 try {
                     backEvents.collect { event ->

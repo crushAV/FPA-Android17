@@ -25,6 +25,8 @@ public class AppEnv {
     public static Context appContext;
 
     public static Signature[] signatures;
+    /** 官方签名的一次性不可变快照；启动时由 FPAInit 捕获，后续签名替换统一读取。 */
+    public static fpa.core.signbypass.SignatureSnapshot signatureSnapshot;
 
     /** 过签引擎：FPA / NPatch / XPatch。 */
     public static final int BYPASS_ENGINE_FPA = 0;

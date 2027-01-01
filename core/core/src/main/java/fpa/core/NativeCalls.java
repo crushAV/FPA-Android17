@@ -4,6 +4,10 @@ package fpa.core;
  * 负责NativeCalls相关逻辑。
  */
 public class NativeCalls {
+    /** JNI_OnLoad 阶段生成的能力自检字符串，格式 key=value;... */
+    public static native String self_check();
+    /** XPatch PLT 档非阻塞 raw svc 观察器；成功返回 true。 */
+    public static native boolean install_svc_observer(String source, String target);
     //seccomp
     public static native boolean enable_io_redirect(String source, String target);
     // mix

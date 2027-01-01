@@ -56,6 +56,9 @@ add_library(fpacore SHARED
         art_cc.cpp
         elfutils/elf_util.cpp
         md5.cpp
+        native_diag.cpp
+        native_guard.cpp
+        svc_detector.cpp
         sigkiller/xhook.c
         sigkiller/xh_core.c
         sigkiller/xh_elf.c

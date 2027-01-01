@@ -10,6 +10,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -27,13 +32,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.preferredFrameRate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +69,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import `fun`.fpa.R
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val tabIcons = listOf(
     R.drawable.ic_tab_apps,
@@ -71,6 +83,38 @@ private val tabIcons = listOf(
 fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainActions) {
     val backdrop = rememberLayerBackdrop()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    // 非首页 Tab 的返回手势：跟手侧滑/缩放，松手提交后回到应用页；在首页 Tab 时不注册拦截，
+    // 交给系统在 Android 15+ / 17 上播放退出应用的预测性返回动画。
+    val tabBack = remember { Animatable(0f) }
+    var tabClosing by remember { mutableStateOf(false) }
+    if (selectedTab != 0) {
+        PredictiveBackHandler(enabled = !tabClosing) { backEvents ->
+            try {
+                backEvents.collect { event ->
+                    tabBack.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+                tabClosing = true
+                scope.launch {
+                    tabBack.animateTo(1f, tween(120, easing = FpaEaseOut))
+                    selectedTab = 0
+                    tabBack.snapTo(0f)
+                    tabClosing = false
+                }
+            } catch (c: CancellationException) {
+                scope.launch {
+                    tabBack.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                    )
+                }
+                throw c
+            }
+        }
+    }
+    if (tabClosing) {
+        BackHandler(enabled = true) { }
+    }
     val colors = MiuixTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val tabTitles = listOf(
@@ -112,11 +156,26 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                 .fillMaxSize()
                 // 在支持高刷的设备上（含 144Hz）请求高帧率档位，由系统按需调度
                 .preferredFrameRate(FrameRateCategory.High)
+                .drawBehind {
+                    val p = tabBack.value
+                    if (p > 0.001f) {
+                        drawRect(Color.Black.copy(alpha = 0.14f * p))
+                    }
+                }
         ) {
             // 被底栏采样为背景的内容层：列表会滚到液态玻璃底下并实时模糊
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val p = tabBack.value
+                        alpha = 1f - p * 0.18f
+                        translationX = p * size.width * 0.24f
+                        val scale = 1f - p * 0.045f
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
                     .layerBackdrop(backdrop)
                     .background(colors.background)
             ) {

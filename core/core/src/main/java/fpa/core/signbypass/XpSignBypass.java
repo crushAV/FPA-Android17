@@ -1,6 +1,7 @@
 package fpa.core.signbypass;
 
 import fpa.core.NativeCalls;
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.hook.AppEnv;
 import fpa.hook.FPAHook;
 
@@ -37,13 +38,19 @@ class XpSignBypass extends BaseNativeSignBypass {
             FPAHook.log0("FPA", "xp native redirect skipped: no usable origin apk, java layer only");
             return;
         }
+        DiagnosticEvents.record("bypass", "xp_engine_start", "running",
+                "type=" + type + " source=" + AppEnv.selfApk + " target=" + target);
         switch (type) {
             case AppEnv.BYPASS_SIGN_SECCOMP -> {
                 boolean ok = NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
+                DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                        "engine=xpatch type=1 method=seccomp");
                 FPAHook.log0("FPA", "xp seccomp redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
             }
             case AppEnv.BYPASS_SIGN_HOOK -> {
                 boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+                DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                        "engine=xpatch type=2 method=dobby");
                 if (!ok) {
                     // 同步上游最新：dobby 返回 false 时明确失败，并用 PLT 重定向兜底。
                     boolean fallback = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);
@@ -56,11 +63,25 @@ class XpSignBypass extends BaseNativeSignBypass {
             case AppEnv.BYPASS_SIGN_MIX -> {
                 // 同步上游最新：mix 同时尝试 dobby 与 PLT，任一成功即生效。
                 boolean ok = NativeCalls.enable_io_redirect_xp_mix(AppEnv.selfApk, target);
+                DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                        "engine=xpatch type=3 method=dobby_plt");
                 FPAHook.log0("FPA", "xp mix redirect (dobby+plt) ok=" + ok + " "
                         + AppEnv.selfApk + " -> " + target);
             }
             case AppEnv.BYPASS_SIGN_PLT -> {
                 boolean ok = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);
+                DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                        "engine=xpatch type=4 method=plt");
+                if (ok) {
+                    try {
+                        boolean observer = NativeCalls.install_svc_observer(AppEnv.selfApk, target);
+                        DiagnosticEvents.record("bypass", "svc_observer_install",
+                                observer ? "ok" : "degraded", "engine=xpatch type=4");
+                    } catch (Throwable t) {
+                        DiagnosticEvents.record("bypass", "svc_observer_install", "degraded",
+                                "error=" + t.getClass().getSimpleName());
+                    }
+                }
                 FPAHook.log0("FPA", "xp plt redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
             }
             default -> FPAHook.log0("FPA", "xp bypass unsupported type " + type);

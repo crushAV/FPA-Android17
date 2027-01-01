@@ -148,6 +148,9 @@ jobs:
             | tee /tmp/certs.txt
           grep -q "cbb0937e" /tmp/certs.txt || { echo "签名证书与官方 FPA 不一致"; exit 1; }
           unzip -l "$APK" | grep -E 'assets/(fpa_app|lspatch_app)\.jks'
+          # 打包完整性：resources.arsc 对齐、全部 .so 的 ELF64 PT_LOAD 16KB 对齐、渠道块保留情况
+          python3 tools/verify_apk_integrity.py "$APK"
+          python3 tools/smoke/run_smoke.py --dry-run
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

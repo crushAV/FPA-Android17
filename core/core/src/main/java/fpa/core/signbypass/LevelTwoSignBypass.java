@@ -1,6 +1,7 @@
 package fpa.core.signbypass;
 
 import fpa.core.NativeCalls;
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.hook.AppEnv;
 import fpa.hook.FPAHook;
 
@@ -17,9 +18,13 @@ class LevelTwoSignBypass extends BaseNativeSignBypass {
             return;
         }
         boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
+        DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
+                "engine=fpa type=2 method=dobby source=" + AppEnv.selfApk + " target=" + target);
         if (!ok) {
             // 与上游最新一致：dobby 没挂上时不再假装成功，回退 seccomp 重定向。
             boolean fallback = NativeCalls.enable_io_redirect(AppEnv.selfApk, target);
+            DiagnosticEvents.record("bypass", "native_redirect_fallback", fallback ? "ok" : "failed",
+                    "code=ERR_DOBBY_UNAVAILABLE engine=fpa type=1 method=seccomp");
             FPAHook.log0("FPA", "io redirect(dobby) failed, fallback seccomp ok=" + fallback
                     + " " + AppEnv.selfApk + " -> " + target);
         } else {

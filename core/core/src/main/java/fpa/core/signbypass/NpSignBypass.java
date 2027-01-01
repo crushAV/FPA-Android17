@@ -226,15 +226,16 @@ class NpSignBypass extends BaseNativeSignBypass {
         if (info == null || !AppEnv.packageName.equals(info.packageName)) {
             return;
         }
-        if (AppEnv.signatures == null || AppEnv.signatures.length == 0) {
+        SignatureSnapshot snapshot = AppEnv.signatureSnapshot;
+        if (snapshot == null || snapshot.isEmpty()) {
+            snapshot = SignatureSnapshot.capture(AppEnv.signatures);
+            AppEnv.signatureSnapshot = snapshot;
+        }
+        if (snapshot == null || snapshot.isEmpty()) {
             return;
         }
         if (info.signatures != null && info.signatures.length > 0) {
-            Signature[] copy = new Signature[AppEnv.signatures.length];
-            for (int i = 0; i < copy.length; i++) {
-                copy[i] = new Signature(AppEnv.signatures[i].toByteArray());
-            }
-            info.signatures = copy;
+            info.signatures = snapshot.cloneCurrent();
         }
     }
 
