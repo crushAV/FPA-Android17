@@ -87,6 +87,7 @@
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
     <string name="patch_bypass_mix">mix(实验猫爪)</string>
+    <string name="patch_bypass_strong">strong(安卓17强档喵)</string>
     <string name="patch_bypass_plt">plt</string>
     <string name="patch_bypass_np_basic">basic</string>
     <string name="patch_bypass_np_high">high</string>

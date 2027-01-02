@@ -8,7 +8,7 @@ import fpa.hook.FPAHook;
  * 负责签名绕过等级的归一化、能力自检与分派。
  *
  * 各引擎的档位编号含义不同，由 {@link BypassEngineRegistry} 的插件按 engine 分派：
- * - FPA：0 none / 1 seccomp / 2 hook / 3 mix
+ * - FPA：0 none / 1 seccomp / 2 hook / 3 mix / 5 strong
  * - NPatch：0 关闭 / 1 basic / 2 high / 3 extreme / 4 seccomp
  * - XPatch：1 seccomp / 2 dobby / 3 mix / 4 plt
  * - GOTBinder：1 binder_safe
@@ -103,7 +103,9 @@ public class SignBypass {
 
         long start = System.currentTimeMillis();
         DiagnosticEvents.record("bypass", "engine_enable_start", "running",
-                "engine=" + engine + " type=" + type + " alias=" + BypassAlias.describeType(engine, type));
+                "engine=" + engine + " type=" + type + " alias=" + BypassAlias.describeType(engine, type)
+                        + " enhanceMode=" + AppEnv.sign_bypass_enhance_mode
+                        + " enhanceLevel=" + AppEnv.resolveSignBypassEnhanceLevel());
         try {
             level.enable();
             lastActiveEngine = engine;
@@ -114,6 +116,8 @@ public class SignBypass {
             DiagnosticEvents.record("bypass", "engine_ready", "ok",
                     "engine=" + engine + " type=" + type + " alias="
                             + BypassAlias.describeType(engine, type)
+                            + " enhanceMode=" + AppEnv.sign_bypass_enhance_mode
+                            + " enhanceLevel=" + AppEnv.resolveSignBypassEnhanceLevel()
                             + " elapsedMs=" + (System.currentTimeMillis() - start));
         } catch (Throwable t) {
             lastActiveEngine = engine;
@@ -148,9 +152,9 @@ public class SignBypass {
                 && !caps.seccomp && caps.plt) {
             return new int[]{AppEnv.BYPASS_ENGINE_XPATCH, AppEnv.BYPASS_SIGN_PLT, 1};
         }
-        // FPA 2/3 依赖 dobby，缺失退回 seccomp。
-        if (engine == AppEnv.BYPASS_ENGINE_FPA && type >= AppEnv.BYPASS_SIGN_HOOK && !caps.dobby
-                && caps.seccomp) {
+        // FPA 2/3 依赖 dobby，缺失退回 seccomp；strong(5) 走 mix seccomp + binder，不依赖 dobby。
+        if (engine == AppEnv.BYPASS_ENGINE_FPA && (type == AppEnv.BYPASS_SIGN_HOOK || type == AppEnv.BYPASS_SIGN_MIX)
+                && !caps.dobby && caps.seccomp) {
             return new int[]{AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_SIGN_SECCOMP, 1};
         }
         // NPatch 2/3 依赖 dobby，缺失退回 basic；4 依赖 user_notif，缺失退回 extreme。

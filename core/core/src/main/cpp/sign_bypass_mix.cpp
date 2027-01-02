@@ -22,6 +22,7 @@
 #include <sys/sysmacros.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#include <vector>
 
 static const char *mix_source;
 static const char *mix_target;
@@ -51,6 +52,15 @@ static std::map<std::string, bool> mix_apk_fds;
 #endif
 #ifndef __NR_read
 #define __NR_read 63
+#endif
+#ifndef __NR_pread64
+#define __NR_pread64 67
+#endif
+#ifndef __NR_readv
+#define __NR_readv 65
+#endif
+#ifndef __NR_preadv
+#define __NR_preadv 69
 #endif
 #ifndef __NR_close
 #define __NR_close 57
@@ -164,51 +174,87 @@ static void mix_capture_status_baseline() {
 
 __attribute__((visibility("hidden")))
 void mix_io_redirect_register(){
-    struct sock_filter filter[] = {
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_statx, 30, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_fstat, 33, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_fchmod, 32, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_fchmodat, 10, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_faccessat, 9, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_faccessat2, 8, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_close, 20, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_read, 15, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_prctl, 9, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat, 4, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat2, 3, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_readlinkat, 2, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_newfstatat, 1, 0),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[4])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_NO_NEW_PRIVS, 2, 0),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_SECCOMP, 1, 0),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[3])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[5])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
-            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+    // 用构造器生成过滤器，新增 syscall 时不用手动重算每个 BPF 跳转偏移。
+    // 各 syscall 内部调用会把 SECMAGIC 放到对应参数位以绕过过滤，
+    // 过滤规则与旧版保持一致，并新增 pread64/readv/preadv 读取拦截。
+    enum MixFilterBlock {
+        MIX_FILTER_ARGS4 = 0,
+        MIX_FILTER_ARGS5,
+        MIX_FILTER_ARGS2,
+        MIX_FILTER_ARGS1,
+        MIX_FILTER_ARGS3,
+        MIX_FILTER_PRCTL,
     };
+    struct MixNrJump {
+        size_t index;
+        MixFilterBlock block;
+    };
+    std::vector<sock_filter> filter;
+    filter.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                              offsetof(struct seccomp_data, nr)));
+    std::vector<MixNrJump> nr_jumps;
+    auto add_nr = [&](uint32_t nr, MixFilterBlock block) {
+        size_t index = filter.size();
+        filter.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 0));
+        nr_jumps.push_back({index, block});
+    };
+
+    add_nr(static_cast<uint32_t>(__NR_openat), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_openat2), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_newfstatat), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_fchmodat), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_faccessat), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_faccessat2), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_readlinkat), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_pread64), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_readv), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_preadv), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_statx), MIX_FILTER_ARGS5);
+    add_nr(static_cast<uint32_t>(__NR_fstat), MIX_FILTER_ARGS2);
+    add_nr(static_cast<uint32_t>(__NR_fchmod), MIX_FILTER_ARGS2);
+    add_nr(static_cast<uint32_t>(__NR_close), MIX_FILTER_ARGS1);
+    add_nr(static_cast<uint32_t>(__NR_read), MIX_FILTER_ARGS3);
+    add_nr(static_cast<uint32_t>(__NR_prctl), MIX_FILTER_PRCTL);
+    filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+
+    auto append_magic_block = [&](size_t arg_offset) -> size_t {
+        size_t block = filter.size();
+        filter.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                                  static_cast<__u32>(arg_offset)));
+        filter.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SECMAGIC, 0, 1));
+        filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+        filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF));
+        return block;
+    };
+    size_t blocks[5] = {};
+    blocks[MIX_FILTER_ARGS4] = append_magic_block(offsetof(struct seccomp_data, args[4]));
+    blocks[MIX_FILTER_ARGS5] = append_magic_block(offsetof(struct seccomp_data, args[5]));
+    blocks[MIX_FILTER_ARGS2] = append_magic_block(offsetof(struct seccomp_data, args[2]));
+    blocks[MIX_FILTER_ARGS1] = append_magic_block(offsetof(struct seccomp_data, args[1]));
+    blocks[MIX_FILTER_ARGS3] = append_magic_block(offsetof(struct seccomp_data, args[3]));
+
+    size_t prctl_block = filter.size();
+    filter.push_back(BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                              offsetof(struct seccomp_data, args[0])));
+    filter.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_NO_NEW_PRIVS, 2, 0));
+    filter.push_back(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_SECCOMP, 1, 0));
+    filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+    filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF));
+
+    for (const MixNrJump &jump : nr_jumps) {
+        size_t target = jump.block == MIX_FILTER_PRCTL ? prctl_block : blocks[jump.block];
+        if (target <= jump.index || target > jump.index + 255) {
+            __android_log_print(ANDROID_LOG_ERROR, "FPANative",
+                                "mix seccomp filter target out of range");
+            return;
+        }
+        filter[jump.index].jt = static_cast<__u8>(target - jump.index - 1);
+        filter[jump.index].jf = 0;
+    }
+
     struct sock_fprog prog = {
-            .len = (unsigned short)(sizeof(filter)/sizeof(filter[0])),
-            .filter = filter,
+            .len = static_cast<unsigned short>(filter.size()),
+            .filter = filter.data(),
     };
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
 
@@ -344,10 +390,20 @@ static bool mix_send_redirect_fd(struct seccomp_notif *req) {
     int mode = static_cast<int>(req->data.args[3]);
     int local_fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, mix_target, flags, mode, SECMAGIC));
     if (local_fd < 0) {
+        int open_errno = errno;
+        static int open_fail_logs = 0;
+        if (open_fail_logs++ < 6) {
+            char detail[192];
+            snprintf(detail, sizeof(detail),
+                     "stage=open_target errno=%d flags=0x%x ip=0x%lx",
+                     open_errno, flags,
+                     static_cast<unsigned long>(req->data.instruction_pointer));
+            fpa_diag_log("bypass", "mix_redirect_fd", "failed", detail);
+        }
         struct seccomp_notif_resp resp = {};
         resp.id = req->id;
         resp.val = 0;
-        resp.error = -errno;
+        resp.error = -open_errno;
         resp.flags = 0;
         ioctl(mix_seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, &resp);
         return true;
@@ -365,9 +421,27 @@ static bool mix_send_redirect_fd(struct seccomp_notif *req) {
     mix_close_fd(local_fd);
     if (status >= 0) {
         mix_track_apk_fd(static_cast<pid_t>(req->pid), status);
+        static int ok_logs = 0;
+        if (ok_logs++ < 6) {
+            char detail[192];
+            snprintf(detail, sizeof(detail),
+                     "stage=addfd fd=%d flags=0x%x ip=0x%lx",
+                     status, flags,
+                     static_cast<unsigned long>(req->data.instruction_pointer));
+            fpa_diag_log("bypass", "mix_redirect_fd", "ok", detail);
+        }
         return true;
     }
 
+    static int addfd_fail_logs = 0;
+    if (addfd_fail_logs++ < 6) {
+        char detail[192];
+        snprintf(detail, sizeof(detail),
+                 "stage=addfd errno=%d flags=0x%x ip=0x%lx",
+                 saved_errno, flags,
+                 static_cast<unsigned long>(req->data.instruction_pointer));
+        fpa_diag_log("bypass", "mix_redirect_fd", "failed", detail);
+    }
     __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix addfd fail: %s", strerror(saved_errno));
     return false;
 }
@@ -1018,6 +1092,44 @@ static void mix_append_proc_map_entry_with_source_path(std::string *result,
 }
 
 __attribute__((visibility("hidden")))
+static bool mix_is_fpa_private_map_path(const std::string &path) {
+    if (path.empty()) {
+        return false;
+    }
+    std::string normalized = mix_normalize_proc_map_path(path);
+    if (normalized.empty() || normalized[0] != '/') {
+        return false;
+    }
+
+    // FPA 的 core.so/hook_core.so 会解包到 target APK 所在缓存目录，
+    // 文件名带 pid 且加载后立即删除。壳扫描 maps 时看到这些库或
+    // "(deleted)" 映射会直接判定被注入，因此在返回给目标的 maps 里隐藏。
+    if (mix_target != nullptr) {
+        std::string target_path(mix_target);
+        size_t slash = target_path.rfind('/');
+        if (slash != std::string::npos && slash > 0) {
+            std::string cache_dir = target_path.substr(0, slash);
+            if (normalized.size() > cache_dir.size()
+                && normalized.compare(0, cache_dir.size(), cache_dir) == 0
+                && normalized[cache_dir.size()] == '/'
+                && normalized != target_path) {
+                return true;
+            }
+        }
+    }
+
+    const char *leaf = strrchr(normalized.c_str(), '/');
+    leaf = leaf == nullptr ? normalized.c_str() : leaf + 1;
+    return strstr(leaf, "hook_core") != nullptr
+           || strstr(leaf, "core.so-") != nullptr
+           || strstr(leaf, "libfpacore") != nullptr
+           || strstr(leaf, "libfpa.so") != nullptr
+           || strstr(leaf, "liblsplant") != nullptr
+           || strstr(leaf, "libpine") != nullptr
+           || strstr(leaf, "libdobby") != nullptr;
+}
+
+__attribute__((visibility("hidden")))
 static void mix_sanitize_proc_maps_content(std::string *content, bool smaps) {
     struct stat source_stat = {};
     struct stat target_stat = {};
@@ -1059,10 +1171,12 @@ static void mix_sanitize_proc_maps_content(std::string *content, bool smaps) {
             }
         }
 
+        bool is_target_entry = mix_proc_map_entry_matches_path(entry, mix_target, target_stat_ptr);
         bool remove_entry = mix_proc_map_has_rwxp(entry)
-                            || mix_proc_map_entry_matches_path(entry, mix_source, source_stat_ptr);
+                            || mix_proc_map_entry_matches_path(entry, mix_source, source_stat_ptr)
+                            || (!is_target_entry && mix_is_fpa_private_map_path(entry.path));
         if (!remove_entry) {
-            bool replace_path = mix_proc_map_entry_matches_path(entry, mix_target, target_stat_ptr);
+            bool replace_path = is_target_entry;
             if (replace_path) {
                 mix_append_proc_map_entry_with_source_path(&result, header, has_newline);
                 if (smaps && block_end > next) {
@@ -1354,6 +1468,162 @@ static void mix_clear_proc_read_offset(struct seccomp_notif *req) {
 
     mix_untrack_proc_read_fd(static_cast<pid_t>(req->pid), fd);
     mix_untrack_apk_fd(static_cast<pid_t>(req->pid), fd);
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_get_sanitized_proc_content(struct seccomp_notif *req,
+                                           std::string *out_content) {
+    int fd = static_cast<int>(req->data.args[0]);
+    std::string proc_path;
+    MixProcReadKind kind = MIX_PROC_READ_NONE;
+    if (!mix_get_tracked_proc_read_fd(static_cast<pid_t>(req->pid), fd, &proc_path, &kind)
+        && !mix_try_track_proc_read_fd_from_read(req, &proc_path, &kind)) {
+        return false;
+    }
+    if (kind == MIX_PROC_READ_NONE) {
+        return false;
+    }
+
+    std::string offset_key = mix_proc_read_offset_key(static_cast<pid_t>(req->pid), fd);
+    pthread_mutex_lock(&mix_proc_read_lock);
+    auto content_it = mix_proc_read_contents.find(offset_key);
+    if (content_it != mix_proc_read_contents.end()) {
+        *out_content = content_it->second;
+        pthread_mutex_unlock(&mix_proc_read_lock);
+        return true;
+    }
+    pthread_mutex_unlock(&mix_proc_read_lock);
+
+    std::string built_content;
+    if (!mix_build_sanitized_proc_read(proc_path, kind, &built_content)) {
+        return false;
+    }
+    pthread_mutex_lock(&mix_proc_read_lock);
+    mix_proc_read_contents[offset_key] = built_content;
+    pthread_mutex_unlock(&mix_proc_read_lock);
+    *out_content = built_content;
+    return true;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_handle_pread_proc_redirect(struct seccomp_notif *req) {
+    std::string content;
+    if (!mix_get_sanitized_proc_content(req, &content)) {
+        return false;
+    }
+    auto remote_buffer = reinterpret_cast<void *>(req->data.args[1]);
+    size_t request_size = static_cast<size_t>(req->data.args[2]);
+    int64_t offset_arg = static_cast<int64_t>(req->data.args[3]);
+    if (request_size == 0) {
+        mix_send_syscall_result(req, 0, 0);
+        return true;
+    }
+    if (offset_arg < 0) {
+        mix_send_syscall_result(req, 0, -EINVAL);
+        return true;
+    }
+    if (remote_buffer == nullptr) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+    size_t offset = static_cast<size_t>(offset_arg);
+    if (offset >= content.size()) {
+        mix_send_syscall_result(req, 0, 0);
+        return true;
+    }
+    size_t read_size = content.size() - offset;
+    if (read_size > request_size) {
+        read_size = request_size;
+    }
+    if (mix_process_write(static_cast<pid_t>(req->pid), remote_buffer,
+                          content.data() + offset, read_size)
+        != static_cast<ssize_t>(read_size)) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+    mix_send_syscall_result(req, static_cast<int64_t>(read_size), 0);
+    return true;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_handle_readv_proc_redirect(struct seccomp_notif *req, bool has_offset) {
+    std::string content;
+    if (!mix_get_sanitized_proc_content(req, &content)) {
+        return false;
+    }
+
+    int fd = static_cast<int>(req->data.args[0]);
+    uintptr_t remote_iov_addr = static_cast<uintptr_t>(req->data.args[1]);
+    int iovcnt = static_cast<int>(req->data.args[2]);
+    if (iovcnt <= 0 || iovcnt > 1024) {
+        return false;
+    }
+    if (remote_iov_addr == 0) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+
+    std::vector<struct iovec> iovs(static_cast<size_t>(iovcnt));
+    size_t iov_bytes = iovs.size() * sizeof(struct iovec);
+    if (mix_process_read(static_cast<pid_t>(req->pid), iovs.data(),
+                         reinterpret_cast<void *>(remote_iov_addr), iov_bytes)
+        != static_cast<ssize_t>(iov_bytes)) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+
+    uint64_t offset = 0;
+    if (has_offset) {
+        int64_t offset_arg = static_cast<int64_t>(req->data.args[3]);
+        if (offset_arg < 0) {
+            mix_send_syscall_result(req, 0, -EINVAL);
+            return true;
+        }
+        offset = static_cast<uint64_t>(offset_arg);
+    } else {
+        std::string offset_key = mix_proc_read_offset_key(static_cast<pid_t>(req->pid), fd);
+        pthread_mutex_lock(&mix_proc_read_lock);
+        auto offset_it = mix_proc_read_offsets.find(offset_key);
+        if (offset_it != mix_proc_read_offsets.end()) {
+            offset = offset_it->second;
+        }
+        pthread_mutex_unlock(&mix_proc_read_lock);
+    }
+
+    int64_t total_read = 0;
+    for (const struct iovec &iov : iovs) {
+        if (iov.iov_len == 0) {
+            continue;
+        }
+        if (iov.iov_base == nullptr) {
+            mix_send_syscall_result(req, 0, -EFAULT);
+            return true;
+        }
+        if (offset >= content.size()) {
+            break;
+        }
+        size_t read_size = content.size() - static_cast<size_t>(offset);
+        if (read_size > iov.iov_len) {
+            read_size = iov.iov_len;
+        }
+        if (mix_process_write(static_cast<pid_t>(req->pid), iov.iov_base,
+                              content.data() + static_cast<size_t>(offset), read_size)
+            != static_cast<ssize_t>(read_size)) {
+            mix_send_syscall_result(req, 0, -EFAULT);
+            return true;
+        }
+        total_read += static_cast<int64_t>(read_size);
+        offset += read_size;
+    }
+
+    if (!has_offset) {
+        std::string offset_key = mix_proc_read_offset_key(static_cast<pid_t>(req->pid), fd);
+        pthread_mutex_lock(&mix_proc_read_lock);
+        mix_proc_read_offsets[offset_key] = static_cast<size_t>(offset);
+        pthread_mutex_unlock(&mix_proc_read_lock);
+    }
+    mix_send_syscall_result(req, total_read, 0);
+    return true;
 }
 
 __attribute__((visibility("hidden")))
@@ -1817,11 +2087,48 @@ static void mix_seccomp_notify_handler(){
                     free(req);
                     return;
                 }
-                mix_write_remote_path(req);
+                bool wrote = mix_write_remote_path(req);
+                static int path_logs = 0;
+                if (path_logs++ < 6) {
+                    char detail[192];
+                    snprintf(detail, sizeof(detail),
+                             "stage=path wrote=%d ip=0x%lx",
+                             wrote ? 1 : 0,
+                             static_cast<unsigned long>(req->data.instruction_pointer));
+                    fpa_diag_log("bypass", "mix_redirect_fd",
+                                 wrote ? "ok" : "failed", detail);
+                }
             }
         }
     } else if (req->data.nr == __NR_openat2){
-        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix openat2 not support");
+        // openat2 的 args[1] 仍是 pathname，args[2] 是 open_how；只改路径即可保留 how 语义。
+        char real_path[PATH_MAX] = {};
+        if (mix_read_remote_path(req, real_path)) {
+            fpa_svc_detector_on_syscall(req->data.instruction_pointer,
+                                        static_cast<long>(req->data.nr),
+                                        real_path, mix_source, mix_target);
+            if (strcmp(real_path, mix_source) == 0 || mix_is_source_inode(real_path)) {
+                bool wrote = mix_write_remote_path(req);
+                static int openat2_logs = 0;
+                if (openat2_logs++ < 6) {
+                    char detail[224];
+                    snprintf(detail, sizeof(detail),
+                             "stage=path wrote=%d nr=%u ip=0x%lx",
+                             wrote ? 1 : 0,
+                             static_cast<unsigned int>(req->data.nr),
+                             static_cast<unsigned long>(req->data.instruction_pointer));
+                    fpa_diag_log("bypass", "mix_openat2_redirect",
+                                 wrote ? "ok" : "failed", detail);
+                }
+                if (!wrote) {
+                    // 路径改写失败时绝不能把补丁包路径放给壳读；直接按 EFAULT 结束该 syscall。
+                    mix_send_syscall_result(req, 0, -EFAULT);
+                    free(resp);
+                    free(req);
+                    return;
+                }
+            }
+        }
     } else if (req->data.nr == __NR_newfstatat) {
         if (mix_handle_statat_redirect(req)) {
             free(resp);
@@ -1878,6 +2185,24 @@ static void mix_seccomp_notify_handler(){
         }
     } else if (req->data.nr == __NR_read) {
         if (mix_handle_proc_read_redirect(req)) {
+            free(resp);
+            free(req);
+            return;
+        }
+    } else if (req->data.nr == __NR_pread64) {
+        if (mix_handle_pread_proc_redirect(req)) {
+            free(resp);
+            free(req);
+            return;
+        }
+    } else if (req->data.nr == __NR_readv) {
+        if (mix_handle_readv_proc_redirect(req, false)) {
+            free(resp);
+            free(req);
+            return;
+        }
+    } else if (req->data.nr == __NR_preadv) {
+        if (mix_handle_readv_proc_redirect(req, true)) {
             free(resp);
             free(req);
             return;
@@ -1973,7 +2298,7 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
     }
     pthread_t thread;
     pthread_create(&thread, NULL, mix_seccomp_notify_handler_thread, NULL);
-    pthread_setname_np(thread, "FPA_MIX_SEC_MON");
+    pthread_setname_np(thread, "binder:io_mon");
     return true;
 }
 

@@ -864,6 +864,8 @@ public class AppPatchHandler {
             configJson.put("bypass_sign_type", config.bypass_sign_type);
             configJson.put("bypass_sign_alias",
                     PatchConfig.describeBypassAlias(config.bypass_sign_engine, config.bypass_sign_type));
+            configJson.put("bypass_sign_enhance_mode",
+                    PatchConfig.normalizeBypassEnhanceMode(config.bypass_sign_enhance_mode));
             configJson.put("app_application_name", config.old_application_name);
             configJson.put("dynamic_mode", config.useDynamicLoader);
             configJson.put("fp", config.inject_file_provider);

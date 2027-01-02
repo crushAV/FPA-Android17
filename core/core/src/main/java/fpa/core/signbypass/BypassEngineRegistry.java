@@ -77,7 +77,7 @@ public final class BypassEngineRegistry {
                 return plt;
             }
             if (type == 0) return true;
-            boolean needsDobby = (engine == BypassAlias.ENGINE_FPA && type >= 2)
+            boolean needsDobby = (engine == BypassAlias.ENGINE_FPA && (type == 2 || type == 3))
                     || (engine == BypassAlias.ENGINE_XPATCH && (type == 2 || type == 3))
                     || (engine == BypassAlias.ENGINE_NPATCH && (type == 2 || type == 3));
             boolean needsSeccomp = engine != BypassAlias.ENGINE_XPATCH || type != 4;

@@ -92,7 +92,7 @@
 
 | 引擎 | 档位 | native 实现 |
 | --- | --- | --- |
-| FPA（默认） | 0 none / 1 seccomp / 2 hook / 3 mix | 沿用原版 `sign_bypass.cpp`、`sign_bypass_mix.cpp` |
+| FPA（默认） | 0 none / 1 seccomp / 2 hook / 3 mix / 5 strong | `sign_bypass.cpp`、`sign_bypass_mix.cpp`；strong 组合 mix seccomp 与原地 binder 改写，并自动启用完整 Java 校验覆盖 |
 | NPatch | 0 关闭 / 1 basic / 2 high / 3 extreme / 4 seccomp | `np_io_redirect.cpp`：libc open/openat/fopen + stat 系列大小伪装 |
 | XPatch | 1 seccomp / 2 dobby / 3 mix / 4 plt | `xp_plt_redirect.cpp`：ELF 动态段 GOT/PLT 槽改写 |
 | GOTBinder | 单档位 | `got_binder.cpp`：mix 档的修复版，seccomp + 安全的 binder 原位改写 |
@@ -101,7 +101,8 @@ GOTBinder 与 FPA 的 mix 档能力一致，区别只在 binder 应答的改写�
 
 ### 签名替换链路
 
-- `SignatureSnapshot`（v1）在启动时一次性捕获官方当前签名、历史签名与 SHA-256，后续 `PackageInfo` / `SigningInfo` / `getInstallSourceInfo` / `MessageDigest` / `hasSigningCertificate` 全部从快照读取
+- `SignatureSnapshot`（v1）在启动时一次性捕获官方当前签名、历史签名与 SHA-256/SHA-1/MD5，后续 `PackageInfo` / `SigningInfo` / `getInstallSourceInfo` / `getPackageArchiveInfo` / `MessageDigest` / `hasSigningCertificate` / `checkSignatures` 全部从快照读取
+- 过签增强模式 `bypass_sign_enhance_mode` 默认 `auto`：strong / GOTBinder 自动启用完整覆盖（含按包过滤的 `getPackageInfo`），mix / extreme 档启用摘要与 InstallSourceInfo，其余档只保留基础 hook；也可用 `on` / `off` 强制开关
 - `SigningInfo` 是不可变对象，原代码修改的是数组副本，已改为用公开构造器重建
 - 空签名时新建 `SigningInfo`，历史签名与当前保持一致
 - 补齐 `getInstallSourceInfo` 的 `mInitiatingPackageSigningInfo`

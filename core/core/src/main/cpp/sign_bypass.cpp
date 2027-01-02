@@ -188,8 +188,36 @@ static void seccomp_notify_handler(){
                 }
             }
         }
-    } else if (req->data.nr == __NR_openat2){
-        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "openat2 not support");
+    } else if (req->data.nr == __NR_openat2) {
+        // openat2 参数布局：args[1]=pathname，args[2]=open_how；改写 pathname 即可。
+        char real_path[PATH_MAX] = {};
+        if (read_remote_path(req, real_path)) {
+            fpa_svc_detector_on_syscall(req->data.instruction_pointer,
+                                        static_cast<long>(req->data.nr),
+                                        real_path, source, target);
+            if (strcmp(real_path, source) == 0) {
+                bool wrote = write_remote_path(req);
+                static std::atomic<int> fpa_seccomp_openat2_hits{0};
+                int hit = fpa_seccomp_openat2_hits.fetch_add(1);
+                if (hit < 4) {
+                    char detail[320];
+                    snprintf(detail, sizeof(detail),
+                             "engine=fpa type=seccomp method=openat2 wrote=%d path=%s",
+                             wrote ? 1 : 0, real_path);
+                    fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
+                }
+                if (!wrote) {
+                    resp->id = req->id;
+                    resp->error = -EFAULT;
+                    resp->val = 0;
+                    resp->flags = 0;
+                    ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
+                    free(resp);
+                    free(req);
+                    return;
+                }
+            }
+        }
     }
 
     resp->id = req->id;
@@ -292,7 +320,7 @@ jboolean do_io_redirect(JNIEnv *env, jclass clazz, jstring source_, jstring targ
     pthread_t thread;
     if (pthread_create(&thread, NULL, seccomp_notify_handler_thread, NULL) == 0) {
         pthread_detach(thread);
-        pthread_setname_np(thread, "FPA_SEC_MONITOR");
+        pthread_setname_np(thread, "binder:sec_mon");
     } else {
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "failed to create seccomp monitor thread");
     }

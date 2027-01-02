@@ -18,6 +18,7 @@ public final class BypassAlias {
     private static final int TYPE_HOOK = 2;
     private static final int TYPE_MIX = 3;
     private static final int TYPE_PLT = 4;
+    private static final int TYPE_STRONG = 5;
 
     private BypassAlias() {
     }
@@ -36,7 +37,7 @@ public final class BypassAlias {
 
     public static boolean isLegalCombination(int engine, int type) {
         return switch (engine) {
-            case ENGINE_FPA -> type >= TYPE_DISABLE && type <= TYPE_MIX;
+            case ENGINE_FPA -> (type >= TYPE_DISABLE && type <= TYPE_MIX) || type == TYPE_STRONG;
             case ENGINE_NPATCH -> type >= TYPE_DISABLE && type <= TYPE_PLT;
             case ENGINE_XPATCH -> type >= TYPE_SECCOMP && type <= TYPE_PLT;
             case ENGINE_GOTBINDER -> type == TYPE_SECCOMP;
@@ -56,6 +57,7 @@ public final class BypassAlias {
                     case "seccomp", "seccomp_only", "basic" -> TYPE_SECCOMP;
                     case "hook", "hook_only", "dobby" -> TYPE_HOOK;
                     case "mix", "full" -> TYPE_MIX;
+                    case "strong", "max", "strong_android17", "android17" -> TYPE_STRONG;
                     default -> -1;
                 };
             }
@@ -96,7 +98,9 @@ public final class BypassAlias {
                 case TYPE_DISABLE -> "off";
                 case TYPE_SECCOMP -> "seccomp_only";
                 case TYPE_HOOK -> "hook_only";
-                default -> "mix";
+                case TYPE_MIX -> "mix";
+                case TYPE_STRONG -> "strong";
+                default -> "invalid";
             };
             case ENGINE_NPATCH -> switch (type) {
                 case TYPE_DISABLE -> "off";

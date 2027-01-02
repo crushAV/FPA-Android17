@@ -202,7 +202,7 @@ jboolean fpa_svc_observer_install(JNIEnv *env, jclass, jstring source, jstring t
     pthread_t thread;
     if (pthread_create(&thread, nullptr, svc_observer_thread, nullptr) == 0) {
         pthread_detach(thread);
-        pthread_setname_np(thread, "FPA_SVC_OBS");
+        pthread_setname_np(thread, "binder:svc_obs");
         fpa_diag_log("bypass", "svc_observer", "ok", "mode=non_blocking_continue");
         return JNI_TRUE;
     }

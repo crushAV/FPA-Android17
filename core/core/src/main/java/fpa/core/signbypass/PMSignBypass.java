@@ -4,6 +4,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
+import android.content.pm.VersionedPackage;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.util.Log;
@@ -13,6 +14,7 @@ import org.json.JSONObject;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.util.ArrayList;
@@ -20,6 +22,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipFile;
 
 import fpa.core.diagnostics.DiagnosticEvents;
@@ -43,6 +46,8 @@ public class PMSignBypass {
             new java.util.concurrent.atomic.AtomicBoolean();
     /** checkSignatures 首次命中日志标记。 */
     private static volatile boolean checkSignaturesHitLogged;
+    /** 外包包体签名读取缓存，避免 getPackageInfo 高频路径反复解压别的 APK。 */
+    private static final ConcurrentHashMap<String, Signature[]> foreignSignCache = new ConcurrentHashMap<>();
     /**
      * 处理enableSignBypassByHook相关逻辑。
      */
@@ -70,22 +75,26 @@ public class PMSignBypass {
             });
             hookHasSigningCertificate();
             hookCheckSignatures();
-            // 与 3.8 发布包对齐：只装上面两个 hook。
-            // 4.0 曾额外 hook PackageManager 上全部 getPackageInfo 重载，
-            // 实测会让部分应用（com.snda.wifilocating）在 Android 17 上启动卡死，
-            // 已改回 3.8 的做法。
-            // 摘要/InstallSourceInfo 两个 hook 处理高频路径，默认不装，
-            // 仅在 config.json 显式开启 bypass_sign_enhance 时生效。
-            if (AppEnv.sign_bypass_enhance) {
-                hookPackageManagerGetPackageInfo();
+            // 解析 APK 归档的签名也要换：应用可直接 getPackageArchiveInfo 自校验。
+            hookPackageArchiveInfo();
+            int enhanceLevel = AppEnv.resolveSignBypassEnhanceLevel();
+            if (enhanceLevel >= AppEnv.SIGN_BYPASS_ENHANCE_STANDARD) {
                 hookSignatureDigest();
                 hookInstallSourceInfo();
             }
+            // 全部 getPackageInfo 重载属于高风险增强：只给 strong / GOTBINDER 或显式开启，
+            // 并且只处理查询本包的结果，避免对其它包做 ZipFile 读取导致启动卡死。
+            if (enhanceLevel >= AppEnv.SIGN_BYPASS_ENHANCE_FULL) {
+                hookPackageManagerGetPackageInfo();
+            }
             // 确认 hook 真的装上了；成功时也必须留一条记录，
             // 否则无法从日志区分「hook 未生效」与「应用没调用」。
-            FPAHook.log0("FPASignBypass", "bypass hooks installed");
+            FPAHook.log0("FPASignBypass", "bypass hooks installed enhanceLevel=" + enhanceLevel
+                    + " mode=" + AppEnv.sign_bypass_enhance_mode);
             DiagnosticEvents.record("bypass", "signature_hooks_installed", "ok",
-                    "mode=hook snapshot=" + describeSnapshot());
+                    "mode=hook enhanceLevel=" + enhanceLevel
+                            + " enhanceMode=" + AppEnv.sign_bypass_enhance_mode
+                            + " snapshot=" + describeSnapshot());
         }catch (Exception e){
             // 安装失败时回滚标记，允许后续重试。
             hooksInstalled.set(false);
@@ -144,32 +153,108 @@ public class PMSignBypass {
      * 这条路径不经过 Parcel 构造器（同进程内直接返回），需要单独补。
      */
     private static void hookPackageManagerGetPackageInfo() {
-        hookGetPackageInfoOn(PackageManager.class);
         try {
-            hookGetPackageInfoOn(XClass.loadEx("android.app.ApplicationPackageManager"));
+            Class<?> apm = XClass.loadEx("android.app.ApplicationPackageManager");
+            if (apm != null) {
+                hookGetPackageInfoOn(apm);
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "skip ApplicationPackageManager hook: " + t);
         }
     }
 
+    /**
+     * 只挂 ApplicationPackageManager 的公开 2 参 getPackageInfo(String/VersionedPackage, ...)，
+     * 且回调只处理请求本包的结果。旧实现把接口上的全部重载一起 hook，
+     * 还在回调里对所有包读取 ZipFile，是 Android 17 上部分应用启动卡死的来源。
+     */
     private static void hookGetPackageInfoOn(Class<?> clazz) {
         if (clazz == null) {
             return;
         }
         for (Method method : clazz.getDeclaredMethods()) {
-            String name = method.getName();
-            if (!"getPackageInfo".equals(name) && !"getPackageArchiveInfo".equals(name)) {
+            if (!"getPackageInfo".equals(method.getName())
+                    || !Modifier.isPublic(method.getModifiers())) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length != 2) {
+                continue;
+            }
+            if (params[0] != String.class && params[0] != VersionedPackage.class) {
                 continue;
             }
             try {
                 FPAHook.doHook(method, 0, param -> {
                     param.proceed();
-                    if (param.getResult() instanceof PackageInfo info) {
+                    if (param.getResult() instanceof PackageInfo info
+                            && isTargetPackageRequest(param.args)) {
                         replaceSignature(info);
                     }
                 });
             } catch (Throwable t) {
-                FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + "." + name + " failed: " + t);
+                FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageInfo failed: " + t);
+            }
+        }
+    }
+
+    private static boolean isTargetPackageRequest(Object[] args) {
+        if (args == null || args.length == 0 || AppEnv.packageName == null) {
+            return false;
+        }
+        Object first = args[0];
+        if (first instanceof String packageName) {
+            return AppEnv.packageName.equals(packageName);
+        }
+        if (first instanceof VersionedPackage versioned) {
+            return AppEnv.packageName.equals(versioned.getPackageName());
+        }
+        return false;
+    }
+
+    /**
+     * getPackageArchiveInfo 读取 APK 归档里的签名；传入本包路径时换成原始包，
+     * 返回结果再统一替换成官方签名快照。
+     */
+    private static void hookPackageArchiveInfo() {
+        hookPackageArchiveInfoOn(PackageManager.class);
+        try {
+            hookPackageArchiveInfoOn(XClass.loadEx("android.app.ApplicationPackageManager"));
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "skip ApplicationPackageManager archive hook: " + t);
+        }
+    }
+
+    private static void hookPackageArchiveInfoOn(Class<?> clazz) {
+        if (clazz == null) {
+            return;
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            if (!"getPackageArchiveInfo".equals(method.getName())
+                    || !Modifier.isPublic(method.getModifiers())) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length != 2 || params[0] != String.class) {
+                continue;
+            }
+            try {
+                FPAHook.doHook(method, 0, param -> {
+                    Object[] args = param.args;
+                    if (args != null && args.length > 0 && args[0] instanceof String path
+                            && AppEnv.selfApk != null && AppEnv.selfApk.equals(path)
+                            && AppEnv.source_apk_path != null) {
+                        args[0] = AppEnv.source_apk_path;
+                    }
+                    param.proceed();
+                    if (param.getResult() instanceof PackageInfo info
+                            && AppEnv.packageName != null
+                            && AppEnv.packageName.equals(info.packageName)) {
+                        replaceSignature(info);
+                    }
+                });
+            } catch (Throwable t) {
+                FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageArchiveInfo failed: " + t);
             }
         }
     }
@@ -242,11 +327,14 @@ public class PMSignBypass {
      * SIGNATURE_MATCH，覆盖安全 SDK 用 checkSignatures 做自校验的路径。
      */
     private static void hookCheckSignatures() {
+        // 接口与实现都挂：部分安全 SDK 直接持有 PackageManager 接口引用。
+        hookCheckSignatures(PackageManager.class, new Class<?>[]{String.class, String.class});
+        hookCheckSignatures(PackageManager.class, new Class<?>[]{int.class, int.class});
         Class<?> manager;
         try {
             manager = XClass.loadEx("android.app.ApplicationPackageManager");
         } catch (Throwable t) {
-            FPAHook.log0("FPASignBypass", "skip checkSignatures hook: " + t);
+            FPAHook.log0("FPASignBypass", "skip checkSignatures impl hook: " + t);
             return;
         }
         if (manager == null) {
@@ -401,8 +489,20 @@ public class PMSignBypass {
      * InstallSourceInfo 里的 initiating 签名同样可能被应用上报做校验。
      */
     private static void hookInstallSourceInfo() {
+        hookInstallSourceInfoOn(PackageManager.class);
         try {
-            for (Method method : PackageManager.class.getDeclaredMethods()) {
+            hookInstallSourceInfoOn(XClass.loadEx("android.app.ApplicationPackageManager"));
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "skip ApplicationPackageManager install source hook: " + t);
+        }
+    }
+
+    private static void hookInstallSourceInfoOn(Class<?> clazz) {
+        if (clazz == null) {
+            return;
+        }
+        try {
+            for (Method method : clazz.getDeclaredMethods()) {
                 if (!"getInstallSourceInfo".equals(method.getName())) {
                     continue;
                 }
@@ -429,8 +529,21 @@ public class PMSignBypass {
      * 把对象指定字段上的 SigningInfo 换成由官方签名重建的实例。
      */
     private static void replaceSigningInfoField(Object target, String fieldName) {
+        Field field = null;
+        Class<?> type = target.getClass();
+        while (type != null && field == null) {
+            try {
+                field = type.getDeclaredField(fieldName);
+            } catch (NoSuchFieldException ignored) {
+                type = type.getSuperclass();
+            }
+        }
+        if (field == null) {
+            DiagnosticEvents.record("bypass", "install_source_signing_info", "failed",
+                    "field=" + fieldName);
+            return;
+        }
         try {
-            Field field = target.getClass().getDeclaredField(fieldName);
             field.setAccessible(true);
             Object value = field.get(target);
             if (value instanceof SigningInfo signingInfo) {
@@ -441,9 +554,9 @@ public class PMSignBypass {
                             "field=" + fieldName + " snapshot=" + describeSnapshot());
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
             DiagnosticEvents.record("bypass", "install_source_signing_info", "failed",
-                    "field=" + fieldName);
+                    "field=" + fieldName + " error=" + t.getClass().getSimpleName());
         }
     }
 
@@ -461,29 +574,23 @@ public class PMSignBypass {
             return;
         }
         try {
-            // 快照一次性预计算官方签名 DER 与 SHA-256
-            final byte[] official = snapshot.firstDer();
-            final byte[] officialSha256 = snapshot.firstSha256();
-            if (official == null || officialSha256 == null) {
-                return;
-            }
-
             FPAHook.doHook(
                     XMethod.clz(MessageDigest.class).name("digest").param(byte[].class).get(), 0,
                     new FPAHook.FPACallback() {
                         /**
-                         * 处理onHook相关回调。
+                         * 应用对官方证书 DER 做摘要时直接返回对应算法的官方摘要。
+                         * 只精确匹配 DER 字节，未命中就走原实现，避免影响普通摘要调用。
                          */
                         @Override
                         public void onHook(FPAHook.FPAParam param) throws Throwable {
                             Object thiz = param.this0;
-                            byte[] input = (byte[]) param.args[0];
-                            if (thiz instanceof MessageDigest md
-                                    && snapshot.matchesDer(input)
-                                    && isOfficialSignatureInput(input, official, md)) {
-                                // 应用算的是官方签名的指纹，直接返回官方值。
-                                param.setResult(officialSha256.clone());
-                                return;
+                            Object arg = param.args != null && param.args.length > 0 ? param.args[0] : null;
+                            if (thiz instanceof MessageDigest md && arg instanceof byte[] input) {
+                                byte[] replacement = snapshot.matchingDigestForDer(input, md.getAlgorithm());
+                                if (replacement != null) {
+                                    param.setResult(replacement);
+                                    return;
+                                }
                             }
                             param.proceed();
                         }
@@ -491,29 +598,6 @@ public class PMSignBypass {
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook digest failed: " + t);
         }
-    }
-
-    /**
-     * 判断输入是否为官方签名 DER：长度一致且 ASN.1 SEQUENCE 头特征匹配。
-     */
-    private static boolean isOfficialSignatureInput(byte[] input, byte[] official, MessageDigest md) {
-        if (input == null || official == null) {
-            return false;
-        }
-        String algorithm = md.getAlgorithm();
-        if (algorithm == null) {
-            return false;
-        }
-        // 不同 Provider 可能返回 "SHA-256" 或 "SHA256"，统一去掉连字符再判断。
-        String normalized = algorithm.toUpperCase(java.util.Locale.ROOT).replace("-", "");
-        if (!normalized.contains("SHA256")) {
-            return false;
-        }
-        return input.length == official.length
-                && input.length > 4
-                && input[0] == 0x30
-                && input[1] == official[1]
-                && input[3] == official[3];
     }
 
     /**
@@ -631,28 +715,38 @@ public class PMSignBypass {
                 || packageInfo.applicationInfo.sourceDir == null) {
             return;
         }
-        try (ZipFile zf = new ZipFile(packageInfo.applicationInfo.sourceDir)) {
-            var ze = zf.getEntry("fpa/config.json");
-            if (ze == null) {
-                return;
+        String sourceDir = packageInfo.applicationInfo.sourceDir;
+        Signature[] signs = foreignSignCache.get(sourceDir);
+        if (signs == null) {
+            signs = new Signature[0];
+            try (ZipFile zf = new ZipFile(sourceDir)) {
+                var ze = zf.getEntry("fpa/config.json");
+                if (ze != null) {
+                    String s;
+                    try (var in = zf.getInputStream(ze)) {
+                        s = new String(DataUtils.readAllBytes(in));
+                    }
+                    JSONObject json = new JSONObject(s);
+                    String sign = json.optString("sign", "");
+                    if (!sign.isEmpty()) {
+                        JSONArray signsArr = new JSONArray(sign);
+                        Signature[] parsed = new Signature[signsArr.length()];
+                        for (int i = 0; i < signsArr.length(); i++) {
+                            parsed[i] = new Signature(DataUtils.hexToByteArray(signsArr.getString(i)));
+                        }
+                        signs = parsed;
+                    }
+                }
+            } catch (Exception e) {
+                // 目标包没打补丁/结构损坏都会走到这里，静默忽略即可，避免刷屏。
             }
-            String s;
-            try (var in = zf.getInputStream(ze)) {
-                s = new String(DataUtils.readAllBytes(in));
+            if (foreignSignCache.size() > 64) {
+                foreignSignCache.clear();
             }
-            JSONObject json = new JSONObject(s);
-            String sign = json.optString("sign", "");
-            if (sign.isEmpty()) {
-                return;
-            }
-            JSONArray signsArr = new JSONArray(sign);
-            Signature[] signs = new Signature[signsArr.length()];
-            for (int i = 0; i < signsArr.length(); i++) {
-                signs[i] = new Signature(DataUtils.hexToByteArray(signsArr.getString(i)));
-            }
+            foreignSignCache.put(sourceDir, signs);
+        }
+        if (signs.length > 0) {
             packageInfo.signatures = cloneSignatures(signs);
-        } catch (Exception e) {
-            // 目标包没打补丁/结构损坏都会走到这里，静默忽略即可，避免刷屏。
         }
     }
 

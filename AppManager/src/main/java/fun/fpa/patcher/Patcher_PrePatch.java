@@ -97,6 +97,8 @@ public class Patcher_PrePatch {
                                 json.optInt("bypass_sign_engine"));
                         newConfig.bypass_sign_type = PatchConfig.normalizeBypassSignType(
                                 newConfig.bypass_sign_engine, json.optInt("bypass_sign_type"));
+                        newConfig.bypass_sign_enhance_mode = PatchConfig.normalizeBypassEnhanceMode(
+                                json.optString("bypass_sign_enhance_mode", "auto"));
                         newConfig.inject_file_provider = json.optBoolean("fp");
                         newConfig.useDynamicLoader = json.optBoolean("dynamic_mode");
                         newConfig.standalone = json.optBoolean("standalone");

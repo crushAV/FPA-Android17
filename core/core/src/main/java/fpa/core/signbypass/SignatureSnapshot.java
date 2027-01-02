@@ -26,6 +26,8 @@ public final class SignatureSnapshot {
     private final Signature[] history;
     private final byte[][] der;
     private final byte[][] sha256;
+    private final byte[][] sha1;
+    private final byte[][] md5;
     private final String fingerprint;
 
     private SignatureSnapshot(Signature[] signatures) {
@@ -34,13 +36,17 @@ public final class SignatureSnapshot {
         history = new Signature[len];
         der = new byte[len][];
         sha256 = new byte[len][];
+        sha1 = new byte[len][];
+        md5 = new byte[len][];
         StringBuilder fp = new StringBuilder();
         for (int i = 0; i < len; i++) {
             byte[] bytes = signatures[i] == null ? new byte[0] : signatures[i].toByteArray();
             der[i] = bytes;
             current[i] = new Signature(bytes);
             history[i] = new Signature(bytes);
-            sha256[i] = digest(bytes);
+            sha256[i] = digest(bytes, "SHA-256");
+            sha1[i] = digest(bytes, "SHA-1");
+            md5[i] = digest(bytes, "MD5");
             if (i > 0) fp.append(':');
             fp.append(toHex(sha256[i]));
         }
@@ -105,16 +111,52 @@ public final class SignatureSnapshot {
         return false;
     }
 
+    /** 严格匹配任一官方证书 DER，供摘要 hook 精确识别输入。 */
     public boolean matchesDer(byte[] input) {
         if (input == null || der.length == 0) {
             return false;
         }
-        byte[] first = der[0];
-        return input.length == first.length
-                && input.length > 4
-                && input[0] == 0x30
-                && input[1] == first[1]
-                && input[3] == first[3];
+        for (byte[] item : der) {
+            if (Arrays.equals(item, input)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 输入正好是官方签名证书 DER 时返回对应摘要算法的官方摘要副本。
+     * 支持 SHA-256 / SHA-1 / MD5（去连字符、大小写不敏感匹配算法名）。
+     */
+    public byte[] matchingDigestForDer(byte[] input, String algorithm) {
+        if (input == null || der.length == 0 || algorithm == null) {
+            return null;
+        }
+        for (int i = 0; i < der.length; i++) {
+            if (Arrays.equals(der[i], input)) {
+                return digestForAlgorithm(i, algorithm);
+            }
+        }
+        return null;
+    }
+
+    private byte[] digestForAlgorithm(int index, String algorithm) {
+        String normalized = algorithm.toUpperCase(java.util.Locale.ROOT).replace("-", "");
+        byte[][] source;
+        if ("SHA256".equals(normalized)) {
+            source = sha256;
+        } else if ("SHA1".equals(normalized)) {
+            source = sha1;
+        } else if ("MD5".equals(normalized)) {
+            source = md5;
+        } else {
+            return null;
+        }
+        if (index < 0 || index >= source.length) {
+            return null;
+        }
+        byte[] value = source[index];
+        return value == null || value.length == 0 ? null : value.clone();
     }
 
     /** 用快照重建 SigningInfo，当前与历史保持一致（官方包本身只有单证书）。 */
@@ -159,9 +201,9 @@ public final class SignatureSnapshot {
         return out;
     }
 
-    private static byte[] digest(byte[] input) {
+    private static byte[] digest(byte[] input, String algorithm) {
         try {
-            return MessageDigest.getInstance("SHA-256").digest(input);
+            return MessageDigest.getInstance(algorithm).digest(input);
         } catch (Throwable t) {
             return new byte[0];
         }

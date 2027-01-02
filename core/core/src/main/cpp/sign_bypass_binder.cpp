@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #define MIX_BINDER_LOG_TAG "FPANative"
@@ -1148,20 +1149,90 @@ static uintptr_t mix_dynamic_value(const ElfW(Dyn) *dyn, const MixModuleMaps &ma
     return 0;
 }
 
-// 定位 GOT 槽位。任何一步越出模块映射范围都直接失败并留日志，
-// 不允许把算出来的野地址当成正常结果返回——那会让后续改写落到无关内存上。
-static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
+struct MixPhdrLookupCtx {
+    const char *libname;
     MixModuleMaps maps;
-    if (!mix_read_module_maps(libname, &maps)) {
-        MIX_BINDER_WARN("mix got lookup: %s not mapped", libname);
+    uintptr_t base;
+    const ElfW(Dyn) *dyn;
+};
+
+// Android 17 上 libbinder 仍可被 dl_iterate_phdr 枚举，但直接解析
+// /proc/self/maps 得到的段范围可能拿不到有效的动态表指针。这里直接用
+// linker 提供的加载基址和 PT_LOAD 范围，避免依赖 maps 的文本格式。
+static int mix_phdr_lookup_cb(struct dl_phdr_info *info, size_t, void *data) {
+    auto *ctx = static_cast<MixPhdrLookupCtx *>(data);
+    if (ctx == nullptr || info == nullptr || info->dlpi_name == nullptr
+        || info->dlpi_name[0] == '\0') {
         return 0;
     }
-    uintptr_t base = 0;
-    const ElfW(Dyn) *dyn = mix_find_dynamic_segment(maps, &base);
-    if (dyn == nullptr) {
-        MIX_BINDER_WARN("mix got lookup: %s dynamic segment not found (start=%p)",
-                        libname, reinterpret_cast<void *>(maps.start));
+    const char *leaf = strrchr(info->dlpi_name, '/');
+    leaf = leaf == nullptr ? info->dlpi_name : leaf + 1;
+    if (strcmp(leaf, ctx->libname) != 0) {
         return 0;
+    }
+
+    MixModuleMaps maps = {};
+    uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
+    const ElfW(Phdr) *dyn_phdr = nullptr;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) &ph = info->dlpi_phdr[i];
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_phdr = &ph;
+            continue;
+        }
+        if (ph.p_type != PT_LOAD || ph.p_memsz == 0) {
+            continue;
+        }
+        uintptr_t start = base + static_cast<uintptr_t>(ph.p_vaddr);
+        uintptr_t end = start + static_cast<uintptr_t>(ph.p_memsz);
+        if (end <= start) {
+            continue;
+        }
+        maps.ranges.push_back({start, end});
+        if (maps.start == 0 || start < maps.start) {
+            maps.start = start;
+        }
+        if (end > maps.end) {
+            maps.end = end;
+        }
+    }
+    if (dyn_phdr == nullptr || maps.ranges.empty()) {
+        return 0;
+    }
+    uintptr_t dyn_addr = base + static_cast<uintptr_t>(dyn_phdr->p_vaddr);
+    if (!mix_module_ptr(maps, dyn_addr, sizeof(ElfW(Dyn)))) {
+        return 0;
+    }
+    ctx->maps = std::move(maps);
+    ctx->base = base;
+    ctx->dyn = reinterpret_cast<const ElfW(Dyn) *>(dyn_addr);
+    return 1;
+}
+
+// 定位 GOT 槽位。优先用 dl_iterate_phdr 的 PT_LOAD 范围；失败再回退到
+// /proc/self/maps 解析，兼容旧设备和特殊加载路径。
+static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
+    MixModuleMaps maps = {};
+    uintptr_t base = 0;
+    const ElfW(Dyn) *dyn = nullptr;
+
+    MixPhdrLookupCtx ctx = {};
+    ctx.libname = libname;
+    if (dl_iterate_phdr(mix_phdr_lookup_cb, &ctx) != 0 && ctx.dyn != nullptr) {
+        maps = std::move(ctx.maps);
+        base = ctx.base;
+        dyn = ctx.dyn;
+    } else {
+        if (!mix_read_module_maps(libname, &maps)) {
+            MIX_BINDER_WARN("mix got lookup: %s not mapped", libname);
+            return 0;
+        }
+        dyn = mix_find_dynamic_segment(maps, &base);
+        if (dyn == nullptr) {
+            MIX_BINDER_WARN("mix got lookup: %s dynamic segment not found (start=%p)",
+                            libname, reinterpret_cast<void *>(maps.start));
+            return 0;
+        }
     }
 
     uintptr_t symtab = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_SYMTAB));

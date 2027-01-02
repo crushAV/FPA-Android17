@@ -195,7 +195,7 @@ Android 17 的 `libart` 删掉了 `ClassLinker` 的 `FixupStaticTrampolines`、`
 
 | 引擎 | 档位 | native 实现 |
 | --- | --- | --- |
-| FPA（0，默认） | 0 none / 1 seccomp / 2 hook / 3 mix | `sign_bypass.cpp`、`sign_bypass_mix.cpp` 原有的 seccomp、Dobby、binder 三套 |
+| FPA（0，默认） | 0 none / 1 seccomp / 2 hook / 3 mix / 5 strong | `sign_bypass.cpp`、`sign_bypass_mix.cpp`；strong 组合 mix seccomp 与 GOTBinder 原地 binder 改写，并自动开启完整 Java 覆盖 |
 | NPatch（1） | 0 关闭 / 1 basic / 2 high / 3 extreme / 4 seccomp | `np_io_redirect.cpp`：open/openat/fopen 重定向 + stat/lstat/fstatat/statx 大小伪装 |
 | XPatch（2） | 1 seccomp / 2 dobby / 3 mix / 4 plt | `xp_plt_redirect.cpp`：解析 ELF 动态段改写 GOT/PLT 槽，覆盖不经 libc 包装层的内联 svc 调用 |
 
@@ -213,27 +213,8 @@ Android 17 的 `libart` 删掉了 `ClassLinker` 的 `FixupStaticTrampolines`、`
 旧补丁产物没有 `bypass_sign_engine` 字段，加载时按 0（FPA）处理；档位超出所选引擎
 支持范围时会收敛到 `seccomp`，避免跨引擎切换后残留非法值。
 
-### 保留已有过签（档位 5）
+### 强档（FPA 档位 5 / alias `strong`）
 
-目标应用如果已经被其它框架（LSPatch / NPatch / 自研壳）过签，选这个档位可以只注入 hook、
-不额外做过签重定向：
-
-- 不安装任何 seccomp / Dobby / GOT 重定向，只保留 Java 层对 `PackageManager` 返回值的签名填充；
-- `AppStubLoader` 在 FPA 初始化完成后，把 `ApplicationInfo.appComponentFactory` 还原成
-  目标应用原本声明的工厂（记录在 `fpa/config.json` 的 `app_component_name`），
-  系统随后会实例化那个工厂，由它继续完成自己的过签与加载流程；
-- 该档位跨引擎通用，切换过签引擎时不会被收敛掉。
-
-注意：产物仍然要用 keystore 重签才能安装（改动 APK 内容后原签名必然失效），
-因此这只保证「不破坏目标应用已有的过签层」，不会保留原包自身的证书。
-
-## 界面改动记录
-
-- 主列表由 `ScrollView` + 逐个 `addView` 改为 `RecyclerView`。适配器直接继承
-  `RecyclerView.Adapter`（不用 `ListAdapter`）：release 构建开启 R8 后，
-  `ListAdapter`/`DiffUtil` 的提交通路会被整体优化掉，`submitList` 调用点消失导致列表恒空。
-- 四个堆叠的悬浮按钮改为「主 FAB（添加应用）+ 更多面板（签名 / 仓库 / 用户管理）」。
-- 字号、圆角、间距统一到 `res/values/dimens.xml` 的设计 token：
-  6 档字号、3 档圆角（卡片 20dp / 元素 12dp / 全圆角）、4dp 栅格的 5 档间距。
-- 水印由每次重绘的文本双循环改为预渲染 `Bitmap` + `BitmapShader` 平铺，字号改用 dp 换算。
-- 新增列表空状态；Shizuku 状态徽章改为 ripple 背景，明确可点击。
+面向 Android 17 的组合档位：安装 mix seccomp 重定向（openat / openat2 / pread64 / readv / preadv + `/proc/self/{status,maps,smaps}` 清洗），
+同时使用 GOTBinder 的原地 binder 改写而不是旧 mix 的指针替换，避免驱动 `BC_FREE_BUFFER` 崩溃；Java 侧按 `auto` 策略解析为 FULL 增强。
+配置项 `bypass_sign_enhance_mode` 可取 `auto`（默认，按引擎自动选择）/ `on` / `off`；旧字段 `bypass_sign_enhance=true` 仍按全量增强兼容。

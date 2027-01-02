@@ -87,6 +87,7 @@
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
     <string name="patch_bypass_mix">mix(实验性)</string>
+    <string name="patch_bypass_strong">strong(Android 17)</string>
     <string name="patch_bypass_plt">plt</string>
     <string name="patch_bypass_np_basic">basic</string>
     <string name="patch_bypass_np_high">high</string>

@@ -479,6 +479,19 @@ public class FPAInit {
                     AppEnv.read_version_code = json.optLong("real_version_code", -1);
                     AppEnv.fp = json.optBoolean("fp");
                     AppEnv.sign_bypass_enhance = json.optBoolean("bypass_sign_enhance", false);
+                    String enhanceMode = json.optString("bypass_sign_enhance_mode", "").trim()
+                            .toLowerCase(java.util.Locale.ROOT);
+                    if (enhanceMode.isEmpty()) {
+                        enhanceMode = json.has("bypass_sign_enhance")
+                                ? (AppEnv.sign_bypass_enhance ? "on" : "off")
+                                : "auto";
+                    } else if (!"auto".equals(enhanceMode) && !"on".equals(enhanceMode)
+                            && !"off".equals(enhanceMode)) {
+                        DiagnosticEvents.record("bypass", "enhance_mode_invalid", "degraded",
+                                "mode=" + enhanceMode + " fallback=auto");
+                        enhanceMode = "auto";
+                    }
+                    AppEnv.sign_bypass_enhance_mode = enhanceMode;
                     AppEnv.standalone = json.optBoolean("standalone", false);
                     AppEnv.buildNonce = json.optString("build_nonce", "");
 

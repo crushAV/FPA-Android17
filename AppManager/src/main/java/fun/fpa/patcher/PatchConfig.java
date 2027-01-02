@@ -24,6 +24,11 @@ public class PatchConfig {
 
     /** XPatch 引擎独有的 GOT/PLT 档，FPA 引擎没有对应实现。 */
     public static final int BYPASS_SIGN_PLT = 4;
+    /** FPA 强档：mix seccomp + 原地 binder + 完整 Java 覆盖（Android 17 推荐）。 */
+    public static final int BYPASS_SIGN_STRONG = 5;
+
+    /** 过签增强模式：auto 按引擎自动选择 / on 强制全量 / off 关闭。 */
+    public String bypass_sign_enhance_mode = "auto";
 
     public SignConfig signaturePath;
     public String sourceApkPath;
@@ -114,9 +119,10 @@ public class PatchConfig {
     /** 各引擎支持的档位，用于接口校验与配置页联动。 */
     public static boolean isBypassTypeSupported(int engine, int bypassSignType) {
         return switch (engine) {
-            // FPA：none / seccomp / hook / mix，保持原有方案不做扩展
-            case BYPASS_ENGINE_FPA -> bypassSignType >= BYPASS_SIGN_DISABLE
-                    && bypassSignType <= BYPASS_SIGN_MIX;
+            // FPA：none / seccomp / hook / mix / strong
+            case BYPASS_ENGINE_FPA -> (bypassSignType >= BYPASS_SIGN_DISABLE
+                    && bypassSignType <= BYPASS_SIGN_MIX)
+                    || bypassSignType == BYPASS_SIGN_STRONG;
             // NPatch：lv0 none / lv1 basic / lv2 high / lv3 extreme / lv4 seccomp
             case BYPASS_ENGINE_NPATCH -> bypassSignType >= BYPASS_SIGN_DISABLE
                     && bypassSignType <= BYPASS_SIGN_PLT;
@@ -142,6 +148,16 @@ public class PatchConfig {
         return BYPASS_SIGN_SECCOMP;
     }
 
+    /** 归一化过签增强模式，未知值回落到 auto。 */
+    public static String normalizeBypassEnhanceMode(String mode) {
+        if (mode == null) return "auto";
+        String normalized = mode.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "off", "on", "auto" -> normalized;
+            default -> "auto";
+        };
+    }
+
     /**
      * 语义别名解析（与 core 的 BypassAlias 表保持一致）。
      * 例如 seccomp_only / hook_only / mix / got_plt / binder_safe，
@@ -159,6 +175,7 @@ public class PatchConfig {
                     case "seccomp", "seccomp_only", "basic" -> BYPASS_SIGN_SECCOMP;
                     case "hook", "hook_only", "dobby" -> BYPASS_SIGN_HOOK;
                     case "mix", "full" -> BYPASS_SIGN_MIX;
+                    case "strong", "max", "strong_android17", "android17" -> BYPASS_SIGN_STRONG;
                     default -> -1;
                 };
             }
@@ -212,7 +229,9 @@ public class PatchConfig {
                 case BYPASS_SIGN_DISABLE -> "off";
                 case BYPASS_SIGN_SECCOMP -> "seccomp_only";
                 case BYPASS_SIGN_HOOK -> "hook_only";
-                default -> "mix";
+                case BYPASS_SIGN_MIX -> "mix";
+                case BYPASS_SIGN_STRONG -> "strong";
+                default -> "invalid";
             };
             case BYPASS_ENGINE_NPATCH -> switch (type) {
                 case BYPASS_SIGN_DISABLE -> "off";

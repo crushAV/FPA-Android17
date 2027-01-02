@@ -13,6 +13,9 @@ class PatchConfigAliasTest {
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, "seccomp_only"))
         assertEquals(PatchConfig.BYPASS_SIGN_HOOK, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, "hook_only"))
         assertEquals(PatchConfig.BYPASS_SIGN_MIX, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, "mix"))
+        assertEquals(PatchConfig.BYPASS_SIGN_STRONG, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, "strong"))
+        assertEquals(PatchConfig.BYPASS_SIGN_STRONG, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, "android17"))
+        assertEquals(-1, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, "strong"))
 
         assertEquals(PatchConfig.BYPASS_SIGN_DISABLE, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, "off"))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, "basic"))
@@ -39,6 +42,7 @@ class PatchConfigAliasTest {
         assertEquals("seccomp_only", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_SECCOMP))
         assertEquals("hook_only", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_HOOK))
         assertEquals("mix", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_MIX))
+        assertEquals("strong", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_STRONG))
         assertEquals("basic", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, PatchConfig.BYPASS_SIGN_SECCOMP))
         assertEquals("seccomp_v", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, PatchConfig.BYPASS_SIGN_PLT))
         assertEquals("got_plt", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_PLT))
@@ -75,5 +79,17 @@ class PatchConfigAliasTest {
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_GOTBINDER, PatchConfig.BYPASS_SIGN_MIX))
         assertEquals(PatchConfig.BYPASS_SIGN_HOOK, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_HOOK))
         assertEquals("fpa", PatchConfig.describeBypassEngine(99))
+        assertEquals(PatchConfig.BYPASS_SIGN_STRONG, PatchConfig.coerceBypassType(
+            PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_STRONG))
+        assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(
+            PatchConfig.BYPASS_ENGINE_NPATCH, PatchConfig.BYPASS_SIGN_STRONG))
+    }
+
+    @Test
+    fun enhanceModeNormalizesToAutoOnOff() {
+        assertEquals("auto", PatchConfig.normalizeBypassEnhanceMode(null))
+        assertEquals("auto", PatchConfig.normalizeBypassEnhanceMode("unknown"))
+        assertEquals("on", PatchConfig.normalizeBypassEnhanceMode(" ON "))
+        assertEquals("off", PatchConfig.normalizeBypassEnhanceMode("off"))
     }
 }
