@@ -27,7 +27,7 @@ class PatchConfigAliasTest {
         assertEquals(PatchConfig.BYPASS_SIGN_HOOK, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, "hook_only"))
         assertEquals(PatchConfig.BYPASS_SIGN_MIX, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, "mix"))
         assertEquals(PatchConfig.BYPASS_SIGN_PLT, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, "got_plt"))
-        assertEquals(-1, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, "off"))
+        assertEquals(PatchConfig.BYPASS_SIGN_DISABLE, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, "off"))
 
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_GOTBINDER, "binder_safe"))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.resolveBypassAlias(PatchConfig.BYPASS_ENGINE_GOTBINDER, "mix"))
@@ -46,6 +46,7 @@ class PatchConfigAliasTest {
         assertEquals("basic", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, PatchConfig.BYPASS_SIGN_SECCOMP))
         assertEquals("seccomp_v", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_NPATCH, PatchConfig.BYPASS_SIGN_PLT))
         assertEquals("got_plt", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_PLT))
+        assertEquals("off", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_DISABLE))
         assertEquals("binder_safe", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_GOTBINDER, PatchConfig.BYPASS_SIGN_SECCOMP))
         assertEquals("invalid", PatchConfig.describeBypassAlias(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_PLT))
 
@@ -76,7 +77,7 @@ class PatchConfigAliasTest {
         assertEquals(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.normalizeBypassEngine(99))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.normalizeBypassSignType(PatchConfig.BYPASS_SIGN_PLT))
         assertEquals(PatchConfig.BYPASS_SIGN_STRONG, PatchConfig.normalizeBypassSignType(PatchConfig.BYPASS_SIGN_STRONG))
-        assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_DISABLE))
+        assertEquals(PatchConfig.BYPASS_SIGN_DISABLE, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_DISABLE))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_GOTBINDER, PatchConfig.BYPASS_SIGN_MIX))
         assertEquals(PatchConfig.BYPASS_SIGN_HOOK, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_HOOK))
         assertEquals("fpa", PatchConfig.describeBypassEngine(99))
