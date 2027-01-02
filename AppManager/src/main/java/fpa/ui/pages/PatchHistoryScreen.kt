@@ -68,7 +68,7 @@ private fun engineLabel(context: Context, engine: Int): String = when (engine) {
 
 /**
  * 补丁历史页：
- * 列出每次成功修补生成的产物副本，支持重新安装、分享、导出、删除与清空缺失记录。
+ * 列出每次成功修补生成的产物副本，支持重新安装、分享、导出、删除与清空全部历史记录。
  * 参考 XPatch PatchHistoryScreen 的交互结构，用 FPA 的 Miuix 组件与二级页脚手架实现。
  */
 @Composable
@@ -82,6 +82,7 @@ fun PatchHistoryScreen(onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<PatchHistoryRecord?>(null) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     LaunchedEffect(reloadKey) {
@@ -214,19 +215,8 @@ fun PatchHistoryScreen(onBack: () -> Unit) {
         onBack = onBack,
         actions = {
             TextButton(
-                text = stringResource(R.string.patch_history_clear_missing),
-                onClick = {
-                    scope.launch {
-                        val removed = withContext(Dispatchers.IO) {
-                            PatchHistoryStore.clearMissing(context.applicationContext)
-                        }
-                        toast(
-                            if (removed > 0) context.getString(R.string.patch_history_cleared_missing_format, removed)
-                            else context.getString(R.string.patch_history_no_missing)
-                        )
-                        reload()
-                    }
-                }
+                text = stringResource(R.string.patch_history_clear_all),
+                onClick = { showClearAllConfirm = true }
             )
         }
     ) {
@@ -288,6 +278,31 @@ fun PatchHistoryScreen(onBack: () -> Unit) {
                 }
             },
             onDismiss = { deleteTarget = null }
+        )
+    }
+
+    if (showClearAllConfirm) {
+        FpaMessageDialog(
+            title = stringResource(R.string.patch_history_clear_all_confirm_title),
+            message = stringResource(R.string.patch_history_clear_all_confirm_message),
+            confirmText = stringResource(R.string.patch_history_clear_all_confirm),
+            dismissText = stringResource(android.R.string.cancel),
+            onConfirm = {
+                showClearAllConfirm = false
+                scope.launch {
+                    val cleared = withContext(Dispatchers.IO) {
+                        PatchHistoryStore.clearAll(context.applicationContext)
+                    }
+                    toast(
+                        context.getString(
+                            if (cleared) R.string.patch_history_cleared_all
+                            else R.string.patch_history_clear_failed
+                        )
+                    )
+                    reload()
+                }
+            },
+            onDismiss = { showClearAllConfirm = false }
         )
     }
 }

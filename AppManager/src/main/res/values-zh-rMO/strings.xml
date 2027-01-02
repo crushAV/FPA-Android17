@@ -496,9 +496,12 @@
     <string name="patch_history_share">分享喵</string>
     <string name="patch_history_export">导出喵</string>
     <string name="patch_history_delete">删除喵</string>
-    <string name="patch_history_clear_missing">清空缺失喵</string>
-    <string name="patch_history_cleared_missing_format">清理了 %1$d 条缺失记录喵</string>
-    <string name="patch_history_no_missing">没有缺失记录喵</string>
+    <string name="patch_history_clear_all">清空历史喵</string>
+    <string name="patch_history_clear_all_confirm_title">清空所有修补历史喵？</string>
+    <string name="patch_history_clear_all_confirm_message">会删除全部修补历史记录同埋对应嘅产物副本，恢复唔到喵。</string>
+    <string name="patch_history_clear_all_confirm">清空喵</string>
+    <string name="patch_history_cleared_all">清空咗所有修补历史喵</string>
+    <string name="patch_history_clear_failed">清空修补历史唔成功喵</string>
     <string name="patch_history_delete_confirm_title">删掉这条历史记录喵？</string>
     <string name="patch_history_delete_confirm_message">对应的产物副本也一起删掉，恢复不了喵。</string>
     <string name="patch_history_action_failed">没成功喵：%1$s</string>

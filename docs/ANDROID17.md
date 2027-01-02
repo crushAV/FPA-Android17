@@ -12,6 +12,9 @@
   （进度在绘制阶段读取，避免每个手势事件触发重组），松手提交后播放 `FpaMotion.BACK_COMMIT` 收尾动画，
   取消时统一使用 `FpaMotion.BackCancelSpring`；首页 Tab 不拦截，由系统播放退出应用动画。关闭/动画期间或不可关闭时
   吞掉返回，避免穿透宿主 Activity；Miuix `WindowDialog`（Compose Dialog）保持独立返回路径。
+- **筛选浮层整页过渡（6.1.0）**：`FpaSheet(pageSlide = true)` 与二级 Activity 转场保持一致：入场整页右侧滑入、底层内容
+  左移 30% 让位；预测性返回整页不透明跟手右滑（不缩放、不压染），底层按进度回位；`closeRequest` 可让选择/清空操作
+  复用同一套线性滑出动画，`onCoverProgress` 驱动底层 `graphicsLayer.translationX`（仅绘制阶段读写）。
 
 ## 动效与 UI 架构（5.9.7）
 
@@ -37,6 +40,9 @@ Android 17 对 `targetSdk 37` 应用启用新的无锁 `MessageQueue`，`mQueue`
 
 - seccomp 通知处理器会对访问 `base.apk` 的 `openat` 读取 `seccomp_data.instruction_pointer`；若指令指针不在
   `libc.so` 映射区间内，记录 `raw_svc_observed`（非阻塞，不改变重定向结果）。
+- `openat`/`openat2` 命中补丁包自身路径时优先通过 `SECCOMP_IOCTL_NOTIF_ADDFD` 注入指向原 APK 的只读 fd（`openat2` 会从
+  目标进程读取 `open_how` 并仅保留 `O_CLOEXEC`/`O_NONBLOCK`/`O_NOCTTY`/`O_PATH`），因此 `dirfd + "base.apk"` 等相对
+  路径同样可以重定向；仅 ADDFD 失败时才回退改写绝对路径缓冲区，仍失败则失败关闭返回 `-EACCES`。
 - XPatch PLT 档会额外安装一层 `SECCOMP_RET_USER_NOTIF` 观察器，全部返回 `CONTINUE`，仅记录日志并提示切换
   seccomp / GOTBinder 引擎，不硬拦、不与已有硬拦过滤器叠加使用（仅 PLT 档安装）。
 

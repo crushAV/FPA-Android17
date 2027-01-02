@@ -144,22 +144,17 @@ object PatchHistoryStore {
         removed
     }
 
-    /** 删除所有产物文件已丢失的历史记录，返回被清理的记录数。 */
-    fun clearMissing(context: Context): Int = synchronized(lock) {
-        val appContext = context.applicationContext
-        val records = readIndex(appContext).toMutableList()
-        val missing = records.filterNot { payloadExists(appContext, it) }
-        if (missing.isEmpty()) return 0
-        records.removeAll(missing.toSet())
-        missing.forEach { runCatching { FileUtils.delete(recordDir(appContext, it.id)) } }
-        writeIndex(appContext, records)
-        missing.size
-    }
-
+    /** 清空全部修补历史记录及其产物副本，返回是否彻底清理成功。 */
     fun clearAll(context: Context): Boolean = synchronized(lock) {
         val appContext = context.applicationContext
-        runCatching { FileUtils.delete(storeDir(appContext)) }
-        storeDir(appContext).mkdirs()
+        val dir = storeDir(appContext)
+        runCatching { FileUtils.delete(dir) }
+        if (dir.exists()) {
+            // FileUtils.delete 会忽略子项删除失败；这里再兜底一次并确认目录确实已移除。
+            dir.listFiles()?.forEach { runCatching { FileUtils.delete(it) } }
+        }
+        if (dir.exists()) return false
+        dir.mkdirs() && dir.isDirectory
     }
 
     private fun pruneLocked(context: Context, records: MutableList<PatchHistoryRecord>) {

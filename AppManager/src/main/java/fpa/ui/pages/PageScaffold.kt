@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -42,7 +44,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
@@ -456,6 +460,9 @@ fun FpaSheet(
     subtitle: String? = null,
     onClose: () -> Unit,
     dismissable: Boolean = true,
+    pageSlide: Boolean = false,
+    closeRequest: Int = 0,
+    onCoverProgress: ((Float) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MiuixTheme.colorScheme
@@ -468,7 +475,11 @@ fun FpaSheet(
     val offsetPx = with(LocalDensity.current) { 28.dp.toPx() }
     val sheetShape = remember { RoundedCornerShape(28.dp) }
     LaunchedEffect(Unit) {
-        appear.animateTo(1f, fpaTween(FpaMotion.SHEET_ENTER))
+        if (pageSlide) {
+            appear.animateTo(1f, fpaTween(FpaMotion.PAGE_OPEN, FastOutSlowInEasing))
+        } else {
+            appear.animateTo(1f, fpaTween(FpaMotion.SHEET_ENTER))
+        }
     }
     LaunchedEffect(Unit) {
         // 浮层入场首帧先画纯色顶栏，入场动画接近结束再启用玻璃模糊。
@@ -491,21 +502,42 @@ fun FpaSheet(
         enabled = dismissable && !closing,
         onSettle = { closing = true },
         onCommit = { progress ->
-            progress.animateTo(1f, fpaTween(FpaMotion.SHEET_BACK_COMMIT))
+            if (pageSlide) {
+                val remainingMs = ((1f - progress.value) * FpaMotion.PAGE_CLOSE)
+                    .toInt()
+                    .coerceIn(80, FpaMotion.PAGE_CLOSE)
+                progress.animateTo(1f, fpaTween(remainingMs, LinearEasing))
+            } else {
+                progress.animateTo(1f, fpaTween(FpaMotion.SHEET_BACK_COMMIT))
+            }
             onClose()
             resetAfterClose(progress)
         }
     )
+    val currentOnCoverProgress by rememberUpdatedState(onCoverProgress)
+    if (pageSlide && onCoverProgress != null) {
+        LaunchedEffect(backProgress) {
+            snapshotFlow { (appear.value * (1f - backProgress.value)).coerceIn(0f, 1f) }
+                .collect { currentOnCoverProgress?.invoke(it) }
+        }
+    }
     val dismiss: () -> Unit = {
         if (dismissable && !closing) {
             closing = true
             scope.launch {
-                appear.animateTo(0f, fpaTween(FpaMotion.SHEET_EXIT))
+                if (pageSlide) {
+                    appear.animateTo(0f, fpaTween(FpaMotion.PAGE_CLOSE, LinearEasing))
+                } else {
+                    appear.animateTo(0f, fpaTween(FpaMotion.SHEET_EXIT))
+                }
                 onClose()
                 // 如果父级暂时不允许关闭（例如 Patch 进度还在跑），恢复显示而不是卡死
                 resetAfterClose(backProgress)
             }
         }
+    }
+    LaunchedEffect(closeRequest) {
+        if (closeRequest > 0) dismiss()
     }
     // 不可关闭或正在播放关闭动画时必须吞掉系统返回，避免手势穿透后直接结束宿主 Activity。
     BackHandler(enabled = !dismissable || closing) { }
@@ -517,7 +549,7 @@ fun FpaSheet(
             .fpaPredictiveBackDim(
                 progress = { backProgress.value },
                 color = animationColor,
-                maxAlpha = FpaMotion.BACK_DIM_SHEET
+                maxAlpha = if (pageSlide) 0f else FpaMotion.BACK_DIM_SHEET
             )
     ) {
         Box(
@@ -526,16 +558,27 @@ fun FpaSheet(
                 .graphicsLayer {
                     val p = backProgress.value
                     val a = appear.value
-                    // 返回手势不叠透明度渐隐；只有打开浮层时用 appear 做入场。
-                    alpha = a
-                    translationX = p * size.width * FpaMotion.BACK_TRANSLATION_FRACTION
-                    translationY = (1f - a) * offsetPx
-                    val scale = 1f - p * FpaMotion.BACK_SCALE_REDUCTION
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    shape = sheetShape
-                    clip = p > 0.001f
+                    if (pageSlide) {
+                        // 与二级 Activity 保持一致：整页不透明跟手右滑，底层页面从 -30% 回位。
+                        alpha = 1f
+                        translationX = ((1f - a) + p).coerceIn(0f, 1f) * size.width
+                        translationY = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        shape = RectangleShape
+                        clip = false
+                    } else {
+                        // 返回手势不叠透明度渐隐；只有打开浮层时用 appear 做入场。
+                        alpha = a
+                        translationX = p * size.width * FpaMotion.BACK_TRANSLATION_FRACTION
+                        translationY = (1f - a) * offsetPx
+                        val scale = 1f - p * FpaMotion.BACK_SCALE_REDUCTION
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                        shape = sheetShape
+                        clip = p > 0.001f
+                    }
                 }
         ) {
             Column(

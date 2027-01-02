@@ -497,9 +497,12 @@ Choose merge or replace next; a snapshot of current settings is saved before imp
     <string name="patch_history_share">Share</string>
     <string name="patch_history_export">Export</string>
     <string name="patch_history_delete">Delete</string>
-    <string name="patch_history_clear_missing">Clear missing</string>
-    <string name="patch_history_cleared_missing_format">Removed %1$d missing records</string>
-    <string name="patch_history_no_missing">No missing records</string>
+    <string name="patch_history_clear_all">Clear history</string>
+    <string name="patch_history_clear_all_confirm_title">Clear all patch history?</string>
+    <string name="patch_history_clear_all_confirm_message">All patch history records and their artifact copies will be deleted and cannot be recovered.</string>
+    <string name="patch_history_clear_all_confirm">Clear</string>
+    <string name="patch_history_cleared_all">All patch history cleared</string>
+    <string name="patch_history_clear_failed">Failed to clear patch history</string>
     <string name="patch_history_delete_confirm_title">Delete this history record?</string>
     <string name="patch_history_delete_confirm_message">The artifact copy will also be deleted and cannot be recovered.</string>
     <string name="patch_history_action_failed">Action failed: %1$s</string>

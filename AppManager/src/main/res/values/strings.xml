@@ -496,9 +496,12 @@
     <string name="patch_history_share">分享</string>
     <string name="patch_history_export">导出</string>
     <string name="patch_history_delete">删除</string>
-    <string name="patch_history_clear_missing">清空缺失</string>
-    <string name="patch_history_cleared_missing_format">已清理 %1$d 条缺失记录</string>
-    <string name="patch_history_no_missing">没有缺失记录</string>
+    <string name="patch_history_clear_all">清空历史</string>
+    <string name="patch_history_clear_all_confirm_title">清空所有修补历史？</string>
+    <string name="patch_history_clear_all_confirm_message">将删除全部修补历史记录及对应的产物副本，且不可恢复。</string>
+    <string name="patch_history_clear_all_confirm">清空</string>
+    <string name="patch_history_cleared_all">已清空所有修补历史</string>
+    <string name="patch_history_clear_failed">清空修补历史失败</string>
     <string name="patch_history_delete_confirm_title">删除这条历史记录？</string>
     <string name="patch_history_delete_confirm_message">对应的产物副本也会一起删除，且不可恢复。</string>
     <string name="patch_history_action_failed">操作失败：%1$s</string>

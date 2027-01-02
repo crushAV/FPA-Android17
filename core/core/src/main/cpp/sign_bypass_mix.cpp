@@ -120,6 +120,7 @@ static constexpr mode_t MIX_STAT_PERMISSION_MASK = S_ISUID | S_ISGID | S_ISVTX
 
 static bool mix_build_local_readlink_path(struct seccomp_notif *req, const char *remote_path,
                                           std::string *local_path);
+static ssize_t mix_process_read(pid_t pid, void *local, const void *remote, size_t size);
 
 
 __attribute__((visibility("hidden")))
@@ -391,11 +392,7 @@ static bool mix_ensure_proc_fd_apk_fd() {
 
 
 __attribute__((visibility("hidden")))
-static bool mix_send_redirect_fd(struct seccomp_notif *req) {
-
-
-    int flags = static_cast<int>(req->data.args[2]);
-    int mode = static_cast<int>(req->data.args[3]);
+static bool mix_send_redirect_fd_flags(struct seccomp_notif *req, int flags, int mode) {
     int local_fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, mix_target, flags, mode, SECMAGIC));
     if (local_fd < 0) {
         int open_errno = errno;
@@ -452,6 +449,45 @@ static bool mix_send_redirect_fd(struct seccomp_notif *req) {
     }
     __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix addfd fail: %s", strerror(saved_errno));
     return false;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_send_redirect_fd(struct seccomp_notif *req) {
+    int flags = static_cast<int>(req->data.args[2]);
+    int mode = static_cast<int>(req->data.args[3]);
+    return mix_send_redirect_fd_flags(req, flags, mode);
+}
+
+/**
+ * 读取 openat2 的 struct open_how，仅保留重定向到普通 APK 文件所需的 flags。
+ * openat2 的 args[2] 是用户态指针而不是 openat 的 flags，不能直接复用 mix_send_redirect_fd。
+ */
+__attribute__((visibility("hidden")))
+static int mix_read_openat2_flags(struct seccomp_notif *req) {
+    struct {
+        uint64_t flags;
+        uint64_t mode;
+        uint64_t resolve;
+    } how = {};
+    auto remote_how = reinterpret_cast<const void *>(static_cast<uintptr_t>(req->data.args[2]));
+    if (remote_how == nullptr
+        || mix_process_read(static_cast<pid_t>(req->pid), &how, remote_how, sizeof(how))
+           != static_cast<ssize_t>(sizeof(how))) {
+        return O_RDONLY | O_CLOEXEC;
+    }
+    int safe_flags = O_RDONLY | (static_cast<int>(how.flags)
+                                 & (O_CLOEXEC | O_NONBLOCK | O_NOCTTY
+#ifdef O_PATH
+                                    | O_PATH
+#endif
+                                 ));
+    return safe_flags;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_send_redirect_fd_openat2(struct seccomp_notif *req) {
+    int flags = mix_read_openat2_flags(req);
+    return mix_send_redirect_fd_flags(req, flags, 0);
 }
 
 __attribute__((visibility("hidden")))
@@ -2209,13 +2245,20 @@ static void mix_seccomp_notify_handler(){
             }
             if (match_path != nullptr
                 && (strcmp(match_path, mix_source) == 0 || mix_is_source_inode(match_path))) {
+                // 与 openat 一样优先用 ADDFD 换 fd：openat2 常配合相对路径/dirfd 使用，
+                // 直接改写调用方缓冲区对短路径不安全，ADDFD 也避免丢失 open_how 语义。
+                if (mix_send_redirect_fd_openat2(req)) {
+                    free(resp);
+                    free(req);
+                    return;
+                }
                 bool can_rewrite = mix_can_rewrite_remote_path(real_path);
                 bool wrote = can_rewrite && mix_write_remote_path(req);
                 static int openat2_logs = 0;
                 if (openat2_logs++ < 6) {
                     char detail[256];
                     snprintf(detail, sizeof(detail),
-                             "stage=path wrote=%d relative=%d nr=%u ip=0x%lx",
+                             "stage=addfd_or_path wrote=%d relative=%d nr=%u ip=0x%lx",
                              wrote ? 1 : 0, real_path[0] == '/' ? 0 : 1,
                              static_cast<unsigned int>(req->data.nr),
                              static_cast<unsigned long>(req->data.instruction_pointer));
@@ -2223,7 +2266,7 @@ static void mix_seccomp_notify_handler(){
                                  wrote ? "ok" : "failed", detail);
                 }
                 if (!wrote) {
-                    // 路径改写失败时绝不能把补丁包路径放给壳读；直接失败关闭。
+                    // 两种重定向都失败时绝不能把补丁包路径放给壳读；直接失败关闭。
                     mix_send_syscall_result(req, 0, can_rewrite ? -EFAULT : -EACCES);
                     free(resp);
                     free(req);
