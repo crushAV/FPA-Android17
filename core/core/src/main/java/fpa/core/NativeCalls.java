@@ -6,6 +6,8 @@ package fpa.core;
 public class NativeCalls {
     /** JNI_OnLoad 阶段生成的能力自检字符串，格式 key=value;... */
     public static native String self_check();
+    /** 设置 native 侧直接落盘的 FPA 日志文件路径（避免进程被强杀时诊断丢失）。 */
+    public static native void set_log_path(String path);
     /** XPatch PLT 档非阻塞 raw svc 观察器；成功返回 true。 */
     public static native boolean install_svc_observer(String source, String target);
     //seccomp

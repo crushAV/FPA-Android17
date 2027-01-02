@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.1.6**（versionCode 73）：修复「查看运行日志」在 English / 喵喵 下的按钮溢出、来源切换串源、后台线程回写与导出权限问题；完成全仓筛选栏、底栏、应用卡片、弹窗、关于页等长文本/按钮溢出适配；全局 UI 动效升级为可中断的弹簧物理手感；爱加密企业版壳前阶段隐藏补丁工厂 `fpa.AppEntry` 并新增无 root 退出原因诊断，进一步定位 `instantiateClassLoader` 阶段闪退。
+当前版本 **6.1.7**（versionCode 74）：在 6.1.6 日志查看器、全仓 UI 溢出适配与弹簧动效基础上，针对爱加密企业版 `instantiateClassLoader` 阶段被 `SIGKILL` 终止的问题，新增 seccomp 层 `kill`/`tgkill`/`tkill` 自自杀信号拦截与 `SignalDiag` 调用点落盘诊断，尝试阻止壳保护线程强杀进程并保留现场。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

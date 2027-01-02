@@ -4,8 +4,10 @@
 #include <android/log.h>
 #include <asm-generic/fcntl.h>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/filter.h>
@@ -41,6 +43,16 @@ static std::map<std::string, std::string> mix_proc_read_contents;
 static std::map<std::string, bool> mix_proc_read_checked_fds;
 static pthread_mutex_t mix_apk_fd_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::map<std::string, bool> mix_apk_fds;
+
+#ifndef __NR_tgkill
+#define __NR_tgkill 131
+#endif
+#ifndef __NR_tkill
+#define __NR_tkill 130
+#endif
+#ifndef __NR_kill
+#define __NR_kill 129
+#endif
 
 #define SECMAGIC 0xABCDEF00
 #undef SECCOMP_IOCTL_NOTIF_RECV
@@ -121,6 +133,246 @@ static constexpr mode_t MIX_STAT_PERMISSION_MASK = S_ISUID | S_ISGID | S_ISVTX
 static bool mix_build_local_readlink_path(struct seccomp_notif *req, const char *remote_path,
                                           std::string *local_path);
 static ssize_t mix_process_read(pid_t pid, void *local, const void *remote, size_t size);
+static void mix_send_syscall_result(struct seccomp_notif *req, int64_t value, int error);
+
+static char mix_native_log_path[512] = {};
+static pthread_mutex_t mix_native_log_lock = PTHREAD_MUTEX_INITIALIZER;
+
+extern "C" void do_set_native_log_path(JNIEnv *env, jclass, jstring path_) {
+    if (env == nullptr || path_ == nullptr) {
+        return;
+    }
+    const char *path = env->GetStringUTFChars(path_, nullptr);
+    if (path == nullptr) {
+        return;
+    }
+    pthread_mutex_lock(&mix_native_log_lock);
+    snprintf(mix_native_log_path, sizeof(mix_native_log_path), "%s", path);
+    pthread_mutex_unlock(&mix_native_log_lock);
+    env->ReleaseStringUTFChars(path_, path);
+}
+
+// 以原始系统调用写 FPA 日志文件，并给会被 seccomp 拦截的 syscall 带上 SECMAGIC，
+// 避免监听线程或被拦截线程写日志时再次进入通知队列造成自锁。
+__attribute__((visibility("hidden")))
+static void mix_native_log_line(const char *tag, const char *message) {
+    char path[512] = {};
+    pthread_mutex_lock(&mix_native_log_lock);
+    snprintf(path, sizeof(path), "%s", mix_native_log_path);
+    pthread_mutex_unlock(&mix_native_log_lock);
+    if (path[0] == '\0') {
+        return;
+    }
+    // 监听线程自身也处于同一 seccomp 过滤器中，禁止调用可能触发 openat/read 的
+    // libc 时间/本地化函数；只用纯算术格式化，时间戳用 epoch 秒+毫秒。
+    struct timespec ts = {};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    char line[1024] = {};
+    int len = snprintf(line, sizeof(line),
+                       "[signal-native %lld.%03ld] %s -> %s\n",
+                       static_cast<long long>(ts.tv_sec), ts.tv_nsec / 1000000L,
+                       tag, message);
+    if (len <= 0) {
+        return;
+    }
+    if (len >= static_cast<int>(sizeof(line))) {
+        len = static_cast<int>(sizeof(line)) - 1;
+    }
+    int fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, path,
+                                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+                                      0666, static_cast<long>(SECMAGIC)));
+    if (fd < 0) {
+        return;
+    }
+    long written = syscall(__NR_write, fd, line, static_cast<size_t>(len));
+    (void) written;
+    syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+}
+
+__attribute__((visibility("hidden")))
+static void mix_read_task_comm(pid_t tid, char *out, size_t out_size) {
+    if (out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    char path[96] = {};
+    snprintf(path, sizeof(path), "/proc/self/task/%d/comm", static_cast<int>(tid));
+    int fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, path,
+                                      O_RDONLY | O_CLOEXEC, 0, static_cast<long>(SECMAGIC)));
+    if (fd < 0) {
+        return;
+    }
+    char buffer[64] = {};
+    long n = syscall(__NR_read, fd, buffer, sizeof(buffer) - 1, static_cast<long>(SECMAGIC));
+    syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+    if (n <= 0) {
+        return;
+    }
+    while (n > 0 && (buffer[n - 1] == '\n' || buffer[n - 1] == '\r')) {
+        buffer[--n] = '\0';
+    }
+    snprintf(out, out_size, "%s", buffer);
+}
+
+__attribute__((visibility("hidden")))
+static void mix_describe_signal_ip(unsigned long ip, char *out, size_t out_size) {
+    if (out_size == 0) {
+        return;
+    }
+    snprintf(out, out_size, "ip=0x%lx", ip);
+    int fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, "/proc/self/maps",
+                                      O_RDONLY | O_CLOEXEC, 0, static_cast<long>(SECMAGIC)));
+    if (fd < 0) {
+        return;
+    }
+    char line[512] = {};
+    size_t line_len = 0;
+    bool found = false;
+    unsigned long found_start = 0, found_end = 0, found_offset = 0;
+    char found_path[160] = {};
+    char chunk[2048] = {};
+    long n;
+    while (!found && (n = syscall(__NR_read, fd, chunk, sizeof(chunk),
+                                  static_cast<long>(SECMAGIC))) > 0) {
+        for (long i = 0; i < n; i++) {
+            char c = chunk[i];
+            if (c == '\n') {
+                line[line_len] = '\0';
+                unsigned long start = 0, end = 0, offset = 0;
+                char perms[8] = {}, path[160] = {};
+                int matched = sscanf(line, "%lx-%lx %7s %lx %*s %*s %159[^\n]",
+                                     &start, &end, perms, &offset, path);
+                if (matched >= 4 && ip >= start && ip < end) {
+                    found = true;
+                    found_start = start;
+                    found_end = end;
+                    found_offset = offset;
+                    snprintf(found_path, sizeof(found_path), "%s", matched >= 5 ? path : "anon");
+                    break;
+                }
+                line_len = 0;
+            } else if (line_len + 1 < sizeof(line)) {
+                line[line_len++] = c;
+            }
+        }
+    }
+    syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+    if (!found) {
+        return;
+    }
+    const char *name = found_path;
+    const char *slash = strrchr(found_path, '/');
+    if (slash != nullptr) {
+        name = slash + 1;
+    }
+    if (name[0] == '\0') {
+        name = "anon";
+    }
+    unsigned long base = found_start - found_offset;
+    unsigned long rel = ip >= base ? ip - base : ip;
+    snprintf(out, out_size, "ip=0x%lx map=%s+0x%lx range=0x%lx-0x%lx",
+             ip, name, rel, found_start, found_end);
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_is_self_signal_target(long target, pid_t self_pid, pid_t self_tid) {
+    if (target == 0 || target == static_cast<long>(self_pid)
+        || target == static_cast<long>(self_tid)) {
+        return true;
+    }
+    pid_t pgrp = getpgrp();
+    if (pgrp > 0 && target == -static_cast<long>(pgrp)) {
+        return true;
+    }
+    if (target < 0 && -target == static_cast<long>(self_pid)) {
+        return true;
+    }
+    return false;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_is_fatal_signal(int sig) {
+    switch (sig) {
+        case SIGHUP:
+        case SIGINT:
+        case SIGQUIT:
+        case SIGILL:
+        case SIGABRT:
+        case SIGBUS:
+        case SIGFPE:
+        case SIGKILL:
+        case SIGSEGV:
+        case SIGTERM:
+        case SIGSYS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_handle_signal_notify(struct seccomp_notif *req) {
+    uint32_t nr = req->data.nr;
+    long target = 0;
+    int sig = 0;
+    pid_t self_pid = getpid();
+    pid_t self_tid = static_cast<pid_t>(syscall(SYS_gettid));
+    if (nr == __NR_kill) {
+        target = static_cast<long>(static_cast<int>(req->data.args[0]));
+        sig = static_cast<int>(req->data.args[1]);
+    } else if (nr == __NR_tgkill) {
+        long tgid = static_cast<long>(static_cast<int>(req->data.args[0]));
+        target = static_cast<long>(static_cast<int>(req->data.args[1]));
+        sig = static_cast<int>(req->data.args[2]);
+        if (tgid != static_cast<long>(self_pid)) {
+            return false;
+        }
+        if (target == static_cast<long>(self_tid)) {
+            target = static_cast<long>(self_pid);
+        }
+    } else if (nr == __NR_tkill) {
+        target = static_cast<long>(static_cast<int>(req->data.args[0]));
+        sig = static_cast<int>(req->data.args[1]);
+    } else {
+        return false;
+    }
+    bool self_target = false;
+    if (nr == __NR_tgkill || nr == __NR_tkill) {
+        self_target = true;
+    } else {
+        self_target = mix_is_self_signal_target(target, self_pid, self_tid);
+        if (!self_target && target > 0) {
+            char target_comm[64] = {};
+            mix_read_task_comm(static_cast<pid_t>(target), target_comm, sizeof(target_comm));
+            self_target = target_comm[0] != '\0';
+        }
+    }
+    if (!self_target) {
+        return false;
+    }
+    bool fatal = mix_is_fatal_signal(sig);
+    static int signal_logs = 0;
+    if (signal_logs < 40) {
+        signal_logs++;
+        char comm[64] = {};
+        mix_read_task_comm(req->pid, comm, sizeof(comm));
+        char ip_desc[320] = {};
+        mix_describe_signal_ip(static_cast<unsigned long>(req->data.instruction_pointer),
+                               ip_desc, sizeof(ip_desc));
+        char detail[640] = {};
+        snprintf(detail, sizeof(detail),
+                 "nr=%u target=%ld sig=%d blocked=%d pid=%d tid=%d comm=%s %s",
+                 nr, target, sig, fatal ? 1 : 0, self_pid, static_cast<int>(req->pid),
+                 comm, ip_desc);
+        mix_native_log_line("SignalDiag", detail);
+        fpa_diag_log("bypass", "signal_diag", fatal ? "blocked" : "observed", detail);
+    }
+    if (fatal) {
+        mix_send_syscall_result(req, 0, 0);
+        return true;
+    }
+    return false;
+}
 
 
 __attribute__((visibility("hidden")))
@@ -224,6 +476,11 @@ void mix_io_redirect_register(){
     add_nr(static_cast<uint32_t>(__NR_close), MIX_FILTER_ARGS1);
     add_nr(static_cast<uint32_t>(__NR_read), MIX_FILTER_ARGS3);
     add_nr(static_cast<uint32_t>(__NR_prctl), MIX_FILTER_PRCTL);
+    // 壳保护线程常用 kill/tgkill/tkill 向自身发送 SIGKILL/SIGABRT 等致命信号；
+    // 统一走通知线程记录调用点并阻断自杀信号。内部调用把 SECMAGIC 放在第 4 个参数位。
+    add_nr(static_cast<uint32_t>(__NR_kill), MIX_FILTER_ARGS3);
+    add_nr(static_cast<uint32_t>(__NR_tgkill), MIX_FILTER_ARGS3);
+    add_nr(static_cast<uint32_t>(__NR_tkill), MIX_FILTER_ARGS3);
     filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 
     auto append_magic_block = [&](size_t arg_offset) -> size_t {
@@ -2360,6 +2617,13 @@ static void mix_seccomp_notify_handler(){
         }
     } else if (req->data.nr == __NR_close) {
         mix_clear_proc_read_offset(req);
+    } else if (req->data.nr == __NR_kill || req->data.nr == __NR_tgkill
+               || req->data.nr == __NR_tkill) {
+        if (mix_handle_signal_notify(req)) {
+            free(resp);
+            free(req);
+            return;
+        }
     }
 
     resp->id = req->id;

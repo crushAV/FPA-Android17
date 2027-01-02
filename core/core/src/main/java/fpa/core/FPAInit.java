@@ -656,6 +656,15 @@ public class FPAInit {
         try {
             System.load(path);
             FPAHook.log0(TAG, "core.so loaded");
+            try {
+                java.io.File storageRoot = android.os.Environment.getExternalStorageDirectory();
+                if (storageRoot != null && AppEnv.packageName != null) {
+                    java.io.File logFile = new java.io.File(storageRoot,
+                            "Android/media/" + AppEnv.packageName + "/.logs/_framework/logs.log");
+                    NativeCalls.set_log_path(logFile.getAbsolutePath());
+                }
+            } catch (Throwable ignored) {
+            }
         } finally {
             // 无论加载成功还是抛异常都删掉临时 so，避免缓存目录残留
             //noinspection ResultOfMethodCallIgnored
