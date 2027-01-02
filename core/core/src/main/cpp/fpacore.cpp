@@ -266,7 +266,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"enable_io_redirect_plt", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_enable_io_redirect_plt)},
             {"enable_io_redirect_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_np)},
             {"enable_io_redirect_seccomp_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_seccomp_np)},
-            {"enable_got_binder", "(Ljava/lang/String;IIIIII)Z", reinterpret_cast<void*>(fpa_got_binder_enable)},
+            {"enable_got_binder", "(Ljava/lang/String;IIIIIII)Z", reinterpret_cast<void*>(fpa_got_binder_enable)},
             {"read_pm_transaction_code", "(Ljava/lang/String;)I", reinterpret_cast<void*>(fpa_read_pm_transaction_code)},
             {"enable_binder_engine", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_binder_engine)},
             {"self_check", "()Ljava/lang/String;", reinterpret_cast<void*>(fpa_native_self_check_jni)},

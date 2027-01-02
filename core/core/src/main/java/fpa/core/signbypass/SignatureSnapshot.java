@@ -4,8 +4,11 @@ import android.content.pm.PackageInfo;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 
+import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
 import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -28,6 +31,7 @@ public final class SignatureSnapshot {
     private final byte[][] sha256;
     private final byte[][] sha1;
     private final byte[][] md5;
+    private final PublicKey[] publicKeys;
     private final String fingerprint;
 
     private SignatureSnapshot(Signature[] signatures) {
@@ -38,6 +42,12 @@ public final class SignatureSnapshot {
         sha256 = new byte[len][];
         sha1 = new byte[len][];
         md5 = new byte[len][];
+        publicKeys = new PublicKey[len];
+        CertificateFactory certificateFactory = null;
+        try {
+            certificateFactory = CertificateFactory.getInstance("X.509");
+        } catch (Throwable ignored) {
+        }
         StringBuilder fp = new StringBuilder();
         for (int i = 0; i < len; i++) {
             byte[] bytes = signatures[i] == null ? new byte[0] : signatures[i].toByteArray();
@@ -47,6 +57,14 @@ public final class SignatureSnapshot {
             sha256[i] = digest(bytes, "SHA-256");
             sha1[i] = digest(bytes, "SHA-1");
             md5[i] = digest(bytes, "MD5");
+            if (certificateFactory != null && bytes.length > 0) {
+                try (ByteArrayInputStream in = new ByteArrayInputStream(bytes)) {
+                    X509Certificate certificate =
+                            (X509Certificate) certificateFactory.generateCertificate(in);
+                    publicKeys[i] = certificate.getPublicKey();
+                } catch (Throwable ignored) {
+                }
+            }
             if (i > 0) fp.append(':');
             fp.append(toHex(sha256[i]));
         }
@@ -167,11 +185,20 @@ public final class SignatureSnapshot {
             List<Signature> hist = new ArrayList<>();
             Collections.addAll(hist, cloneHistory());
             List<PublicKey> keys = new ArrayList<>();
+            boolean usedSnapshotKeys = false;
+            for (PublicKey key : publicKeys) {
+                if (key != null) {
+                    keys.add(key);
+                    usedSnapshotKeys = true;
+                }
+            }
             int scheme = SigningInfo.VERSION_SIGNING_BLOCK_V3;
             if (original != null) {
-                Collection<PublicKey> originalKeys = original.getPublicKeys();
-                if (originalKeys != null) {
-                    keys.addAll(originalKeys);
+                if (!usedSnapshotKeys) {
+                    Collection<PublicKey> originalKeys = original.getPublicKeys();
+                    if (originalKeys != null) {
+                        keys.addAll(originalKeys);
+                    }
                 }
                 scheme = original.getSchemeVersion();
             }

@@ -42,12 +42,14 @@ public class NativeCalls {
      * @param getInfoCode         getPackageInfo 的 transaction code，未知传 -1
      * @param getInfoVersionedCode getPackageInfoVersioned 的 transaction code，未知传 -1
      * @param checkUidSigsCode    checkUidSignatures 的 transaction code，未知传 -1
+     * @param hasUidCertCode      hasUidSigningCertificate 的 transaction code，未知传 -1
      * @param level               档位
      */
     public static native boolean enable_got_binder(String target, int hasCertCode,
                                                    int checkSigsCode, int getInfoCode,
                                                    int getInfoVersionedCode,
-                                                   int checkUidSigsCode, int level);
+                                                   int checkUidSigsCode,
+                                                   int hasUidCertCode, int level);
     /**
      * 从 IPackageManager$Stub 读取 TRANSACTION_* 静态字段，供 Java 反射失败时兜底。
      */

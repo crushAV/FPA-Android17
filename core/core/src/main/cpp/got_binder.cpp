@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -85,12 +86,35 @@ struct binder_transaction_data_sg {
     binder_size_t buffers_size;
 };
 
+struct binder_transaction_data_secctx {
+    binder_transaction_data transaction_data;
+    binder_uintptr_t secctx;
+};
+
+struct binder_pri_desc {
+    __s32 priority;
+    __u32 desc;
+};
+
+struct binder_pri_ptr_cookie {
+    __s32 priority;
+    binder_uintptr_t ptr;
+    binder_uintptr_t cookie;
+};
+
+struct binder_frozen_state_info {
+    binder_uintptr_t cookie;
+    __u32 is_frozen;
+    __u32 reserved;
+};
+
 // ioctl 命令号依赖上面结构体的 sizeof
 static constexpr unsigned long kBrReply = _IOR('r', 3, binder_transaction_data);
 static constexpr unsigned long kBrDeadReply = _IO('r', 5);
 static constexpr unsigned long kBrTransactionComplete = _IO('r', 6);
 static constexpr unsigned long kBrFailedReply = _IO('r', 17);
 static constexpr unsigned long kBrFrozenReply = _IO('r', 18);
+static constexpr unsigned long kBrTransactionSecCtx = _IOR('r', 2, binder_transaction_data_secctx);
 static constexpr unsigned long kBcTransaction = _IOW('c', 0, binder_transaction_data);
 static constexpr unsigned long kBcTransactionSg = _IOW('c', 17, binder_transaction_data_sg);
 
@@ -110,6 +134,7 @@ enum class PmMethod : __u8 {
 struct PendingTxn {
     __u32 code;
     PmMethod method;
+    bool one_way;
 };
 
 // ---------- 模块映射与 GOT 定位 ----------
@@ -449,14 +474,21 @@ bool patch_got(uintptr_t slot, void *replace, void **origin) {
 std::mutex g_lock;
 bool g_installed = false;
 int (*g_original_ioctl)(int, unsigned long, void *) = nullptr;
-thread_local std::map<binder_uintptr_t, PendingTxn> g_pending;
+
+// Binder 同步调用在同线程内按 LIFO 配对；BC_TRANSACTION 的 cookie 通常是 0，
+// 不能依赖 cookie 区分事务。这里记录该线程所有同步请求（含非 PM 请求），
+// 这样 BR_REPLY 到达时能按栈顶准确对应，不会把 PM 请求提前清掉或错配。
+thread_local std::vector<PendingTxn> g_pending_stack;
+constexpr size_t kMaxPendingStack = 64;
 
 std::string g_target_package;
 int g_has_signing_certificate_code = -1;
+int g_has_uid_signing_certificate_code = -1;
 int g_check_signatures_code = -1;
 int g_get_package_info_code = -1;
 int g_get_package_info_versioned_code = -1;
 int g_check_uid_signatures_code = -1;
+int g_self_uid = -1;
 int g_level = 1;
 JavaVM *g_jvm = nullptr;
 jclass g_pm_sign_bypass_class = nullptr;
@@ -504,39 +536,55 @@ bool range_writable(uintptr_t addr, size_t len) {
 
 // ---------- 事务识别 ----------
 
-// transaction data 开头是 interface descriptor（String16），以此确认是 IPackageManager。
-bool data_has_interface(const binder_transaction_data *txn) {
+// transaction data 开头是 interface descriptor（String16），以此确认是 IPackageManager；
+// 同时输出第一个参数相对 data buffer 的偏移（AIDL descriptor 后的参数区）。
+bool pm_request_arg_offset(const binder_transaction_data *txn, size_t *arg_offset) {
+    if (txn == nullptr || txn->data.ptr.buffer == 0) {
+        return false;
+    }
     uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
-    if (!range_readable(buf, 8)) {
+    size_t size = static_cast<size_t>(txn->data_size);
+    if (size < 12 || !range_readable(buf, size)) {
         return false;
     }
     const auto *data = reinterpret_cast<const uint8_t *>(buf);
-    size_t size = static_cast<size_t>(txn->data_size);
-    if (size < 12) {
-        return false;
-    }
-
-    // String16: int32 字符数（不含结尾），随后 UTF-16 内容 + 结尾 0
+    // String16: int32 字符数（不含结尾），随后 UTF-16 内容 + 2 字节结尾 0，按 4 字节对齐。
     int32_t chars = 0;
     memcpy(&chars, data, sizeof(chars));
-    if (chars <= 0 || static_cast<size_t>(chars) * 2 + 4 > size) {
+    if (chars <= 0) {
         return false;
     }
-    static const char kIface[] = "android.content.pm.IPackageManager";
-    size_t iface_len = sizeof(kIface) - 1;
+    size_t iface_len = sizeof("android.content.pm.IPackageManager") - 1;
     if (static_cast<size_t>(chars) != iface_len) {
         return false;
     }
-    const auto *utf16 = reinterpret_cast<const char16_t *>(data + 4);
-    if (!range_readable(buf + 4, iface_len * 2)) {
+    size_t content_bytes = static_cast<size_t>(chars) * 2;
+    size_t raw_header = 4 + content_bytes + 2;
+    if (raw_header > size) {
         return false;
     }
+    static const char kIface[] = "android.content.pm.IPackageManager";
+    if (!range_readable(buf + 4, content_bytes)) {
+        return false;
+    }
+    const auto *utf16 = reinterpret_cast<const char16_t *>(data + 4);
     for (size_t i = 0; i < iface_len; i++) {
         if (utf16[i] != static_cast<char16_t>(kIface[i])) {
             return false;
         }
     }
+    size_t header = (raw_header + 3) & ~static_cast<size_t>(3);
+    if (header > size) {
+        return false;
+    }
+    if (arg_offset != nullptr) {
+        *arg_offset = header;
+    }
     return true;
+}
+
+bool data_has_interface(const binder_transaction_data *txn) {
+    return pm_request_arg_offset(txn, nullptr);
 }
 
 // request data 里是否含目标包名的 UTF-16 串，用来确认是针对本应用。
@@ -570,43 +618,78 @@ bool data_contains_package(const binder_transaction_data *txn) {
     return false;
 }
 
+// 无包名的 UID 查询（checkUidSignatures / hasUidSigningCertificate）：
+// 第一个 int32 是请求 UID；checkUidSignatures 第二个 int32 是另一个 UID。
+bool data_request_has_self_uid(const binder_transaction_data *txn, bool check_second) {
+    if (g_self_uid < 0 || txn == nullptr) {
+        return false;
+    }
+    size_t off = 0;
+    if (!pm_request_arg_offset(txn, &off)) {
+        return false;
+    }
+    uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
+    size_t size = static_cast<size_t>(txn->data_size);
+    if (off + sizeof(int32_t) > size
+            || !range_readable(buf + off, sizeof(int32_t))) {
+        return false;
+    }
+    int32_t uid = 0;
+    memcpy(&uid, reinterpret_cast<const void *>(buf + off), sizeof(uid));
+    if (uid == g_self_uid) {
+        return true;
+    }
+    if (!check_second || off + sizeof(int32_t) * 2 > size
+            || !range_readable(buf + off + sizeof(int32_t), sizeof(int32_t))) {
+        return false;
+    }
+    memcpy(&uid, reinterpret_cast<const void *>(buf + off + sizeof(int32_t)), sizeof(uid));
+    return uid == g_self_uid;
+}
+
 bool code_matches(int configured, uint32_t code) {
     return configured > 0 && code == static_cast<uint32_t>(configured);
 }
 
 PmMethod classify(const binder_transaction_data *txn) {
-    if (txn->data_size == 0 || txn->data.ptr.buffer == 0) {
+    if (txn == nullptr || txn->data_size == 0 || txn->data.ptr.buffer == 0) {
         return PmMethod::None;
     }
     uint32_t code = txn->code;
-    if (g_has_signing_certificate_code <= 0 && g_check_signatures_code <= 0
-            && g_get_package_info_code <= 0
-            && g_get_package_info_versioned_code <= 0
-            && g_check_uid_signatures_code <= 0) {
-        return PmMethod::None;
-    }
+    // 先做纯数值 code 过滤，避免给所有普通 binder 事务增加 /proc/self/maps 扫描开销。
     bool is_pm_code = code_matches(g_has_signing_certificate_code, code)
+                      || code_matches(g_has_uid_signing_certificate_code, code)
                       || code_matches(g_check_signatures_code, code)
-                      || code_matches(g_check_uid_signatures_code, code)
                       || code_matches(g_get_package_info_code, code)
-                      || code_matches(g_get_package_info_versioned_code, code);
+                      || code_matches(g_get_package_info_versioned_code, code)
+                      || code_matches(g_check_uid_signatures_code, code);
     if (!is_pm_code) {
         return PmMethod::None;
     }
     if (!data_has_interface(txn)) {
         return PmMethod::None;
     }
-    if (!data_contains_package(txn)) {
-        return PmMethod::None;
-    }
+    // 带包名的查询：request 中直接包含目标包名（String 或 VersionedPackage）。
     if (code_matches(g_has_signing_certificate_code, code)) {
-        return PmMethod::HasSigningCertificate;
+        return data_contains_package(txn) ? PmMethod::HasSigningCertificate : PmMethod::None;
     }
-    if (code_matches(g_check_signatures_code, code)
-            || code_matches(g_check_uid_signatures_code, code)) {
-        return PmMethod::CheckSignatures;
+    if (code_matches(g_check_signatures_code, code)) {
+        return data_contains_package(txn) ? PmMethod::CheckSignatures : PmMethod::None;
     }
-    return PmMethod::GetPackageInfo;
+    if (code_matches(g_get_package_info_code, code)
+            || code_matches(g_get_package_info_versioned_code, code)) {
+        return data_contains_package(txn) ? PmMethod::GetPackageInfo : PmMethod::None;
+    }
+    // 无包名的 UID 查询：解析 AIDL 参数区里的 uid，只拦截涉及本进程 UID 的请求。
+    if (code_matches(g_has_uid_signing_certificate_code, code)) {
+        return data_request_has_self_uid(txn, false)
+               ? PmMethod::HasSigningCertificate : PmMethod::None;
+    }
+    if (code_matches(g_check_uid_signatures_code, code)) {
+        return data_request_has_self_uid(txn, true)
+               ? PmMethod::CheckSignatures : PmMethod::None;
+    }
+    return PmMethod::None;
 }
 
 // ---------- 命令扫描 ----------
@@ -656,6 +739,8 @@ size_t write_cmd_len(uint32_t cmd) {
             return sizeof(binder_transaction_data);          // BC_REPLY
         case _IOW('c', 18, binder_transaction_data_sg):
             return sizeof(binder_transaction_data_sg);       // BC_REPLY_SG
+        case _IOW('c', 2, __s32):
+            return sizeof(__s32);                            // BC_ACQUIRE_RESULT
         case _IOW('c', 3, binder_uintptr_t):
             return sizeof(binder_uintptr_t);                 // BC_FREE_BUFFER
         case _IOW('c', 4, __u32):
@@ -666,13 +751,22 @@ size_t write_cmd_len(uint32_t cmd) {
         case _IOW('c', 8, binder_ptr_cookie):
         case _IOW('c', 9, binder_ptr_cookie):
             return sizeof(binder_ptr_cookie);
-        case _IOW('c', 10, __u32):
-            return sizeof(__u32);                            // BC_ATTEMPT_ACQUIRE 约等于
+        case _IOW('c', 10, binder_pri_desc):
+            return sizeof(binder_pri_desc);                  // BC_ATTEMPT_ACQUIRE
+        case _IO('c', 11):
+        case _IO('c', 12):
+        case _IO('c', 13):
+            return 0;                                        // REGISTER/ENTER/EXIT_LOOPER
         case _IOW('c', 14, binder_handle_cookie):
         case _IOW('c', 15, binder_handle_cookie):
             return sizeof(binder_handle_cookie);
         case _IOW('c', 16, binder_uintptr_t):
             return sizeof(binder_uintptr_t);                 // BC_DEAD_BINDER_DONE
+        case _IOW('c', 19, binder_handle_cookie):
+        case _IOW('c', 20, binder_handle_cookie):
+            return sizeof(binder_handle_cookie);
+        case _IOW('c', 21, binder_uintptr_t):
+            return sizeof(binder_uintptr_t);                 // BC_FREEZE_NOTIFICATION_DONE
         default:
             return SIZE_MAX;
     }
@@ -705,21 +799,24 @@ bool scan_write_commands(binder_write_read *bwr) {
         if (cmd == kBcTransaction || cmd == kBcTransactionSg) {
             uintptr_t txn_at = base + off + sizeof(uint32_t);
             const auto *txn = reinterpret_cast<const binder_transaction_data *>(txn_at);
-            // SG 变体的 transaction_data 就在结构体开头，两者偏移一致
-            if ((txn->flags & kTfOneWay) == 0) {
-                // 单向调用没有 reply，绝不能入表，否则永久残留。
-                PmMethod method = classify(txn);
-                if (method != PmMethod::None) {
-                    g_pending[txn->cookie] = {txn->code, method};
-                    uint32_t log_index = g_match_log_count.fetch_add(1);
-                    if (log_index < 8) {
-                        char detail[192];
-                        snprintf(detail, sizeof(detail),
-                                 "code=%u method=%d cookie=%" PRIu64,
-                                 txn->code, static_cast<int>(method),
-                                 static_cast<uint64_t>(txn->cookie));
-                        fpa_diag_log("gotbinder", "got_binder_match", "ok", detail);
-                    }
+            // SG 变体的 transaction_data 就在结构体开头，两者偏移一致。
+            bool one_way = (txn->flags & kTfOneWay) != 0;
+            // 单向调用没有 BR_REPLY，但同样入栈并在 BR_TRANSACTION_COMPLETE 时弹出，
+            // 这样后续 BR_REPLY 始终能和栈顶同步请求准确对应。
+            PmMethod method = one_way ? PmMethod::None : classify(txn);
+            if (g_pending_stack.size() >= kMaxPendingStack) {
+                g_pending_stack.erase(g_pending_stack.begin());
+            }
+            g_pending_stack.push_back({txn->code, method, one_way});
+            if (method != PmMethod::None) {
+                uint32_t log_index = g_match_log_count.fetch_add(1);
+                if (log_index < 8) {
+                    char detail[192];
+                    snprintf(detail, sizeof(detail),
+                             "code=%u method=%d cookie=%" PRIu64,
+                             txn->code, static_cast<int>(method),
+                             static_cast<uint64_t>(txn->cookie));
+                    fpa_diag_log("gotbinder", "got_binder_match", "ok", detail);
                 }
             }
         }
@@ -782,6 +879,9 @@ bool patch_package_info_reply_inplace(binder_transaction_data *txn) {
 
     jbyteArray input = env->NewByteArray(static_cast<jsize>(size));
     if (input == nullptr) {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
         if (need_detach) {
             g_jvm->DetachCurrentThread();
         }
@@ -833,27 +933,37 @@ size_t read_cmd_len(uint32_t cmd) {
     switch (cmd) {
         case kBrReply:
             return sizeof(binder_transaction_data);
-        case kBrDeadReply:
-        case kBrTransactionComplete:
-        case kBrFailedReply:
-        case kBrFrozenReply:
+        case _IO('r', 1):                                // BR_OK
+        case kBrDeadReply:                               // BR_DEAD_REPLY
+        case kBrTransactionComplete:                     // BR_TRANSACTION_COMPLETE
+        case _IO('r', 12):                               // BR_NOOP
+        case _IO('r', 13):                               // BR_SPAWN_LOOPER
+        case _IO('r', 14):                               // BR_FINISHED
+        case kBrFailedReply:                             // BR_FAILED_REPLY
+        case kBrFrozenReply:                             // BR_FROZEN_REPLY
+        case _IO('r', 19):                               // BR_ONEWAY_SPAM_SUSPECT
+        case _IO('r', 20):                               // BR_TRANSACTION_PENDING_FROZEN
             return 0;
         case _IOR('r', 0, __s32):
         case _IOR('r', 4, __s32):
-            return sizeof(__s32);                    // BR_ERROR / BR_ACQUIRE_RESULT
-        case _IOR('r', 1, int):
-            return 0;                                // BR_OK
+            return sizeof(__s32);                        // BR_ERROR / BR_ACQUIRE_RESULT
+        case kBrTransactionSecCtx:
+            return sizeof(binder_transaction_data_secctx);
         case _IOR('r', 2, binder_transaction_data):
-            // 同时覆盖 BR_TRANSACTION 与 BR_TRANSACTION_SEC_CTX（二者同号）
-            return sizeof(binder_transaction_data);
+            return sizeof(binder_transaction_data);      // BR_TRANSACTION
         case _IOR('r', 7, binder_ptr_cookie):
         case _IOR('r', 8, binder_ptr_cookie):
         case _IOR('r', 9, binder_ptr_cookie):
         case _IOR('r', 10, binder_ptr_cookie):
             return sizeof(binder_ptr_cookie);
+        case _IOR('r', 11, binder_pri_ptr_cookie):
+            return sizeof(binder_pri_ptr_cookie);        // BR_ATTEMPT_ACQUIRE
         case _IOR('r', 15, binder_uintptr_t):
         case _IOR('r', 16, binder_uintptr_t):
+        case _IOR('r', 22, binder_uintptr_t):
             return sizeof(binder_uintptr_t);
+        case _IOR('r', 21, binder_frozen_state_info):
+            return sizeof(binder_frozen_state_info);     // BR_FROZEN_BINDER
         default:
             return SIZE_MAX;
     }
@@ -882,11 +992,18 @@ void scan_read_commands(binder_write_read *bwr) {
             return;
         }
 
-        if (cmd == kBrDeadReply || cmd == kBrTransactionComplete
-                || cmd == kBrFailedReply || cmd == kBrFrozenReply) {
-            // 无参数终止信号：清理最早的一条未完成事务
-            if (!g_pending.empty()) {
-                g_pending.erase(g_pending.begin());
+        if (cmd == kBrTransactionComplete) {
+            // 单向事务在这里结束；同步事务的 COMPLETE 之后还会有 BR_REPLY，不能出栈。
+            if (!g_pending_stack.empty() && g_pending_stack.back().one_way) {
+                g_pending_stack.pop_back();
+            }
+            off += sizeof(uint32_t);
+            continue;
+        }
+        if (cmd == kBrDeadReply || cmd == kBrFailedReply || cmd == kBrFrozenReply) {
+            // 真正失败/死亡/冻结的 reply 才会终止栈顶事务。
+            if (!g_pending_stack.empty()) {
+                g_pending_stack.pop_back();
             }
             off += sizeof(uint32_t);
             continue;
@@ -896,10 +1013,15 @@ void scan_read_commands(binder_write_read *bwr) {
             uintptr_t txn_at = base + off + sizeof(uint32_t);
             auto *txn = reinterpret_cast<binder_transaction_data *>(txn_at);
 
-            auto it = g_pending.find(txn->cookie);
-            if (it != g_pending.end()) {
-                PmMethod method = it->second.method;
-                g_pending.erase(it);
+            PendingTxn pending{0, PmMethod::None, false};
+            bool has_pending = false;
+            if (!g_pending_stack.empty()) {
+                pending = g_pending_stack.back();
+                g_pending_stack.pop_back();
+                has_pending = true;
+            }
+            if (has_pending && pending.method != PmMethod::None) {
+                PmMethod method = pending.method;
                 bool patched = false;
                 const char *method_name = "unknown";
                 if (method == PmMethod::HasSigningCertificate && g_level >= 1) {
@@ -952,11 +1074,16 @@ int ioctl_proxy(int fd, unsigned long request, void *args) {
     }
 
     auto *bwr = static_cast<binder_write_read *>(args);
+    size_t pending_before = g_pending_stack.size();
     scan_write_commands(bwr);
     int ret = g_original_ioctl(fd, request, args);
-    if (ret >= 0) {
-        scan_read_commands(bwr);
+    if (ret < 0) {
+        if (g_pending_stack.size() > pending_before) {
+            g_pending_stack.resize(pending_before);
+        }
+        return ret;
     }
+    scan_read_commands(bwr);
     return ret;
 }
 
@@ -1022,14 +1149,16 @@ static void load_java_helpers(JNIEnv *env) {
 
 bool install(JNIEnv *env, const std::string &target_package, int has_cert_code,
              int check_sigs_code, int get_info_code, int get_info_versioned_code,
-             int check_uid_signatures_code, int level) {
+             int check_uid_signatures_code, int has_uid_cert_code, int level) {
     std::lock_guard<std::mutex> guard(g_lock);
     g_target_package = target_package;
     g_has_signing_certificate_code = has_cert_code;
+    g_has_uid_signing_certificate_code = has_uid_cert_code;
     g_check_signatures_code = check_sigs_code;
     g_get_package_info_code = get_info_code;
     g_get_package_info_versioned_code = get_info_versioned_code;
     g_check_uid_signatures_code = check_uid_signatures_code;
+    g_self_uid = static_cast<int>(getuid());
     g_level = level;
     load_java_helpers(env);
 
@@ -1060,10 +1189,10 @@ bool install(JNIEnv *env, const std::string &target_package, int has_cert_code,
                    reinterpret_cast<void *>(slot), g_target_package.c_str(), g_level);
     char install_detail[224];
     snprintf(install_detail, sizeof(install_detail),
-             "shadow_verify_ok ioctl_got_patched=true hasCert=%d checkSigs=%d getInfo=%d "
-             "getInfoVersioned=%d checkUidSigs=%d level=%d",
-             has_cert_code, check_sigs_code, get_info_code,
-             get_info_versioned_code, check_uid_signatures_code, level);
+             "shadow_verify_ok ioctl_got_patched=true hasCert=%d hasUidCert=%d "
+             "checkSigs=%d getInfo=%d getInfoVersioned=%d checkUidSigs=%d uid=%d level=%d",
+             has_cert_code, has_uid_cert_code, check_sigs_code, get_info_code,
+             get_info_versioned_code, check_uid_signatures_code, g_self_uid, level);
     fpa_diag_log("gotbinder", "hook_install", "ok", install_detail);
     return true;
 }
@@ -1088,7 +1217,7 @@ extern "C" __attribute__((used, visibility("default"))) jboolean
 fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
                       jint check_sigs_code, jint get_info_code,
                       jint get_info_versioned_code, jint check_uid_signatures_code,
-                      jint level) {
+                      jint has_uid_cert_code, jint level) {
     if (target == nullptr) {
         return JNI_FALSE;
     }
@@ -1101,6 +1230,10 @@ fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
     if (has_cert_code <= 0) {
         has_cert_code = got_binder::resolve_pm_transaction_code_jni(
                 env, "TRANSACTION_hasSigningCertificate");
+    }
+    if (has_uid_cert_code <= 0) {
+        has_uid_cert_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_hasUidSigningCertificate");
     }
     if (check_sigs_code <= 0) {
         check_sigs_code = got_binder::resolve_pm_transaction_code_jni(
@@ -1120,6 +1253,7 @@ fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
     }
     bool ok = got_binder::install(env, package, has_cert_code, check_sigs_code,
                                   get_info_code, get_info_versioned_code,
-                                  check_uid_signatures_code, level);
+                                  check_uid_signatures_code, has_uid_cert_code,
+                                  level);
     return ok ? JNI_TRUE : JNI_FALSE;
 }

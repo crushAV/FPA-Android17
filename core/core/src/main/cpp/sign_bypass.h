@@ -18,7 +18,8 @@ jboolean do_io_redirect_binder_engine(JNIEnv *env, jclass clazz, jstring source_
 jboolean fpa_got_binder_enable(JNIEnv *env, jclass clazz, jstring target,
                                jint has_cert_code, jint check_sigs_code,
                                jint get_info_code, jint get_info_versioned_code,
-                               jint check_uid_signatures_code, jint level);
+                               jint check_uid_signatures_code, jint has_uid_cert_code,
+                               jint level);
 jint fpa_read_pm_transaction_code(JNIEnv *env, jclass clazz, jstring field_name);
 
 #ifdef __cplusplus

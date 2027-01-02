@@ -11,6 +11,7 @@ import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.lsposed.hidden.HiddenApiBypass;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -46,6 +47,7 @@ public class PMSignBypass {
             new java.util.concurrent.atomic.AtomicBoolean();
     /** checkSignatures 首次命中日志标记。 */
     private static volatile boolean checkSignaturesHitLogged;
+    private static volatile boolean hasSigningCertificateHitLogged;
     /** 外包包体签名读取缓存，避免 getPackageInfo 高频路径反复解压别的 APK。 */
     private static final ConcurrentHashMap<String, Signature[]> foreignSignCache = new ConcurrentHashMap<>();
     /**
@@ -433,6 +435,15 @@ public class PMSignBypass {
                     @Override
                     public void onHook(FPAHook.FPAParam param) throws Throwable {
                         if (isExpectedSigningCertificateQuery(param.args)) {
+                            if (!hasSigningCertificateHitLogged) {
+                                hasSigningCertificateHitLogged = true;
+                                Object[] args = param.args;
+                                String detail = args != null && args.length >= 3
+                                        ? "owner=" + args[0] + " type=" + args[2]
+                                        : "args=unknown";
+                                FPAHook.log0("FPASignBypass", "hasSigningCertificate hit -> true: " + detail);
+                                DiagnosticEvents.record("bypass", "has_signing_certificate_hit", "ok", detail);
+                            }
                             param.setResult(true);
                             return;
                         }
@@ -440,8 +451,12 @@ public class PMSignBypass {
                     }
                 });
                 FPAHook.log0("FPASignBypass", "hook hasSigningCertificate ok: " + method);
+                DiagnosticEvents.record("bypass", "hook_has_signing_certificate", "ok",
+                        "method=" + method);
             } catch (Throwable e) {
                 FPAHook.log0("FPASignBypass", "hook hasSigningCertificate fail: " + method + " " + Log.getStackTraceString(e));
+                DiagnosticEvents.record("bypass", "hook_has_signing_certificate", "failed",
+                        "method=" + method + " error=" + e.getClass().getSimpleName());
             }
         }
     }
@@ -468,10 +483,15 @@ public class PMSignBypass {
         if (!(args[1] instanceof byte[]) || !(args[2] instanceof Integer)) {
             return false;
         }
-        if ((Integer) args[2] != PackageManager.CERT_INPUT_SHA256) {
-            return false;
+        int inputType = (Integer) args[2];
+        byte[] expected = (byte[]) args[1];
+        if (inputType == PackageManager.CERT_INPUT_SHA256) {
+            return hasSignatureSha256(expected);
         }
-        return hasSignatureSha256((byte[]) args[1]);
+        if (inputType == PackageManager.CERT_INPUT_RAW_X509) {
+            return hasSignatureRawX509(expected);
+        }
+        return false;
     }
 
     /**
@@ -480,6 +500,14 @@ public class PMSignBypass {
     private static boolean hasSignatureSha256(byte[] expectedSha256) {
         SignatureSnapshot snapshot = snapshot();
         return snapshot != null && snapshot.hasSha256(expectedSha256);
+    }
+
+    /**
+     * 判断是否存在对应原始 X.509 证书 DER。
+     */
+    private static boolean hasSignatureRawX509(byte[] expectedDer) {
+        SignatureSnapshot snapshot = snapshot();
+        return snapshot != null && snapshot.matchesDer(expectedDer);
     }
 
     /**
@@ -548,7 +576,20 @@ public class PMSignBypass {
             try {
                 field = type.getDeclaredField(fieldName);
             } catch (NoSuchFieldException ignored) {
-                type = type.getSuperclass();
+                // Android 17 对非 SDK 字段可能直接隐藏 getDeclaredField；
+                // 退回 HiddenApiBypass 遍历 ART 字段表。
+                try {
+                    for (Field candidate : HiddenApiBypass.getInstanceFields(type)) {
+                        if (fieldName.equals(candidate.getName())) {
+                            field = candidate;
+                            break;
+                        }
+                    }
+                } catch (Throwable ignoredHidden) {
+                }
+                if (field == null) {
+                    type = type.getSuperclass();
+                }
             }
         }
         if (field == null) {
@@ -601,6 +642,10 @@ public class PMSignBypass {
                             if (thiz instanceof MessageDigest md && arg instanceof byte[] input) {
                                 byte[] replacement = snapshot.matchingDigestForDer(input, md.getAlgorithm());
                                 if (replacement != null) {
+                                    try {
+                                        md.reset();
+                                    } catch (Throwable ignored) {
+                                    }
                                     param.setResult(replacement);
                                     return;
                                 }
@@ -638,6 +683,10 @@ public class PMSignBypass {
                                         throw new java.security.DigestException("digest buffer too small");
                                     }
                                     System.arraycopy(replacement, 0, input, offset, replacement.length);
+                                    try {
+                                        md.reset();
+                                    } catch (Throwable ignored) {
+                                    }
                                     param.setResult(replacement.length);
                                     return;
                                 }

@@ -24,15 +24,17 @@ final class PackageTransactionCodes {
     final int getPackageInfo;
     final int getPackageInfoVersioned;
     final int hasSigningCertificate;
+    final int hasUidSigningCertificate;
     final int checkSignatures;
     final int checkUidSignatures;
 
     private PackageTransactionCodes(int getPackageInfo, int getPackageInfoVersioned,
-                                    int hasSigningCertificate, int checkSignatures,
-                                    int checkUidSignatures) {
+                                    int hasSigningCertificate, int hasUidSigningCertificate,
+                                    int checkSignatures, int checkUidSignatures) {
         this.getPackageInfo = getPackageInfo;
         this.getPackageInfoVersioned = getPackageInfoVersioned;
         this.hasSigningCertificate = hasSigningCertificate;
+        this.hasUidSigningCertificate = hasUidSigningCertificate;
         this.checkSignatures = checkSignatures;
         this.checkUidSignatures = checkUidSignatures;
     }
@@ -42,6 +44,7 @@ final class PackageTransactionCodes {
                 read("TRANSACTION_getPackageInfo"),
                 read("TRANSACTION_getPackageInfoVersioned"),
                 read("TRANSACTION_hasSigningCertificate"),
+                read("TRANSACTION_hasUidSigningCertificate"),
                 read("TRANSACTION_checkSignatures"),
                 read("TRANSACTION_checkUidSignatures"));
     }
@@ -50,6 +53,7 @@ final class PackageTransactionCodes {
         return getPackageInfo > 0
                 && getPackageInfoVersioned > 0
                 && hasSigningCertificate > 0
+                && hasUidSigningCertificate > 0
                 && checkSignatures > 0
                 && checkUidSignatures > 0;
     }
@@ -58,6 +62,7 @@ final class PackageTransactionCodes {
         return "getInfo=" + getPackageInfo
                 + " getInfoVersioned=" + getPackageInfoVersioned
                 + " hasCert=" + hasSigningCertificate
+                + " hasUidCert=" + hasUidSigningCertificate
                 + " checkSigs=" + checkSignatures
                 + " checkUidSigs=" + checkUidSignatures;
     }

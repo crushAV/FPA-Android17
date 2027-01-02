@@ -153,8 +153,10 @@ static jmethodID mix_patch_package_info_reply_method = nullptr;
 static int mix_pm_code_get_package_info = -1;
 static int mix_pm_code_get_package_info_versioned = -1;
 static int mix_pm_code_has_signing_certificate = -1;
+static int mix_pm_code_has_uid_signing_certificate = -1;
 static int mix_pm_code_check_signatures = -1;
 static int mix_pm_code_check_uid_signatures = -1;
+static int mix_self_uid = -1;
 static uint32_t mix_binder_candidate_log_count = 0;
 static uint32_t mix_binder_package_skip_log_count = 0;
 static std::string mix_binder_target_package;
@@ -308,6 +310,7 @@ static bool mix_is_observed_pm_code(__u32 txn_code) {
     return mix_is_loaded_pm_code(mix_pm_code_get_package_info, txn_code)
            || mix_is_loaded_pm_code(mix_pm_code_get_package_info_versioned, txn_code)
            || mix_is_loaded_pm_code(mix_pm_code_has_signing_certificate, txn_code)
+           || mix_is_loaded_pm_code(mix_pm_code_has_uid_signing_certificate, txn_code)
            || mix_is_loaded_pm_code(mix_pm_code_check_signatures, txn_code)
            || mix_is_loaded_pm_code(mix_pm_code_check_uid_signatures, txn_code);
 }
@@ -776,6 +779,33 @@ static std::string mix_binder_extract_interface(const mix_binder_transaction_dat
     return {};
 }
 
+static bool mix_binder_request_has_self_uid(const uint8_t *data, size_t size, bool check_second) {
+    if (mix_self_uid < 0 || data == nullptr) {
+        return false;
+    }
+    size_t token_offset = 0;
+    int32_t token_len = 0;
+    if (!mix_binder_find_utf16_string(data, size, "android.content.pm.IPackageManager",
+                                      &token_offset, &token_len)) {
+        return false;
+    }
+    size_t cursor = mix_binder_after_utf16_string(token_offset, token_len);
+    int32_t uid = 0;
+    if (!mix_binder_read_i32_unaligned(data, size, cursor, &uid)) {
+        return false;
+    }
+    if (uid == mix_self_uid) {
+        return true;
+    }
+    if (!check_second) {
+        return false;
+    }
+    if (!mix_binder_read_i32_unaligned(data, size, cursor + sizeof(int32_t), &uid)) {
+        return false;
+    }
+    return uid == mix_self_uid;
+}
+
 static MixPmMethod mix_classify_pm_transaction(const mix_binder_transaction_data *txn) {
     if (txn == nullptr || txn->data.ptr.buffer == 0 || txn->data_size == 0) {
         return MixPmMethod::None;
@@ -818,12 +848,19 @@ static MixPmMethod mix_classify_pm_transaction(const mix_binder_transaction_data
         }
         return MixPmMethod::HasSigningCertificate;
     }
-    if (mix_is_loaded_pm_code(mix_pm_code_check_signatures, txn->code)
-        || mix_is_loaded_pm_code(mix_pm_code_check_uid_signatures, txn->code)) {
+    if (mix_is_loaded_pm_code(mix_pm_code_has_uid_signing_certificate, txn->code)) {
+        return mix_binder_request_has_self_uid(data, size, false)
+               ? MixPmMethod::HasSigningCertificate : MixPmMethod::None;
+    }
+    if (mix_is_loaded_pm_code(mix_pm_code_check_signatures, txn->code)) {
         if (!mix_binder_contains_utf16_string(data, size, mix_binder_target_package)) {
             return MixPmMethod::None;
         }
         return MixPmMethod::CheckSignatures;
+    }
+    if (mix_is_loaded_pm_code(mix_pm_code_check_uid_signatures, txn->code)) {
+        return mix_binder_request_has_self_uid(data, size, true)
+               ? MixPmMethod::CheckSignatures : MixPmMethod::None;
     }
     if (mix_is_loaded_pm_code(mix_pm_code_get_package_info, txn->code)
         || mix_is_loaded_pm_code(mix_pm_code_get_package_info_versioned, txn->code)) {
@@ -1413,6 +1450,8 @@ static void mix_load_pm_transaction_codes(JNIEnv *env) {
             env, stub_class, "TRANSACTION_getPackageInfoVersioned");
     mix_pm_code_has_signing_certificate = mix_get_pm_stub_transaction_code(
             env, stub_class, "TRANSACTION_hasSigningCertificate");
+    mix_pm_code_has_uid_signing_certificate = mix_get_pm_stub_transaction_code(
+            env, stub_class, "TRANSACTION_hasUidSigningCertificate");
     mix_pm_code_check_signatures = mix_get_pm_stub_transaction_code(
             env, stub_class, "TRANSACTION_checkSignatures");
     mix_pm_code_check_uid_signatures = mix_get_pm_stub_transaction_code(
@@ -1420,10 +1459,11 @@ static void mix_load_pm_transaction_codes(JNIEnv *env) {
 
     env->DeleteLocalRef(stub_class);
     MIX_BINDER_LOG(ANDROID_LOG_INFO,
-                   "mix binder pm codes get=%d getVersioned=%d hasCert=%d check=%d checkUid=%d",
+                   "mix binder pm codes get=%d getVersioned=%d hasCert=%d hasUidCert=%d check=%d checkUid=%d",
                    mix_pm_code_get_package_info,
                    mix_pm_code_get_package_info_versioned,
                    mix_pm_code_has_signing_certificate,
+                   mix_pm_code_has_uid_signing_certificate,
                    mix_pm_code_check_signatures,
                    mix_pm_code_check_uid_signatures);
 }
@@ -1503,6 +1543,7 @@ void mix_binder_pm_redirect_register(JNIEnv *env) {
         return;
     }
 
+    mix_self_uid = static_cast<int>(getuid());
     mix_load_pm_transaction_codes(env);
     mix_load_target_package(env);
     mix_load_java_helpers(env);

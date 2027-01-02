@@ -53,7 +53,8 @@ class StrongSignBypass extends BaseNativeSignBypass {
             boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
                     codes.hasSigningCertificate, codes.checkSignatures,
                     codes.getPackageInfo, codes.getPackageInfoVersioned,
-                    codes.checkUidSignatures, AppEnv.BYPASS_SIGN_STRONG);
+                    codes.checkUidSignatures, codes.hasUidSigningCertificate,
+                    AppEnv.BYPASS_SIGN_STRONG);
             String hookStatus = binderOk && codes.allResolved() ? "ok"
                     : (binderOk ? "degraded" : "failed");
             DiagnosticEvents.record("bypass", "got_binder_hook", hookStatus,

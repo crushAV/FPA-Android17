@@ -57,7 +57,8 @@ class GotBinderSignBypass extends BaseNativeSignBypass {
             boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
                     codes.hasSigningCertificate, codes.checkSignatures,
                     codes.getPackageInfo, codes.getPackageInfoVersioned,
-                    codes.checkUidSignatures, level);
+                    codes.checkUidSignatures, codes.hasUidSigningCertificate,
+                    level);
             String hookStatus = binderOk && codes.allResolved() ? "ok"
                     : (binderOk ? "degraded" : "failed");
             DiagnosticEvents.record("bypass", "got_binder_hook", hookStatus,
