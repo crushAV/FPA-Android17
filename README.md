@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.2.1**（versionCode 78）：6.2.0 现场日志确认跳过 `BRK` 后约 1.6 秒出现无 syscall 记录的 `SIGABRT (status=6)`。本版新增 `AbortDiag` 记录 `SIGABRT` 的 `si_code/sender/PC/LR` 并吞掉前 5 次，同时拦截 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 等替代自杀 syscall，隐藏 `SIGABRT` handler，按基线恢复 `NoNewPrivs/TracerPid`，`TraceDiag` 增加线程 tid 并扩到 160 条。
+当前版本 **6.2.2**（versionCode 79）：6.2.1 日志确认 `kill` 被伪成功后壳继续执行 `BRK`，随后调用 libc `abort()`，由于 `rt_tgsigqueueinfo` 也被伪成功，`abort()` 走到 `_exit(127)`。本版用 Dobby 接管 libc `abort` 入口使其直接返回并记录调用方 `AbortHookDiag`，同时保留 `AbortDiag` 与信号投递拦截。本版新增 `AbortDiag` 记录 `SIGABRT` 的 `si_code/sender/PC/LR` 并吞掉前 5 次，同时拦截 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 等替代自杀 syscall，隐藏 `SIGABRT` handler，按基线恢复 `NoNewPrivs/TracerPid`，`TraceDiag` 增加线程 tid 并扩到 160 条。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.2.2] - 2027-01-03
+
+6.2.1 现场日志定位到完整终止链：`SignalDiag kill(9)` → `TrapDiag BRK(pc+4)` → `SignalDiag rt_tgsigqueueinfo(SIGABRT)` → `rt_sigaction(SIGABRT)` → 第二次 `rt_tgsigqueueinfo` → `ExitDiag reason=EXIT_SELF status=127`。即壳在 `BRK` 之后调用 libc `abort()`，而 6.2.1 拦截 `rt_tgsigqueueinfo` 并伪成功后，libc `abort()` 按实现走到 `_exit(127)`；同时 `SeccompDiag` 显示 `tsync=0`（`NEW_LISTENER|TSYNC` 内核返回 EINVAL，过滤器仅安装到调用线程）。
+
+### 修复与诊断
+
+- **拦截 libc `abort`**：在 pre-shell 安装阶段通过 Dobby 接管 `abort` 入口，记录调用方地址 `AbortHookDiag` 后直接返回，阻止进入 `raise→_exit(127)` 终止链
+- 保留 `AbortDiag`（SIGABRT 处理器）与 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 拦截作为兜底
+- 新增 `AbortHookDiag install` 日志便于确认 hook 是否安装成功
+
+### 版本
+
+- 版本号更新为 6.2.2（versionCode 79）
+
 ## [6.2.1] - 2027-01-03
 
 根据 6.2.0 现场日志：`BRK` 已成功跳过（`next=pc+4`），进程约 1.6 秒后收到 `SIGABRT (status=6)` 且无 `SignalDiag`，说明存在未覆盖的信号投递路径或外部/定时器触发。

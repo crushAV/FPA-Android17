@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/filter.h>
@@ -27,6 +28,8 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include <vector>
+
+#include "dobby.h"
 
 static const char *mix_source;
 static const char *mix_target;
@@ -440,6 +443,50 @@ static void mix_sigabrt_handler(int sig, siginfo_t *info, void *ucontext) {
     }
 }
 
+// 6.2.1 日志显示 shell 在 BRK 之后调用 libc abort()：abort 内部依次执行
+// rt_tgsigqueueinfo(self, SIGABRT) -> rt_sigaction(SIGABRT) -> rt_tgsigqueueinfo -> _exit(127)。
+// 由于信号被 seccomp 伪成功，abort 最终走到退出码 127。这里用 Dobby 直接接管 abort 入口，
+// 让它记录调用方后直接返回，避免进入 libc 的退出链。
+__attribute__((visibility("hidden")))
+static void mix_abort_hook() {
+    static volatile sig_atomic_t abort_hook_logs = 0;
+    int count = static_cast<int>(abort_hook_logs) + 1;
+    abort_hook_logs = abort_hook_logs + 1;
+    if (count <= 12) {
+        void *caller = __builtin_return_address(0);
+        char line[192] = {};
+        int len = snprintf(line, sizeof(line),
+                           "[signal-native] AbortHookDiag -> caller=0x%lx pid=%d tid=%d count=%d\n",
+                           reinterpret_cast<unsigned long>(caller),
+                           static_cast<int>(getpid()),
+                           static_cast<int>(syscall(SYS_gettid)),
+                           count);
+        if (len > 0) {
+            size_t out_len = len < static_cast<int>(sizeof(line))
+                             ? static_cast<size_t>(len) : sizeof(line) - 1;
+            mix_raw_append_log(line, out_len);
+        }
+    }
+}
+
+__attribute__((visibility("hidden")))
+static void mix_install_abort_hook() {
+    void *abort_addr = dlsym(RTLD_DEFAULT, "abort");
+    char line[192] = {};
+    if (abort_addr == nullptr) {
+        snprintf(line, sizeof(line), "[signal-native] AbortHookDiag -> install missing\n");
+    } else {
+        dobby_dummy_func_t backup = nullptr;
+        int rc = DobbyHook(abort_addr,
+                           reinterpret_cast<dobby_dummy_func_t>(mix_abort_hook),
+                           &backup);
+        snprintf(line, sizeof(line),
+                 "[signal-native] AbortHookDiag -> install rc=%d addr=0x%lx backup=%p\n",
+                 rc, reinterpret_cast<unsigned long>(abort_addr), backup);
+    }
+    mix_raw_append_log(line, strlen(line));
+}
+
 __attribute__((visibility("hidden")))
 static void mix_install_sigtrap_handler() {
     struct sigaction sa = {};
@@ -453,6 +500,8 @@ static void mix_install_sigtrap_handler() {
     abort_sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&abort_sa.sa_mask);
     sigaction(SIGABRT, &abort_sa, nullptr);
+
+    mix_install_abort_hook();
 }
 
 
