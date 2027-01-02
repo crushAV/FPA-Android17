@@ -62,6 +62,9 @@ static std::map<std::string, bool> mix_apk_fds;
 #ifndef __NR_preadv
 #define __NR_preadv 69
 #endif
+#ifndef __NR_preadv2
+#define __NR_preadv2 286
+#endif
 #ifndef __NR_close
 #define __NR_close 57
 #endif
@@ -209,6 +212,8 @@ void mix_io_redirect_register(){
     add_nr(static_cast<uint32_t>(__NR_pread64), MIX_FILTER_ARGS4);
     add_nr(static_cast<uint32_t>(__NR_readv), MIX_FILTER_ARGS4);
     add_nr(static_cast<uint32_t>(__NR_preadv), MIX_FILTER_ARGS4);
+    // preadv2 有 5 个参数，内部调用把 SECMAGIC 放在第 6 个寄存器位 args[5]。
+    add_nr(static_cast<uint32_t>(__NR_preadv2), MIX_FILTER_ARGS5);
     add_nr(static_cast<uint32_t>(__NR_statx), MIX_FILTER_ARGS5);
     add_nr(static_cast<uint32_t>(__NR_fstat), MIX_FILTER_ARGS2);
     add_nr(static_cast<uint32_t>(__NR_fchmod), MIX_FILTER_ARGS2);
@@ -474,21 +479,35 @@ static ssize_t mix_process_write(pid_t pid, void *remote, const void *local, siz
 
 __attribute__((visibility("hidden")))
 static bool mix_read_remote_path(struct seccomp_notif *req, char path[PATH_MAX]) {
-    auto remote_path = reinterpret_cast<const void *>(req->data.args[1]);
-    if (remote_path == nullptr) {
+    uintptr_t remote_addr = static_cast<uintptr_t>(req->data.args[1]);
+    if (remote_addr == 0) {
         return false;
     }
-
-    ssize_t size = mix_process_read(static_cast<pid_t>(req->pid), path, remote_path, PATH_MAX - 1);
-    if (size <= 0) {
-        return false;
+    long page_size = sysconf(_SC_PAGESIZE);
+    size_t page = page_size > 0 ? static_cast<size_t>(page_size) : 4096;
+    size_t filled = 0;
+    while (filled < PATH_MAX - 1) {
+        size_t remaining = PATH_MAX - 1 - filled;
+        size_t to_page = page - ((remote_addr + filled) % page);
+        size_t chunk = remaining < to_page ? remaining : to_page;
+        ssize_t size = mix_process_read(static_cast<pid_t>(req->pid), path + filled,
+                                       reinterpret_cast<const void *>(remote_addr + filled), chunk);
+        if (size <= 0) {
+            path[filled] = '\0';
+            return false;
+        }
+        if (memchr(path + filled, '\0', static_cast<size_t>(size)) != nullptr) {
+            path[PATH_MAX - 1] = '\0';
+            return true;
+        }
+        filled += static_cast<size_t>(size);
+        if (static_cast<size_t>(size) < chunk) {
+            path[filled] = '\0';
+            return false;
+        }
     }
-
     path[PATH_MAX - 1] = '\0';
-    if (memchr(path, '\0', size) == nullptr) {
-        return false;
-    }
-    return true;
+    return false;
 }
 
 __attribute__((visibility("hidden")))
@@ -1555,8 +1574,14 @@ static bool mix_handle_readv_proc_redirect(struct seccomp_notif *req, bool has_o
     int fd = static_cast<int>(req->data.args[0]);
     uintptr_t remote_iov_addr = static_cast<uintptr_t>(req->data.args[1]);
     int iovcnt = static_cast<int>(req->data.args[2]);
-    if (iovcnt <= 0 || iovcnt > 1024) {
-        return false;
+    if (iovcnt < 0 || iovcnt > 1024) {
+        // 已确认是 /proc 敏感 fd，不能回退 CONTINUE 让壳读到未清洗内容。
+        mix_send_syscall_result(req, 0, -EINVAL);
+        return true;
+    }
+    if (iovcnt == 0) {
+        mix_send_syscall_result(req, 0, 0);
+        return true;
     }
     if (remote_iov_addr == 0) {
         mix_send_syscall_result(req, 0, -EFAULT);
@@ -2098,6 +2123,13 @@ static void mix_seccomp_notify_handler(){
                     fpa_diag_log("bypass", "mix_redirect_fd",
                                  wrote ? "ok" : "failed", detail);
                 }
+                if (!wrote) {
+                    // 连回退路径改写都失败时，不能 CONTINUE 把补丁包路径放给壳读。
+                    mix_send_syscall_result(req, 0, -EFAULT);
+                    free(resp);
+                    free(req);
+                    return;
+                }
             }
         }
     } else if (req->data.nr == __NR_openat2){
@@ -2207,6 +2239,12 @@ static void mix_seccomp_notify_handler(){
             free(req);
             return;
         }
+    } else if (req->data.nr == __NR_preadv2) {
+        if (mix_handle_readv_proc_redirect(req, true)) {
+            free(resp);
+            free(req);
+            return;
+        }
     } else if (req->data.nr == __NR_close) {
         mix_clear_proc_read_offset(req);
     }
@@ -2291,7 +2329,7 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
     mix_ensure_proc_fd_apk_fd();
     mix_io_redirect_register();
     fpa_diag_log("bypass", "seccomp_install", mix_seccomp_fd > 0 ? "ok" : "failed",
-                 with_binder ? "engine=fpa type=mix" : "engine=gotbinder type=1");
+                 with_binder ? "engine=fpa type=mix" : "engine=binder_engine");
     if (mix_seccomp_fd <= 0){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix seccomp_fd error");
         return false;

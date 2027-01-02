@@ -5,10 +5,10 @@
 ### 过签增强（Android 17）
 
 - 新增 FPA 强档 `strong`（档位 5）：组合 mix seccomp 重定向与 GOTBinder 原地 binder 改写，避免旧 mix 替换 `data.ptr.buffer` 导致的崩溃，并在 Java 层按 `auto` 策略启用完整校验覆盖
-- Java 签名覆盖扩展：`getPackageArchiveInfo` 支持本包路径重定向并替换签名；`checkSignatures` / `getInstallSourceInfo` 同时覆盖 `PackageManager` 接口与 `ApplicationPackageManager` 实现；`MessageDigest` 支持 SHA-256/SHA-1/MD5 的精确官方证书 DER 摘要替换；`SignatureSnapshot` 支持多摘要算法
+- Java 签名覆盖扩展：`getPackageArchiveInfo` 支持本包路径重定向并替换签名；`checkSignatures` / `getInstallSourceInfo` 同时覆盖 `PackageManager` 接口与 `ApplicationPackageManager` 实现，`getInstallSourceInfo` 仅改写查询本包的结果；`MessageDigest` 支持 SHA-256/SHA-1/MD5 的精确官方证书 DER 摘要替换（含 `digest(byte[], int, int)`）；`SignatureSnapshot` 支持多摘要算法；hook 初始化捕获 `Throwable` 并安全回退旧实现
 - 新增 `bypass_sign_enhance_mode`（`auto`/`on`/`off`）：默认按引擎自动选择增强等级；高风险 `getPackageInfo` hook 仅用于 strong / GOTBinder 或显式 `on`，并限制为公开 2 参重载、只处理本包请求；外包签名读取加入缓存，避免 Android 17 启动卡死回归
-- 原生防检测：mix 与 seccomp 档支持 `openat2` 路径重定向（保留 `open_how` 标志）；mix 补 `pread64`/`readv`/`preadv` 的 `/proc/self/{status,maps,smaps}` 清洗并隐藏 FPA 临时库/缓存映射；FPA 原生监控线程改用普通 binder 命名
-- 修复与适配：Android 17 `libbinder.so` 改用 `dl_iterate_phdr` 定位 GOT；`IProcessObserver.onProcessStarted` / `IUidObserver` 重载适配（b49df28）；mix openat 重定向增加 `mix_redirect_fd` 诊断事件
+- 原生防检测：mix 与 seccomp 档支持 `openat2` 路径重定向（保留 `open_how` 标志）；mix 补 `pread64`/`readv`/`preadv`/`preadv2` 的 `/proc/self/{status,maps,smaps}` 清洗并隐藏 FPA 临时库/缓存映射，非法 `readv iovcnt` 直接返回错误避免回退读取原始 maps；openat 路径改写失败改为返回 EFAULT，避免继续放行补丁包路径；远程路径改为按页分段读取直到 NUL，避免跨页读取失败；FPA 原生监控线程改用普通 binder 命名
+- 修复与适配：Android 17 `libbinder.so` 改用 `dl_iterate_phdr` 定位 GOT，相对动态指针回退改用真实加载基址；强档 seccomp 安装失败时记录降级诊断并继续 Java + binder 覆盖；`IProcessObserver.onProcessStarted` / `IUidObserver` 重载适配（b49df28）；mix openat 重定向增加 `mix_redirect_fd` 诊断事件
 
 
 ## [5.8.1] - 2027-01-02

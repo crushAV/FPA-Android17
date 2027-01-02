@@ -256,14 +256,16 @@ static bool mix_module_ptr(const MixModuleMaps &maps, uintptr_t addr, size_t len
 
 // 动态段的 d_ptr 在加载后是绝对地址，但部分实现会写成相对基址的偏移。
 // 两种都尝试一次，最终仍要求落在映射内，否则视为定位失败。
-static uintptr_t mix_fix_elf_ptr(const MixModuleMaps &maps, uintptr_t value) {
+static uintptr_t mix_fix_elf_ptr(const MixModuleMaps &maps, uintptr_t base, uintptr_t value) {
     if (value == 0) {
         return 0;
     }
     if (mix_module_ptr(maps, value, 1)) {
         return value;
     }
-    uintptr_t candidate = maps.start + value;
+    // DT_* 表里若存的是相对偏移，应相对 ELF 加载基址计算；
+    // 首个 PT_LOAD 的 p_vaddr 非 0 时 maps.start 并不等于 base。
+    uintptr_t candidate = (base != 0 ? base : maps.start) + value;
     if (mix_module_ptr(maps, candidate, 1)) {
         return candidate;
     }
@@ -1235,13 +1237,13 @@ static uintptr_t mix_find_got_entry(const char *libname, const char *symbol) {
         }
     }
 
-    uintptr_t symtab = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_SYMTAB));
-    uintptr_t strtab = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_STRTAB));
-    uintptr_t jmprel = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_JMPREL));
+    uintptr_t symtab = mix_fix_elf_ptr(maps, base, mix_dynamic_value(dyn, maps, DT_SYMTAB));
+    uintptr_t strtab = mix_fix_elf_ptr(maps, base, mix_dynamic_value(dyn, maps, DT_STRTAB));
+    uintptr_t jmprel = mix_fix_elf_ptr(maps, base, mix_dynamic_value(dyn, maps, DT_JMPREL));
     size_t pltrelsz = mix_dynamic_value(dyn, maps, DT_PLTRELSZ);
-    uintptr_t rel = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_REL));
+    uintptr_t rel = mix_fix_elf_ptr(maps, base, mix_dynamic_value(dyn, maps, DT_REL));
     size_t relsz = mix_dynamic_value(dyn, maps, DT_RELSZ);
-    uintptr_t rela = mix_fix_elf_ptr(maps, mix_dynamic_value(dyn, maps, DT_RELA));
+    uintptr_t rela = mix_fix_elf_ptr(maps, base, mix_dynamic_value(dyn, maps, DT_RELA));
     size_t relasz = mix_dynamic_value(dyn, maps, DT_RELASZ);
     int plt_type = static_cast<int>(mix_dynamic_value(dyn, maps, DT_PLTREL));
     if (symtab == 0 || strtab == 0) {

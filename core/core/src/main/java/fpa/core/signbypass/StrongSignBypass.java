@@ -39,13 +39,19 @@ class StrongSignBypass extends BaseNativeSignBypass {
                 "engine=fpa type=" + AppEnv.BYPASS_SIGN_STRONG
                         + " method=mix_seccomp_strong source=" + AppEnv.selfApk + " target=" + target);
         FPAHook.log0(TAG, "strong seccomp redirect=" + seccompOk + " " + AppEnv.selfApk + " -> " + target);
+        if (!seccompOk) {
+            DiagnosticEvents.record("bypass", "native_redirect_fallback", "degraded",
+                    "engine=fpa type=" + AppEnv.BYPASS_SIGN_STRONG
+                            + " fallback=java_got_binder reason=seccomp_install_failed");
+            FPAHook.log0(TAG, "seccomp unavailable, continue with java + got binder fallback");
+        }
 
         int hasCertCode = transactionCode("hasSigningCertificate");
         int checkSigsCode = transactionCode("checkSignatures");
         int getInfoCode = transactionCode("getPackageInfo");
         try {
             boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
-                    hasCertCode, checkSigsCode, getInfoCode, AppEnv.BYPASS_SIGN_SECCOMP);
+                    hasCertCode, checkSigsCode, getInfoCode, AppEnv.BYPASS_SIGN_STRONG);
             DiagnosticEvents.record("bypass", "got_binder_hook", binderOk ? "ok" : "failed",
                     "engine=fpa type=" + AppEnv.BYPASS_SIGN_STRONG
                             + " hasCert=" + hasCertCode + " checkSigs=" + checkSigsCode

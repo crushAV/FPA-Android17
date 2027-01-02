@@ -59,7 +59,7 @@ class PatchConfigAliasTest {
     @Test
     fun validateCombinationRejectsIllegalValues() {
         for (engine in PatchConfig.BYPASS_ENGINE_FPA..PatchConfig.BYPASS_ENGINE_GOTBINDER) {
-            for (type in 0..PatchConfig.BYPASS_SIGN_PLT) {
+            for (type in 0..PatchConfig.BYPASS_SIGN_STRONG) {
                 if (PatchConfig.isBypassTypeSupported(engine, type)) {
                     PatchConfig.validateBypassCombination(engine, type)
                 } else {
@@ -75,6 +75,7 @@ class PatchConfigAliasTest {
     fun normalizationCoercesCrossEngineAndInvalidValues() {
         assertEquals(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.normalizeBypassEngine(99))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.normalizeBypassSignType(PatchConfig.BYPASS_SIGN_PLT))
+        assertEquals(PatchConfig.BYPASS_SIGN_STRONG, PatchConfig.normalizeBypassSignType(PatchConfig.BYPASS_SIGN_STRONG))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_XPATCH, PatchConfig.BYPASS_SIGN_DISABLE))
         assertEquals(PatchConfig.BYPASS_SIGN_SECCOMP, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_GOTBINDER, PatchConfig.BYPASS_SIGN_MIX))
         assertEquals(PatchConfig.BYPASS_SIGN_HOOK, PatchConfig.coerceBypassType(PatchConfig.BYPASS_ENGINE_FPA, PatchConfig.BYPASS_SIGN_HOOK))

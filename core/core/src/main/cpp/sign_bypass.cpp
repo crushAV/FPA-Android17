@@ -107,21 +107,35 @@ static ssize_t process_write(pid_t pid, void *remote, const void *local, size_t 
 
 __attribute__((visibility("hidden")))
 static bool read_remote_path(struct seccomp_notif *req, char path[PATH_MAX]) {
-    auto remote_path = reinterpret_cast<const void *>(req->data.args[1]);
-    if (remote_path == nullptr) {
+    uintptr_t remote_addr = static_cast<uintptr_t>(req->data.args[1]);
+    if (remote_addr == 0) {
         return false;
     }
-
-    ssize_t size = process_read(static_cast<pid_t>(req->pid), path, remote_path, PATH_MAX - 1);
-    if (size <= 0) {
-        return false;
+    long page_size = sysconf(_SC_PAGESIZE);
+    size_t page = page_size > 0 ? static_cast<size_t>(page_size) : 4096;
+    size_t filled = 0;
+    while (filled < PATH_MAX - 1) {
+        size_t remaining = PATH_MAX - 1 - filled;
+        size_t to_page = page - ((remote_addr + filled) % page);
+        size_t chunk = remaining < to_page ? remaining : to_page;
+        ssize_t size = process_read(static_cast<pid_t>(req->pid), path + filled,
+                                    reinterpret_cast<const void *>(remote_addr + filled), chunk);
+        if (size <= 0) {
+            path[filled] = '\0';
+            return false;
+        }
+        if (memchr(path + filled, '\0', static_cast<size_t>(size)) != nullptr) {
+            path[PATH_MAX - 1] = '\0';
+            return true;
+        }
+        filled += static_cast<size_t>(size);
+        if (static_cast<size_t>(size) < chunk) {
+            path[filled] = '\0';
+            return false;
+        }
     }
-
     path[PATH_MAX - 1] = '\0';
-    if (memchr(path, '\0', size) == nullptr) {
-        return false;
-    }
-    return true;
+    return false;
 }
 
 __attribute__((visibility("hidden")))
@@ -185,6 +199,16 @@ static void seccomp_notify_handler(){
                     snprintf(detail, sizeof(detail), "engine=fpa type=seccomp wrote=%d path=%s",
                              wrote ? 1 : 0, real_path);
                     fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
+                }
+                if (!wrote) {
+                    resp->id = req->id;
+                    resp->error = -EFAULT;
+                    resp->val = 0;
+                    resp->flags = 0;
+                    ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
+                    free(resp);
+                    free(req);
+                    return;
                 }
             }
         }

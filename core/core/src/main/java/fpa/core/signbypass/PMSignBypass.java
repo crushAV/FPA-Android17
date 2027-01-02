@@ -95,13 +95,21 @@ public class PMSignBypass {
                     "mode=hook enhanceLevel=" + enhanceLevel
                             + " enhanceMode=" + AppEnv.sign_bypass_enhance_mode
                             + " snapshot=" + describeSnapshot());
-        }catch (Exception e){
-            // 安装失败时回滚标记，允许后续重试。
+        } catch (Throwable e) {
+            // 安装失败时回滚标记，允许后续重试；Error/LinkageError 也要走降级，不能中断启动。
             hooksInstalled.set(false);
             FPAHook.log0("FPASignBypass", "signBypassByHooker fail: " + Log.getStackTraceString(e));
             DiagnosticEvents.record("bypass", "signature_hooks_installed", "failed",
                     "error=" + e.getClass().getName() + ": " + e.getMessage());
-            enableSignBypass();
+            try {
+                enableSignBypass();
+            } catch (Throwable fallbackError) {
+                FPAHook.log0("FPASignBypass", "legacy signBypass fallback fail: "
+                        + Log.getStackTraceString(fallbackError));
+                DiagnosticEvents.record("bypass", "signature_hooks_fallback", "failed",
+                        "error=" + fallbackError.getClass().getName() + ": "
+                                + fallbackError.getMessage());
+            }
         }
 
     }
@@ -512,6 +520,11 @@ public class PMSignBypass {
                      */
                     @Override
                     public void onHook(FPAHook.FPAParam param) throws Throwable {
+                        // 只处理查询本包的 InstallSourceInfo，避免误改其它包的发起签名。
+                        if (!isTargetPackageRequest(param.args)) {
+                            param.proceed();
+                            return;
+                        }
                         param.proceed();
                         Object info = param.getResult();
                         if (info != null) {
@@ -597,6 +610,43 @@ public class PMSignBypass {
                     });
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook digest failed: " + t);
+        }
+        try {
+            FPAHook.doHook(
+                    XMethod.clz(MessageDigest.class).name("digest")
+                            .param(byte[].class, int.class, int.class).get(), 0,
+                    new FPAHook.FPACallback() {
+                        /**
+                         * 应用把签名 DER 拷进临时缓冲区后调用 digest(buf, off, len) 时，
+                         * 同样替换为官方对应算法的摘要，并按原方法约定写回 buf、返回摘要长度。
+                         */
+                        @Override
+                        public void onHook(FPAHook.FPAParam param) throws Throwable {
+                            Object thiz = param.this0;
+                            Object[] args = param.args;
+                            if (thiz instanceof MessageDigest md && args != null && args.length >= 3
+                                    && args[0] instanceof byte[] input
+                                    && args[1] instanceof Integer offset
+                                    && args[2] instanceof Integer length
+                                    && offset >= 0 && length >= 0
+                                    && offset <= input.length
+                                    && length <= input.length - offset) {
+                                byte[] slice = Arrays.copyOfRange(input, offset, offset + length);
+                                byte[] replacement = snapshot.matchingDigestForDer(slice, md.getAlgorithm());
+                                if (replacement != null) {
+                                    if (length < replacement.length) {
+                                        throw new java.security.DigestException("digest buffer too small");
+                                    }
+                                    System.arraycopy(replacement, 0, input, offset, replacement.length);
+                                    param.setResult(replacement.length);
+                                    return;
+                                }
+                            }
+                            param.proceed();
+                        }
+                    });
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "hook bulk digest failed: " + t);
         }
     }
 
