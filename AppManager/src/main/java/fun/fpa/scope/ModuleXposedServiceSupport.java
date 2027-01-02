@@ -1207,6 +1207,25 @@ final class ModuleXposedServiceSupport {
      */
     private final class ProcessObserver extends IProcessObserver.Stub {
         /**
+         * Android 15+（API 35，含 Android 17）系统在应用进程启动时回调。
+         * 必须实现，否则系统 binder 线程调用时抛 AbstractMethodError 导致 FPA 进程崩溃。
+         */
+        @Override
+        public void onProcessStarted(int pid, int processUid, int packageUid,
+                                     String packageName, String processName) {
+            if (!observedPids.add(pid)) {
+                return;
+            }
+            int uid = packageUid != 0 ? packageUid : processUid;
+            Log.d(TAG, "onProcessStarted pid=" + pid + " processUid=" + processUid
+                    + " packageUid=" + packageUid + " package=" + packageName
+                    + " process=" + processName);
+            if (uid > 0) {
+                sendBinderForUid(uid);
+            }
+        }
+
+        /**
          * 检测到模块进程进入前台后尝试重新分发 Binder。
          */
         @Override
@@ -1290,10 +1309,17 @@ final class ModuleXposedServiceSupport {
         }
 
         /**
-         * 当前无需处理 oom_adj 变化事件。
+         * Android 13 及更早版本的旧签名 oom_adj 回调：当前无需处理。
          */
         @Override
         public void onUidProcAdjChanged(int uid) {
+        }
+
+        /**
+         * Android 14+（含 Android 17）的 oom_adj 回调：当前无需处理。
+         */
+        @Override
+        public void onUidProcAdjChanged(int uid, int adj) {
         }
 
         /**

@@ -865,7 +865,14 @@ public class FPADaemonService extends IRemoteService.Stub {
         }
 
         /**
-         * 处理onUidProcAdjChanged相关回调。
+         * 处理 Android 14+（含 Android 17）onUidProcAdjChanged 回调。
+         */
+        @Override
+        public void onUidProcAdjChanged(int uid, int adj) {
+        }
+
+        /**
+         * 处理 Android 13 及更早版本的旧签名 onUidProcAdjChanged 回调。
          */
         @Override
         public void onUidProcAdjChanged(int uid) {

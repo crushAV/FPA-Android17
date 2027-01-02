@@ -11,7 +11,10 @@ public interface IUidObserver extends IInterface {
     void onUidActive(int uid) throws RemoteException;
     void onUidIdle(int uid, boolean disabled) throws RemoteException;
     void onUidCachedChanged(int uid, boolean cached) throws RemoteException;
+    /** Android 13（API 33）及更早版本的旧签名。 */
     void onUidProcAdjChanged(int uid) throws RemoteException;
+    /** Android 14+（API 34，含 Android 17）签名，新增 adj 参数。 */
+    void onUidProcAdjChanged(int uid, int adj) throws RemoteException;
 
     abstract class Stub extends Binder implements IUidObserver {
         @Override
