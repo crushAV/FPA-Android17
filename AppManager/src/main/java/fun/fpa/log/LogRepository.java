@@ -27,6 +27,7 @@ public final class LogRepository {
     public static final String FRAMEWORK_SOURCE_ID = "_framework";
     private static final String LOG_ROOT_DIR_NAME = ".logs";
     private static final Pattern ENTRY_PATTERN = Pattern.compile("^(\\[\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}])\\s?(.*)$");
+    private static final Pattern LOG_FILE_PATTERN = Pattern.compile("^logs(?:_(\\d+))?\\.log$");
     private static final Pattern PACKAGE_NAME_PATTERN =
             Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$");
     private static final Pattern SOURCE_ID_PATTERN =
@@ -50,7 +51,11 @@ public final class LogRepository {
             return result;
         }
 
-        IAppInfoProvider provider = IAppInfoProvider.checkAndGetProvider(context);
+        IAppInfoProvider provider = null;
+        try {
+            provider = IAppInfoProvider.checkAndGetProvider(context);
+        } catch (Throwable ignored) {
+        }
         File[] children = rootDir.listFiles();
         if (children == null) {
             return result;
@@ -130,9 +135,16 @@ public final class LogRepository {
         if (sourceDir == null) {
             return false;
         }
-        File[] files = sourceDir.listFiles();
-        if (files == null || files.length == 0) {
+        if (!sourceDir.exists()) {
             return true;
+        }
+        if (!sourceDir.isDirectory()) {
+            return false;
+        }
+        File[] files = sourceDir.listFiles();
+        if (files == null) {
+            // 目录存在但无法枚举（权限/IO 错误）时不能误报清空成功
+            return false;
         }
         boolean allDeleted = true;
         for (File file : files) {
@@ -144,18 +156,19 @@ public final class LogRepository {
     }
 
     private static int indexOfLogFile(String name) {
-        if ("logs.log".equals(name)) {
+        Matcher matcher = LOG_FILE_PATTERN.matcher(name);
+        if (!matcher.matches()) {
+            return Integer.MAX_VALUE;
+        }
+        String digits = matcher.group(1);
+        if (digits == null) {
             return 0;
         }
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("^logs_(\\d+)\\.log$").matcher(name);
-        if (matcher.matches()) {
-            try {
-                return Integer.parseInt(matcher.group(1));
-            } catch (NumberFormatException ignored) {
-            }
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException ignored) {
+            return Integer.MAX_VALUE;
         }
-        return Integer.MAX_VALUE;
     }
 
     /**
@@ -201,6 +214,9 @@ public final class LogRepository {
      * 处理resolveDisplayName相关逻辑。
      */
     private static String resolveDisplayName(IAppInfoProvider provider, String packageName) {
+        if (provider == null) {
+            return packageName;
+        }
         try {
             IAppInfoProvider.AppInfo appInfo = provider.queryAppInfoByPackageName(packageName);
             if (appInfo != null && !TextUtils.isEmpty(appInfo.name)) {
@@ -234,7 +250,7 @@ public final class LogRepository {
         if (TextUtils.isEmpty(fileName)) {
             return false;
         }
-        return "logs.log".equals(fileName) || (fileName.startsWith("logs_") && fileName.endsWith(".log"));
+        return LOG_FILE_PATTERN.matcher(fileName).matches();
     }
 
     /**
@@ -325,7 +341,14 @@ public final class LogRepository {
                 String currentTimestamp = null;
                 StringBuilder currentContent = new StringBuilder();
                 int entryCounter = 0;
+                boolean firstLine = true;
                 while ((line = reader.readLine()) != null) {
+                    if (firstLine) {
+                        firstLine = false;
+                        if (line.startsWith("\uFEFF")) {
+                            line = line.substring(1);
+                        }
+                    }
                     Matcher matcher = ENTRY_PATTERN.matcher(line);
                     if (matcher.find()) {
                         if (currentTimestamp != null) {
@@ -367,14 +390,7 @@ public final class LogRepository {
          * 获取LogFileOrder相关信息。
          */
         private int getLogFileOrder(String name) {
-            if ("logs.log".equals(name)) {
-                return 0;
-            }
-            try {
-                return Integer.parseInt(name.substring("logs_".length(), name.length() - ".log".length()));
-            } catch (Exception ignored) {
-                return Integer.MAX_VALUE;
-            }
+            return indexOfLogFile(name);
         }
     }
 }

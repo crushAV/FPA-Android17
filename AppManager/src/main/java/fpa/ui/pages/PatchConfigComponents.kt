@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,14 +69,17 @@ internal fun ValueRow(label: String, value: String, onClick: () -> Unit) {
             text = label,
             style = MiuixTheme.textStyles.body2,
             color = colors.onSurface,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
             style = MiuixTheme.textStyles.footnote1,
             color = LocalAccentColor.current,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 140.dp)
         )
         Icon(
             painter = painterResource(R.drawable.icon_chevron_right),

@@ -151,6 +151,7 @@
     <string name="log_viewer_copy_failed">操作失败</string>
     <string name="log_viewer_empty_logs">当前没有日志</string>
     <string name="log_viewer_clear">清空日志</string>
+    <string name="log_viewer_refresh">刷新</string>
     <string name="log_viewer_clear_confirm_title">清空日志</string>
     <string name="log_viewer_clear_confirm_message">将删除「%1$s」下的全部日志文件，且无法恢复。</string>
     <string name="log_viewer_cleared">日志已清空</string>
@@ -221,7 +222,7 @@
     <string name="repo_search_hint">搜索模块、作者或描述</string>
     <string name="repo_sort_default">默认排序</string>
     <string name="repo_sort_updated">更新时间</string>
-    <string name="repo_filter_by_app">按适用应用筛选</string>
+    <string name="repo_filter_by_app">按应用筛选</string>
     <string name="repo_filter_active_format">筛选：%1$s</string>
     <string name="repo_loading">正在拉取镜像仓库…</string>
     <string name="repo_empty">没有符合条件的模块</string>

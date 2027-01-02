@@ -341,7 +341,8 @@ fun RepoListScreen(onBack: () -> Unit) {
                                 color = if (filterActive) accent else colors.onSurfaceVariantSummary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 96.dp)
+                                // 未筛选时给本地化文案完整宽度；已选应用名可能很长，左侧排序胶囊优先，名称最多占 96dp。
+                                modifier = if (filterActive) Modifier.widthIn(max = 96.dp) else Modifier
                             )
                         }
                         if (filterActive) {
@@ -821,7 +822,10 @@ fun SimpleAppRow(
                 Text(
                     text = trailing,
                     style = MiuixTheme.textStyles.footnote2,
-                    color = accent
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 110.dp)
                 )
             }
         }

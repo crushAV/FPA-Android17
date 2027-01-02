@@ -89,11 +89,15 @@ public class AppEntry extends AppComponentFactory {
         if (aInfo != null && originalFactory != null && !originalFactory.isEmpty()) {
             aInfo.appComponentFactory = originalFactory;
         }
+        AppStubLoader.bootstrapLog(TAG, "instantiateClassLoader enter");
         AppStubLoader.preloadForShell(aInfo);
         AppComponentFactory delegate = resolveDelegate();
         if (delegate != null) {
             try {
+                AppStubLoader.bootstrapLog(TAG, "delegate instantiateClassLoader start: "
+                        + delegate.getClass().getName());
                 ClassLoader result = delegate.instantiateClassLoader(cl, aInfo);
+                AppStubLoader.bootstrapLog(TAG, "delegate instantiateClassLoader returned: " + result);
                 // 加固壳的原工厂在这里完成解壳/安装 ClassLoader；
                 // 返回后再执行 Context、Instrumentation、模块等完整初始化。
                 AppStubLoader.loadDeferredCore();

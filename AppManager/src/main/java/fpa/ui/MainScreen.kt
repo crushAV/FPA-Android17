@@ -37,6 +37,8 @@ import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -85,7 +87,7 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
         enabled = selectedTab != 0 && !tabClosing,
         onSettle = { tabClosing = true },
         onCommit = { progress ->
-            progress.animateTo(1f, fpaTween(FpaMotion.BACK_COMMIT))
+            progress.animateTo(1f, FpaMotion.BackCommitSpring)
             selectedTab = 0
             progress.snapTo(0f)
             tabClosing = false
@@ -167,21 +169,22 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                         modifier = Modifier.fillMaxSize(),
                         transitionSpec = {
                             val forward = targetState > initialState
+                            // 位移/缩放走弹簧，透明度保留短 tween，避免弹簧过冲导致页面闪烁。
                             val enter = fadeIn(
                                 animationSpec = fpaTween(FpaMotion.TAB_ENTER_FADE)
                             ) + slideInHorizontally(
-                                animationSpec = fpaTween(FpaMotion.TAB_ENTER_MOTION)
+                                animationSpec = FpaMotion.TabSlideSpring
                             ) { width -> if (forward) width / 6 else -width / 6 } + scaleIn(
                                 initialScale = FpaMotion.TAB_ENTER_SCALE,
-                                animationSpec = fpaTween(FpaMotion.TAB_ENTER_MOTION)
+                                animationSpec = FpaMotion.TabScaleSpring
                             )
                             val exit = fadeOut(
                                 animationSpec = fpaTween(FpaMotion.TAB_EXIT_FADE)
                             ) + slideOutHorizontally(
-                                animationSpec = fpaTween(FpaMotion.TAB_EXIT_MOTION)
+                                animationSpec = FpaMotion.TabSlideSpring
                             ) { width -> if (forward) -width / 9 else width / 9 } + scaleOut(
                                 targetScale = FpaMotion.TAB_ENTER_SCALE,
-                                animationSpec = fpaTween(FpaMotion.TAB_EXIT_MOTION)
+                                animationSpec = FpaMotion.TabScaleSpring
                             )
                             enter togetherWith exit
                         },
@@ -228,7 +231,13 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                             Text(
                                 text = title,
                                 style = MiuixTheme.textStyles.footnote2,
-                                color = barContentColor
+                                color = barContentColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }

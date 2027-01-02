@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -204,7 +206,7 @@ fun FpaLoadingOverlay() {
                 ) + fadeIn(fpaTween(FpaMotion.LOADING_CARD_IN)),
                 exit = scaleOut(
                     targetScale = 0.96f,
-                    animationSpec = fpaTween(FpaMotion.LOADING_CARD_OUT)
+                    animationSpec = FpaMotion.SheetExitSpring
                 ) + fadeOut(fpaTween(FpaMotion.LOADING_CARD_FADE_OUT))
             ) {
                 Card(modifier = Modifier.padding(horizontal = 44.dp)) {
@@ -266,9 +268,9 @@ fun FpaPage(
     val pageBack = rememberPredictiveBackProgress(
         enabled = interceptBack && backEnabled,
         onCommit = { progress ->
-            progress.animateTo(1f, fpaTween(FpaMotion.BACK_COMMIT))
+            progress.animateTo(1f, FpaMotion.BackCommitSpring)
             onBack()
-            progress.animateTo(0f, fpaTween(FpaMotion.BACK_SETTLE))
+            progress.animateTo(0f, FpaMotion.BackCancelSpring)
         }
     )
     if (interceptBack && !backEnabled) {
@@ -476,9 +478,9 @@ fun FpaSheet(
     val sheetShape = remember { RoundedCornerShape(28.dp) }
     LaunchedEffect(Unit) {
         if (pageSlide) {
-            appear.animateTo(1f, fpaTween(FpaMotion.PAGE_OPEN, FastOutSlowInEasing))
+            appear.animateTo(1f, FpaMotion.PageSlideSpring)
         } else {
-            appear.animateTo(1f, fpaTween(FpaMotion.SHEET_ENTER))
+            appear.animateTo(1f, FpaMotion.SheetEnterSpring)
         }
     }
     LaunchedEffect(Unit) {
@@ -494,7 +496,7 @@ fun FpaSheet(
             closing = false
             progress.snapTo(0f)
             if (appear.value < 0.999f) {
-                appear.animateTo(1f, fpaTween(FpaMotion.SHEET_REOPEN))
+                appear.animateTo(1f, FpaMotion.SheetEnterSpring)
             }
         }
     }
@@ -508,7 +510,7 @@ fun FpaSheet(
                     .coerceIn(80, FpaMotion.PAGE_CLOSE)
                 progress.animateTo(1f, fpaTween(remainingMs, LinearEasing))
             } else {
-                progress.animateTo(1f, fpaTween(FpaMotion.SHEET_BACK_COMMIT))
+                progress.animateTo(1f, FpaMotion.BackCommitSpring)
             }
             onClose()
             resetAfterClose(progress)
@@ -526,9 +528,9 @@ fun FpaSheet(
             closing = true
             scope.launch {
                 if (pageSlide) {
-                    appear.animateTo(0f, fpaTween(FpaMotion.PAGE_CLOSE, LinearEasing))
+                    appear.animateTo(0f, FpaMotion.PageSlideSpring)
                 } else {
-                    appear.animateTo(0f, fpaTween(FpaMotion.SHEET_EXIT))
+                    appear.animateTo(0f, FpaMotion.SheetExitSpring)
                 }
                 onClose()
                 // 如果父级暂时不允许关闭（例如 Patch 进度还在跑），恢复显示而不是卡死
@@ -623,6 +625,7 @@ fun FpaSheet(
 }
 
 /** 简单提示弹窗（确认 / 取消）。Miuix WindowDialog 基于 Compose Dialog，返回手势由系统预测性返回处理。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FpaMessageDialog(
     title: String,
@@ -646,7 +649,7 @@ fun FpaMessageDialog(
                     color = MiuixTheme.colorScheme.onSurface
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 14.dp),

@@ -120,7 +120,7 @@ private fun SplashContent(settings: ThemeSettings) {
                 alpha.animateTo(1f, animationSpec = fpaTween(FpaMotion.SPLASH_ALPHA))
             }
             launch {
-                rise.animateTo(0f, animationSpec = fpaTween(FpaMotion.SPLASH_RISE))
+                rise.animateTo(0f, animationSpec = FpaMotion.SplashRiseSpring)
             }
         }
     }

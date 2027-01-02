@@ -1,5 +1,8 @@
 package fpa;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.util.Log;
 
@@ -9,6 +12,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -38,6 +42,8 @@ public class AppStubLoader {
     private static ClassLoader coreClassLoader;
     /** 失败重试次数上限：早期时机不对导致的偶发失败允许再试一次，但不能无限重来。 */
     private static int attempts;
+    /** 上次进程退出原因只在本进程首次 load() 时写一次日志。 */
+    private static boolean exitReasonsLogged;
     private static int coreAttempts;
 
     /** 已知加固壳的 AppComponentFactory 前缀；只用于自动识别并选择壳前过签路径。 */
@@ -104,6 +110,7 @@ public class AppStubLoader {
         if (!prepared) {
             return;
         }
+        logPreviousExitReasonsLocked();
         String factory = originalComponentFactory;
         if (factory != null && isDeferredHardeningFactory(factory)) {
             deferredCore = true;
@@ -113,6 +120,100 @@ public class AppStubLoader {
             return;
         }
         loadCoreLocked();
+    }
+
+    /**
+     * 读取系统记录的上一次进程退出原因并写入 FPA 启动日志。
+     *
+     * 无 root 时拿不到 tombstone / crash buffer，但 ActivityManager 会为每个应用保留
+     * 最近若干次 ApplicationExitInfo（原因、信号、描述、trace），下次启动即可从
+     * 日志查看器读取，用于区分 native 信号崩溃、壳主动 exit 或系统回收。
+     */
+    private static void logPreviousExitReasonsLocked() {
+        if (exitReasonsLogged) {
+            return;
+        }
+        exitReasonsLogged = true;
+        if (appInfo == null) {
+            return;
+        }
+        try {
+            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+            Method current = HiddenApiBypass.getDeclaredMethod(activityThreadClz, "currentActivityThread");
+            Object activityThread = current == null ? null : current.invoke(null);
+            Method getSystemContext = HiddenApiBypass.getDeclaredMethod(activityThreadClz, "getSystemContext");
+            Object systemContext = activityThread == null || getSystemContext == null
+                    ? null : getSystemContext.invoke(activityThread);
+            if (!(systemContext instanceof Context)) {
+                bootstrapLog("ExitDiag", "system context unavailable");
+                return;
+            }
+            ActivityManager am = (ActivityManager) ((Context) systemContext)
+                    .getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                bootstrapLog("ExitDiag", "ActivityManager unavailable");
+                return;
+            }
+            List<ApplicationExitInfo> infos = am.getHistoricalProcessExitReasons(
+                    appInfo.packageName, 0, 5);
+            if (infos == null || infos.isEmpty()) {
+                bootstrapLog("ExitDiag", "no historical exit info for " + appInfo.packageName);
+                return;
+            }
+            int index = 0;
+            for (ApplicationExitInfo info : infos) {
+                if (info == null) {
+                    continue;
+                }
+                long ageMs = System.currentTimeMillis() - info.getTimestamp();
+                String desc = String.valueOf(info.getDescription());
+                if (desc.length() > 320) {
+                    desc = desc.substring(0, 320) + "...";
+                }
+                bootstrapLog("ExitDiag", "idx=" + index
+                        + " reason=" + exitReasonName(info.getReason())
+                        + " status=" + info.getStatus()
+                        + " pid=" + info.getPid()
+                        + " proc=" + info.getProcessName()
+                        + " ageMs=" + ageMs
+                        + " desc=" + desc);
+                try (InputStream trace = info.getTraceInputStream()) {
+                    if (trace != null) {
+                        byte[] traceBytes = readAllBytes(trace);
+                        if (traceBytes.length > 0) {
+                            int limit = Math.min(traceBytes.length, 4096);
+                            String traceText = new String(traceBytes, 0, limit, StandardCharsets.UTF_8)
+                                    .replace("\r", " ")
+                                    .replace("\n", "\\n");
+                            bootstrapLog("ExitDiag", "idx=" + index + " trace=" + traceText);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                index++;
+            }
+        } catch (Throwable t) {
+            bootstrapLog("ExitDiag", "query failed: " + t);
+        }
+    }
+
+    private static String exitReasonName(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
+            case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "LOW_MEMORY";
+            case ApplicationExitInfo.REASON_CRASH: return "CRASH";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "CRASH_NATIVE";
+            case ApplicationExitInfo.REASON_ANR: return "ANR";
+            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "INIT_FAILURE";
+            case ApplicationExitInfo.REASON_PERMISSION_CHANGE: return "PERMISSION_CHANGE";
+            case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "EXCESSIVE_RESOURCE";
+            case ApplicationExitInfo.REASON_USER_REQUESTED: return "USER_REQUESTED";
+            case ApplicationExitInfo.REASON_USER_STOPPED: return "USER_STOPPED";
+            case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "DEPENDENCY_DIED";
+            case ApplicationExitInfo.REASON_OTHER: return "OTHER";
+            default: return String.valueOf(reason);
+        }
     }
 
     /** 是否为需要先做壳前过签、再延后完整 FPA 初始化的加固壳工厂。 */
@@ -184,6 +285,8 @@ public class AppStubLoader {
         }
         preShellInvoked = true;
         try {
+            bootstrapLog("AppStubLoader", "pre-shell init start vendor="
+                    + detectHardeningVendor(originalComponentFactory));
             ClassLoader core_loader = ensureCoreDexLocked();
             if (core_loader == null) {
                 return;
@@ -191,6 +294,7 @@ public class AppStubLoader {
             Method pre = core_loader.loadClass("fpa.core.CoreEntry")
                     .getMethod("preShellInit", ClassLoader.class, ApplicationInfo.class);
             pre.invoke(null, AppEntry.class.getClassLoader(), targetInfo != null ? targetInfo : appInfo);
+            bootstrapLog("AppStubLoader", "pre-shell init returned");
             bootstrapLog("AppStubLoader", "pre-shell bypass ready vendor="
                     + detectHardeningVendor(originalComponentFactory)
                     + ", factory=" + originalComponentFactory);

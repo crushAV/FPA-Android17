@@ -155,7 +155,8 @@ fun SegmentedControl(
             val dragOffset = with(density) { dragOffsetPx.toDp() }
             val indicatorX by animateDpAsState(
                 targetValue = itemWidth * index.toFloat() + dragOffset,
-                animationSpec = if (dragging) fpaTween<Dp>(0) else fpaTween<Dp>(FpaMotion.SEGMENTED_SNAP),
+                // 拖拽中零延迟跟手，松手/点击后切换到弹簧收尾。
+                animationSpec = if (dragging) fpaTween<Dp>(0) else FpaMotion.SegmentedSnapSpring,
                 label = "segmentedIndicator"
             )
             Box(modifier = Modifier.matchParentSize()) {
@@ -374,7 +375,13 @@ fun AppearancePreview(settings: ThemeSettings, accent: Color, isDark: Boolean, m
                     Text(
                         text = label,
                         style = MiuixTheme.textStyles.footnote2,
-                        color = if (index == 1) accent else colors.onSurfaceVariantSummary
+                        color = if (index == 1) accent else colors.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

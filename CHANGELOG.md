@@ -1,5 +1,21 @@
 # Changelog
 
+## [6.1.6] - 2027-01-02
+
+日志查看器全量修复、全仓 UI 溢出适配、全局弹簧物理动效升级与爱加密企业版壳前重打包检测加固。
+
+### 修复与改进
+
+- **查看运行日志**：顶部操作区改用 `FlowRow` 自动换行，修复 English / 喵喵 下按钮被挤出屏幕；当前日志来源支持两行省略且仅在多来源时可切换；新增「刷新」按钮；来源加载、翻页、复制、分享、清空全部后台线程化并用 generation 校验防止切换来源或清空后旧线程写回；复制/分享/清空统一在操作前检查「所有文件访问权限」；固定导出缓存文件 `fpa-log-export.txt` 并通过 `ClipData` 授予分享 URI 权限；Activity 销毁时作废后台回调
+- **日志读取健壮性**：`LogRepository` 使用严格文件名正则 `^logs(?:_(\d+))?\.log$`，兼容 BOM 行头，处理系统 provider 为空、目录不存在或 `listFiles` 失败等异常，避免误报清空成功
+- **全仓 UI 溢出适配**：仓库页「按应用筛选」未激活时不再强制限制 96dp 并缩短三语文案，应用行 trailing 限制 110dp 单行省略；应用卡片标签行与关于页特性标签改用 `FlowRow`；底部导航与外观预览标签单行居中省略；应用/模块作用域/补丁配置嵌入页搜索清除按钮统一改为自适应 `TextButton`；Shizuku 状态条文本限制在剩余宽度内省略；关于页作者详情最多两行、`InfoRow` 标签/值按权重分配并支持两行省略；外观页颜色弹窗与全局提示/权限/用户服务弹窗按钮行改 `FlowRow`，RGB 数值按内容宽度右对齐；修补配置值行、模块推荐标签、日志来源等长文本增加行数与宽度约束
+- **全局弹簧物理动效**：`FpaMotion` 新增 `TabSlideSpring`、`TabScaleSpring`、`SheetEnterSpring`、`SheetExitSpring`、`PageSlideSpring`、`BackCommitSpring`、`SegmentedSnapSpring`、`SplashRiseSpring`；首页四栏切换、返回提交、`FpaSheet` 整页/普通浮层开合与重开、加载遮罩退出、签名表单关闭、分段选择器指示块、启动页副标题上浮全部升级为可中断弹簧；透明度/颜色仍保留 tween，系统预测性返回跟手拖动保持线性
+- **爱加密企业版壳前过签**：Strong 档壳前阶段安装 `ApplicationInfo` / `appComponentFactory` 恢复钩子，隐藏补丁工厂 `fpa.AppEntry`，避免企业壳在 `instantiateClassLoader` 或后续运行期查询清单工厂时判定为重打包；无 root 环境下新增退出原因诊断，在目标进程启动时通过 `ActivityManager.getHistoricalProcessExitReasons` 读取上次退出的原因、状态、PID、描述与 trace 并写入 FPA 日志；`AppEntry` / `AppStubLoader` 增加壳前初始化与 delegate 调用前后追踪日志
+
+### 版本
+
+- 版本号更新为 6.1.6（versionCode 73）
+
 ## [6.1.0] - 2027-01-02
 
 筛选浮层过渡统一、爱加密壳前过签二次闪退修复、修补历史清空逻辑调整与全仓审计修复。

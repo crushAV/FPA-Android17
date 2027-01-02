@@ -4,6 +4,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -16,6 +17,9 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 
 /** iOS 风格缓出曲线：起步快、收尾柔，用于 Tab 与浮层转场。 */
 val FpaEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -88,6 +92,64 @@ object FpaMotion {
     val PressSpring = spring<Float>(
         dampingRatio = 0.55f,
         stiffness = Spring.StiffnessMedium
+    )
+
+    // ---- 弹簧物理动效令牌（6.1.6 起全局交互动效从 tween 迁移到可中断的弹簧）----
+
+    /** 首页四栏内容切换的横向位移：轻微阻尼、无过冲，与底栏拖动惯性呼应。 */
+    val TabSlideSpring = spring<IntOffset>(
+        dampingRatio = 0.86f,
+        stiffness = 520f,
+        visibilityThreshold = IntOffset.VisibilityThreshold
+    )
+
+    /** 首页四栏内容切换的缩放弹簧：收尾干脆，避免页面像“弹出来”。 */
+    val TabScaleSpring = spring<Float>(
+        dampingRatio = 0.9f,
+        stiffness = 520f,
+        visibilityThreshold = 0.001f
+    )
+
+    /** 普通浮层入场弹簧：轻微回弹，用于不可整页侧滑的面板。 */
+    val SheetEnterSpring = spring<Float>(
+        dampingRatio = 0.82f,
+        stiffness = 440f,
+        visibilityThreshold = 0.001f
+    )
+
+    /** 普通浮层退场弹簧：阻尼更高、收敛更快，避免关闭拖沓。 */
+    val SheetExitSpring = spring<Float>(
+        dampingRatio = 0.94f,
+        stiffness = 640f,
+        visibilityThreshold = 0.001f
+    )
+
+    /** 整页侧滑浮层开合弹簧：临界阻尼，不错过 0/1 边界，不产生裁切抖动。 */
+    val PageSlideSpring = spring<Float>(
+        dampingRatio = 1f,
+        stiffness = 500f,
+        visibilityThreshold = 0.001f
+    )
+
+    /** 预测性返回松手提交：短促临界阻尼弹簧，约等于原来的 120ms 提交节奏。 */
+    val BackCommitSpring = spring<Float>(
+        dampingRatio = 1f,
+        stiffness = 900f,
+        visibilityThreshold = 0.001f
+    )
+
+    /** 分段选择器指示块点击切换：带一点弹性，拖拽释放后从当前位置续接。 */
+    val SegmentedSnapSpring = spring<Dp>(
+        dampingRatio = 0.78f,
+        stiffness = 520f,
+        visibilityThreshold = 0.5.dp
+    )
+
+    /** 启动页副标题上浮：柔和阻尼，配合图标的低弹弹簧入场。 */
+    val SplashRiseSpring = spring<Float>(
+        dampingRatio = 0.8f,
+        stiffness = 260f,
+        visibilityThreshold = 0.05f
     )
 }
 

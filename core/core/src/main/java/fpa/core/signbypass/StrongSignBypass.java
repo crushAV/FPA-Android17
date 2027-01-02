@@ -20,6 +20,14 @@ class StrongSignBypass extends BaseNativeSignBypass {
     public boolean enable() throws Exception {
         // Java 层先装上，保证 PackageInfo 反序列化时签名已被替换。
         PMSignBypass.enableSignBypassByHook();
+        try {
+            // 补丁清单把 appComponentFactory 改成了 fpa.AppEntry；系统缓存里的
+            // ApplicationInfo 在我们的工厂被实例化前仍是补丁值。爱加密企业版等壳会
+            // 主动查询 ApplicationInfo / 反序列化结果做重打包检测，这里统一恢复为原壳类名。
+            AppInfoCompatHooks.installFactoryHooks();
+        } catch (Throwable t) {
+            FPAHook.log0(TAG, "hide appComponentFactory failed: " + t);
+        }
 
         String target = getRedirectTarget();
         if (!hasUsableRedirect(target)) {

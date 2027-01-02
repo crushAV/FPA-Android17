@@ -86,6 +86,8 @@ internal fun ModuleListCard(
                             text = stringResource(R.string.module_scope_recommended_tag),
                             style = MiuixTheme.textStyles.footnote2,
                             color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .background(
                                     accent.copy(alpha = 0.12f),

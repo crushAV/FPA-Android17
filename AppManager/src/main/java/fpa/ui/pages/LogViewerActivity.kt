@@ -17,6 +17,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -96,36 +98,62 @@ private class LogViewerState(
     private fun currentSourceId(): String =
         currentSource?.id ?: LogRepository.FRAMEWORK_SOURCE_ID
 
-    fun loadSources() {
+    private fun requireAllFiles(): Boolean {
+        if (Environment.isExternalStorageManager()) return true
+        showAllFilesPrompt = true
+        return false
+    }
+
+    fun loadSources(preferredSourceId: String? = LogRepository.FRAMEWORK_SOURCE_ID) {
         loading = true
+        loadingOlder = false
         val gen = ++generation
         Thread({
-            val loaded = LogRepository.loadSources(context, targetPackageName)
+            val loaded = try {
+                LogRepository.loadSources(context, targetPackageName)
+            } catch (t: Throwable) {
+                emptyList()
+            }
             main.post {
                 if (gen != generation) return@post
                 sources = loaded
-                var defaultSource = loaded.firstOrNull { it.id == LogRepository.FRAMEWORK_SOURCE_ID }
-                if (defaultSource == null && loaded.isNotEmpty()) defaultSource = loaded[0]
-                switchSource(defaultSource)
+                val preferred = preferredSourceId
+                var target = if (preferred.isNullOrEmpty()) null else loaded.firstOrNull { it.id == preferred }
+                if (target == null) target = loaded.firstOrNull { it.id == LogRepository.FRAMEWORK_SOURCE_ID }
+                if (target == null && loaded.isNotEmpty()) target = loaded[0]
+                switchSource(target)
             }
         }, "log-viewer-sources").start()
     }
 
+    /** 重新扫描日志源并重载当前来源，保留用户当前选择。 */
+    fun refresh() {
+        if (loading) return
+        loadSources(currentSource?.id ?: LogRepository.FRAMEWORK_SOURCE_ID)
+    }
+
     fun switchSource(source: LogModels.LogSourceItem?) {
         currentSource = source
-        val newReader = if (source == null) null else LogRepository.openReader(targetPackageName, source.id)
-        reader = newReader
         val gen = ++generation
+        reader = null
         entries.clear()
         loading = true
         loadingOlder = false
         reachedStart = false
+        pendingScrollToBottom = false
         Thread({
-            val page = if (newReader != null) newReader.loadPreviousPage(LOG_PAGE_SIZE) else emptyList()
+            var newReader: LogRepository.PagedLogReader? = null
+            val page = try {
+                newReader = if (source == null) null else LogRepository.openReader(targetPackageName, source.id)
+                newReader?.loadPreviousPage(LOG_PAGE_SIZE) ?: emptyList()
+            } catch (t: Throwable) {
+                emptyList()
+            }
             main.post {
                 if (gen != generation) return@post
+                reader = newReader
                 entries.clear()
-                for (item in page) entries.add(LogRow(item))
+                entries.addAll(page.map { LogRow(it) })
                 reachedStart = newReader == null || !newReader.hasMore()
                 loading = false
                 pendingScrollToBottom = page.isNotEmpty()
@@ -139,15 +167,16 @@ private class LogViewerState(
         loadingOlder = true
         val gen = generation
         Thread({
-            val page = current.loadPreviousPage(LOG_PAGE_SIZE)
+            val page = try {
+                current.loadPreviousPage(LOG_PAGE_SIZE)
+            } catch (t: Throwable) {
+                emptyList()
+            }
             main.post {
-                if (gen != generation) {
-                    loadingOlder = false
-                    return@post
-                }
+                // 切换来源/清空后旧线程不得写回，也不得改动新来源的 loadingOlder 状态
+                if (gen != generation) return@post
                 if (page.isNotEmpty()) {
-                    val rows = page.map { LogRow(it) }
-                    entries.addAll(0, rows)
+                    entries.addAll(0, page.map { LogRow(it) })
                 } else {
                     reachedStart = true
                 }
@@ -158,9 +187,14 @@ private class LogViewerState(
     }
 
     fun copyAll() {
+        if (!requireAllFiles()) return
         val sourceId = currentSourceId()
         Thread({
-            val text = LogRepository.readAllText(targetPackageName, sourceId)
+            val text = try {
+                LogRepository.readAllText(targetPackageName, sourceId)
+            } catch (t: Throwable) {
+                ""
+            }
             main.post {
                 if (text.isEmpty()) {
                     toast(R.string.log_viewer_empty_logs)
@@ -174,19 +208,25 @@ private class LogViewerState(
                 clipboard.setPrimaryClip(ClipData.newPlainText("FPA log", text))
                 toast(R.string.log_viewer_copied_format)
             }
-        }).start()
+        }, "log-viewer-copy").start()
     }
 
     fun shareAll() {
+        if (!requireAllFiles()) return
         val sourceId = currentSourceId()
         Thread({
-            val text = LogRepository.readAllText(targetPackageName, sourceId)
+            val text = try {
+                LogRepository.readAllText(targetPackageName, sourceId)
+            } catch (t: Throwable) {
+                ""
+            }
             if (text.isEmpty()) {
                 main.post { toast(R.string.log_viewer_empty_logs) }
                 return@Thread
             }
             val out = try {
-                File(context.cacheDir, "fpa-log-" + System.currentTimeMillis() + ".txt").also { file ->
+                // 复用固定缓存文件，避免每次导出在 cacheDir 累积大量 fpa-log 临时文件
+                File(context.cacheDir, "fpa-log-export.txt").also { file ->
                     FileOutputStream(file).use { fos -> fos.write(text.toByteArray(Charsets.UTF_8)) }
                 }
             } catch (t: Throwable) {
@@ -200,11 +240,13 @@ private class LogViewerState(
                         context.packageName + ".FileProvider",
                         out
                     )
-                    val intent = Intent(Intent.ACTION_SEND)
-                    intent.type = "text/plain"
-                    intent.putExtra(Intent.EXTRA_STREAM, uri)
-                    intent.putExtra(Intent.EXTRA_SUBJECT, targetLabel + " FPA log")
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, targetLabel + " FPA log")
+                        clipData = ClipData.newUri(context.contentResolver, "FPA log", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
                     context.startActivity(
                         Intent.createChooser(intent, context.getString(R.string.log_viewer_share_all))
                     )
@@ -212,31 +254,40 @@ private class LogViewerState(
                     toast(R.string.log_viewer_copy_failed)
                 }
             }
-        }).start()
+        }, "log-viewer-share").start()
     }
 
     fun requestClear() {
-        if (!Environment.isExternalStorageManager()) {
-            showAllFilesPrompt = true
-            return
-        }
+        if (!requireAllFiles()) return
         showClearConfirm = true
     }
 
     fun clearLogs() {
-        val sourceId = currentSourceId()
+        if (loading) return
         val source = currentSource
+        val sourceId = source?.id ?: LogRepository.FRAMEWORK_SOURCE_ID
         loading = true
+        loadingOlder = false
+        val gen = ++generation
         Thread({
-            val cleared = LogRepository.clearLogs(targetPackageName, sourceId)
+            val cleared = try {
+                LogRepository.clearLogs(targetPackageName, sourceId)
+            } catch (t: Throwable) {
+                false
+            }
             main.post {
+                if (gen != generation) return@post
                 if (!cleared) {
                     loading = false
                     toast(R.string.log_viewer_clear_failed)
                     return@post
                 }
                 toast(R.string.log_viewer_cleared)
-                switchSource(source)
+                if (currentSource?.id == sourceId) {
+                    switchSource(source)
+                } else {
+                    loading = false
+                }
             }
         }, "log-viewer-clear").start()
     }
@@ -253,8 +304,15 @@ private class LogViewerState(
             context.startActivity(fallback)
         }
     }
+
+    /** Activity 销毁时作废后台线程回调，避免旧页面继续持有 Context 或更新已销毁页面。 */
+    fun dispose() {
+        generation++
+        reader = null
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -273,8 +331,13 @@ private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
     }
 
     LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            if (index <= 3) state.loadOlder()
+        snapshotFlow {
+            val info = listState.layoutInfo
+            Triple(listState.firstVisibleItemIndex, info.visibleItemsInfo.size, info.totalItemsCount)
+        }.collect { (first, visible, total) ->
+            // 顶部附近正常翻页；日志不足一屏时继续补页，避免无法滚动就永远只剩一页
+            val allVisible = total > 0 && visible >= total
+            if (first <= 3 || allVisible) state.loadOlder()
         }
     }
 
@@ -284,26 +347,41 @@ private fun LogViewerScreen(state: LogViewerState, onBack: () -> Unit) {
             subtitle = state.targetLabel,
             onBack = onBack
         ) {
-            Row(
+            // 英文/喵喵语言下按钮文案更长：自动换行，避免右侧按钮被挤出屏幕无法点击
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = spacing.horizontal),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.Start,
+                verticalArrangement = Arrangement.Center
             ) {
                 TextButton(text = context.getString(R.string.log_viewer_copy_all), onClick = { state.copyAll() })
                 TextButton(text = context.getString(R.string.log_viewer_export_share), onClick = { state.shareAll() })
-                TextButton(text = context.getString(R.string.log_viewer_clear), onClick = { state.requestClear() })
+                TextButton(
+                    text = context.getString(R.string.log_viewer_refresh),
+                    onClick = { state.refresh() },
+                    enabled = !state.loading
+                )
+                TextButton(
+                    text = context.getString(R.string.log_viewer_clear),
+                    onClick = { state.requestClear() },
+                    enabled = !state.loading
+                )
             }
             val sourceLabel = state.currentSource?.displayName
                 ?: context.getString(R.string.log_viewer_framework_label)
+            val sourceText = context.getString(R.string.log_viewer_current_source_format, sourceLabel) +
+                if (state.sources.size > 1) " ▾" else ""
             Text(
-                text = context.getString(R.string.log_viewer_current_source_format, sourceLabel),
+                text = sourceText,
                 style = MiuixTheme.textStyles.footnote1,
                 color = accent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(horizontal = spacing.horizontal, vertical = 4.dp)
-                    .clickable {
-                        if (state.sources.isNotEmpty()) state.showSourcePicker = true
+                    .clickable(enabled = !state.loading && state.sources.size > 1) {
+                        state.showSourcePicker = true
                     }
             )
             if (state.loadingOlder || state.loading) {
@@ -429,6 +507,8 @@ private fun LogEntryCard(row: LogRow) {
 /** 日志查看页宿主 Activity（原来的 LogViewerActivity + LogViewerAdapter）。 */
 class LogViewerActivity : FpaActivity() {
 
+    private var viewerState: LogViewerState? = null
+
     companion object {
         private const val EXTRA_TARGET_PACKAGE = "target_package"
         private const val EXTRA_TARGET_LABEL = "target_label"
@@ -453,11 +533,18 @@ class LogViewerActivity : FpaActivity() {
         }
         if (targetLabel.isNullOrEmpty()) targetLabel = targetPackageName
         val state = LogViewerState(this, targetPackageName, targetLabel)
+        viewerState = state
         state.loadSources()
         setContent {
             FpaPageTheme {
                 LogViewerScreen(state = state, onBack = { finish() })
             }
         }
+    }
+
+    override fun onDestroy() {
+        viewerState?.dispose()
+        viewerState = null
+        super.onDestroy()
     }
 }

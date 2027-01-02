@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
@@ -143,16 +146,11 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
             },
             trailingIcon = if (state.query.isNotEmpty()) {
                 {
-                    IconButton(
-                        onClick = { actions.updateQuery("") },
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_clear),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = accent
-                        )
-                    }
+                    // 与仓库/模块搜索框保持一致：TextButton 让“清除/扫掉”等文案按内容自适应，不被固定 IconButton 裁切。
+                    TextButton(
+                        text = stringResource(R.string.common_clear),
+                        onClick = { actions.updateQuery("") }
+                    )
                 }
             } else null
         )
@@ -372,6 +370,7 @@ private fun ShizukuStatusBar(state: MainUiState, onClick: () -> Unit) {
     ) {
         Row(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .clip(CircleShape)
                 .background(bg)
                 .clickable(onClick = onClick)
@@ -388,7 +387,9 @@ private fun ShizukuStatusBar(state: MainUiState, onClick: () -> Unit) {
             Text(
                 text = text,
                 style = MiuixTheme.textStyles.footnote1,
-                color = fg
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -429,6 +430,7 @@ private fun AllFilesBanner(onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppCard(item: PatchedAppItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
@@ -477,9 +479,9 @@ private fun AppCard(item: PatchedAppItem, modifier: Modifier = Modifier, onClick
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Tag(text = item.coreLabel, background = accent, alpha = 0.12f)
                     Tag(text = stringResource(R.string.apps_patch_tag_format, item.patchVersionCode), background = colors.tertiaryContainer, alpha = 1f, textColor = colors.onTertiaryContainer)

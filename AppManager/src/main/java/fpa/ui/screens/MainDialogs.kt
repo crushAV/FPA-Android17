@@ -2,7 +2,8 @@ package fpa.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -16,6 +17,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.ui.res.stringResource
 import `fun`.fpa.R
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PermissionDialog(
     title: String,
@@ -37,7 +39,7 @@ fun PermissionDialog(
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
@@ -74,6 +76,7 @@ fun DebugNoticeDialog(title: String, message: String, onDismiss: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserServiceDialog(
     title: String,
@@ -94,7 +97,7 @@ fun UserServiceDialog(
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurface
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     horizontalArrangement = Arrangement.End
                 ) {

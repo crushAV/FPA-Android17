@@ -151,6 +151,7 @@
     <string name="log_viewer_copy_failed">没叼成喵</string>
     <string name="log_viewer_empty_logs">现在一根猫毛日志都没有喵</string>
     <string name="log_viewer_clear">把日志清空喵</string>
+    <string name="log_viewer_refresh">刷新喵</string>
     <string name="log_viewer_clear_confirm_title">清空日志喵？</string>
     <string name="log_viewer_clear_confirm_message">要把「%1$s」下面的日志文件全部扫走，扫掉就找不回来啦喵。</string>
     <string name="log_viewer_cleared">日志扫干净啦喵</string>
@@ -221,7 +222,7 @@
     <string name="repo_search_hint">搜模块猫、猫作者或猫描述</string>
     <string name="repo_sort_default">本喵默认排法</string>
     <string name="repo_sort_updated">按舔毛时间排</string>
-    <string name="repo_filter_by_app">按能挠的应用筛一筛</string>
+    <string name="repo_filter_by_app">按应用筛喵</string>
     <string name="repo_filter_active_format">筛选中：%1$s</string>
     <string name="repo_loading">正在从镜像猫窝叼列表…</string>
     <string name="repo_empty">没有合本喵口味的模块猫</string>

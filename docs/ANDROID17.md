@@ -29,6 +29,17 @@
 - **Baseline Profile**：`:baselineprofile` 模块当前提供首页冷启动生成器（Macrobenchmark 1.5.0），可按需扩展
   Tab 切换、仓库列表与修补配置路径；生成任务需连接设备或配置托管设备。
 
+## 6.1.6 动效与日志查看
+
+- **弹簧动效**：`FpaMotion` 新增 `TabSlideSpring` / `TabScaleSpring` / `SheetEnterSpring` / `SheetExitSpring` /
+  `PageSlideSpring` / `BackCommitSpring` / `SegmentedSnapSpring` / `SplashRiseSpring`。首页 Tab 位移缩放、返回提交、
+  `FpaSheet` 整页与普通浮层开合、加载遮罩退出、签名表单关闭、分段指示块与启动页副标题统一使用可中断弹簧；
+  透明度/颜色继续使用 `fpaTween`，系统预测性返回跟手拖动仍是线性插值。
+- **日志查看器**：顶部按钮区使用 `FlowRow` 适配长文案；来源加载/翻页/复制/分享/清空均在后台线程执行并用
+  generation 丢弃过期回调；复制/分享/清空需「所有文件访问权限」；导出复用固定缓存文件 `fpa-log-export.txt`。
+- **加固壳诊断**：壳前阶段通过 `ActivityManager.getHistoricalProcessExitReasons` 记录上次退出原因（reason/status/desc/trace）
+  到 `_framework/logs.log`，无 root 也可从日志查看器读取；Strong 档同时恢复 `ApplicationInfo.appComponentFactory`。
+
 ## 模块开发者注意：MessageQueue 无锁实现
 
 Android 17 对 `targetSdk 37` 应用启用新的无锁 `MessageQueue`，`mQueue` / `mMessages` / `mBlocked` 等私有字段可能

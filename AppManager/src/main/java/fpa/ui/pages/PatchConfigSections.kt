@@ -461,16 +461,10 @@ internal fun EmbedModulesSheet(
                 },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
-                        IconButton(
-                            onClick = { query = "" },
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Text(
-                                text = context.getString(R.string.common_clear),
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = accent
-                            )
-                        }
+                        TextButton(
+                            text = context.getString(R.string.common_clear),
+                            onClick = { query = "" }
+                        )
                     }
                 } else null
             )

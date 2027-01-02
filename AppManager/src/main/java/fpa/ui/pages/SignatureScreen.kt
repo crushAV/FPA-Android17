@@ -108,7 +108,7 @@ fun SignatureScreen(onBack: () -> Unit) {
         enabled = form != null && !formClosing,
         onSettle = { formClosing = true },
         onCommit = { progress ->
-            progress.animateTo(1f, fpaTween(FpaMotion.SIGNATURE_FORM_CLOSE))
+            progress.animateTo(1f, FpaMotion.BackCommitSpring)
             form = null
             formClosing = false
             progress.snapTo(0f)
@@ -357,7 +357,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                 if (!formClosing) {
                     formClosing = true
                     scope.launch {
-                        formBack.animateTo(1f, fpaTween(FpaMotion.SIGNATURE_FORM_CLOSE))
+                        formBack.animateTo(1f, FpaMotion.BackCommitSpring)
                         form = null
                         formClosing = false
                         formBack.snapTo(0f)
