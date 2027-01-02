@@ -1,5 +1,29 @@
 # Changelog
 
+## [5.9.6] - 2027-01-02
+
+兼容性修复与体验增强版本：修复爱加密企业加固启动闪退与普通模式模块作用域失效，补齐 XPatch / NPatch 过签档位，完善模块仓库筛选搜索与首页补丁历史。
+
+### 兼容性与过签
+
+- 爱加密企业加固修复：纠正 `s.h.e.l.l.*` 被误判为 360 的问题，改为识别为 `ijiami`；`AppEntry` 对爱加密原工厂改为先完成 `instantiateClassLoader`，再加载 FPA core、Hook 与模块，避免 FPA 初始化抢在壳解壳/安装 ClassLoader 之前导致启动闪退
+- 普通模式模块作用域修复：`ModuleLoader` 在 Android 11+ 包可见性导致 `getPackageInfo` 不可见时，改用“安装目录 `base.apk` 路径归属 + `getPackageArchiveInfo` 包名一致”校验已安装模块，保留 `files/fpa_modules` 私有白名单，不再整批拒绝已安装模块
+- NPatch 档位对齐最新上游：Basic 补齐 Java IO/File 路径外观与原生 open 重定向；High 补齐原 AppComponentFactory 恢复、`getPackageArchiveInfo` / `getPackageInfo` / `getApplicationInfo` / `hasSigningCertificate` / `checkSignatures` 与安装来源/摘要外观；Extreme 叠加 `PackageInfo(Parcel/Creator)`、`ApplicationInfo(Parcel)` 与 raw svc 观察器；Seccomp 档使用纯 Seccomp-BPF + SIGSYS 并支持模块原生库加载后刷新范围；360 类壳使用 minimal native hook，32 位环境降级
+- XPatch 档位对齐最新上游：新增 `none` 档（0），保留 seccomp / dobby / mix / plt 四档；补齐 Java 侧原工厂还原、APK 路径访问器、文件路径外观、签名摘要与安装来源钩子
+- Native 新增 `enable_io_redirect_np_minimal` 与 `refresh_seccomp_module_ranges` 导出，并同步 `NativeCalls`、档位说明与三语文案
+
+### 模块仓库与首页历史
+
+- 模块仓库「按适用应用」筛选新增实时搜索框：按应用名 + 包名忽略大小写过滤，支持一键清除与无结果空态
+- 首页右上角固定「添加应用」改为「刷新 + 修补历史」，添加应用移至右下角液态玻璃底栏上方的悬浮按钮并避开导航栏安全区
+- 新增 `PatchHistoryStore` 与 `PatchHistoryScreen`：每次成功修补保存历史记录与产物副本（优先硬链接节省空间，最多 30 条 / 1 GiB，自动清理最旧记录），支持重新安装、分享、导出、删除、清空缺失记录与缺失状态提示
+
+### 问题修复与优化
+
+- 修正加固壳厂商识别、初始化失败降级日志与普通/独立模式模块路径处理
+- 历史页导出复用 `LastPatchExport` 持久化 SAF 目录与默认输出目录逻辑；拆分 APK 历史支持解包后安装
+- 同步更新版本号（versionCode 68 / versionName 5.9.6）、README 与 Android 17 适配文档
+
 ## [5.9.5] - 2027-01-02
 
 过签稳定性与安全边界修复版本：收紧 Android 17 strong / GOTBinder 过签链路、启动降级与诊断，并加固桥接、模块加载、文件读取和临时目录隔离。

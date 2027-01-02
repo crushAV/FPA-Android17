@@ -119,8 +119,8 @@ public class ModuleLoader {
             throw new SecurityException("module APK missing or empty: " + apkPath);
         }
 
+        PackageManager packageManager = context.getPackageManager();
         try {
-            PackageManager packageManager = context.getPackageManager();
             PackageInfo info = packageManager.getPackageInfo(packageName, 0);
             if (info != null && info.applicationInfo != null
                     && !TextUtils.isEmpty(info.applicationInfo.sourceDir)) {
@@ -130,7 +130,13 @@ public class ModuleLoader {
                 }
             }
         } catch (Exception ignored) {
-            // 未安装的包只可能是补丁包内置模块，继续检查私有目录白名单。
+            // Android 11+ 包可见性：普通补丁清单只声明了管理器 fun.fpa 的 <queries>，
+            // 没有声明模块包，getPackageInfo(模块包名) 会抛 NameNotFoundException。
+            // 不能因此把已安装模块全部拒绝，改走下面的 APK 自身/路径归属校验。
+        }
+
+        if (isInstalledPackageArchive(candidate, packageName, packageManager)) {
+            return;
         }
 
         File embeddedDir = new File(context.getFilesDir(), "fpa_modules").getCanonicalFile();
@@ -142,6 +148,41 @@ public class ModuleLoader {
         }
         throw new SecurityException("module path is neither installed package sourceDir nor embedded module: "
                 + apkPath + " package=" + packageName);
+    }
+
+    /**
+     * 包可见性受限时的已安装模块校验。
+     *
+     * 要求同时满足：
+     * 1. 规范化路径位于系统安装应用目录的 base.apk；
+     * 2. 父目录名以 "<packageName>-" 开头（Android 的 /data/app/.../<pkg>-<hash>/ 结构）；
+     * 3. 用 PackageManager 解析该 APK 得到的包名与请求包名完全一致。
+     *
+     * 这样既不会信任共享存储 scope JSON 中的任意路径，也不依赖跨包可见性。
+     */
+    private static boolean isInstalledPackageArchive(File candidate, String packageName,
+                                                     PackageManager packageManager) {
+        try {
+            String path = candidate.getPath();
+            if (!"base.apk".equals(candidate.getName())) {
+                return false;
+            }
+            if (!(path.startsWith("/data/app/") || path.startsWith("/mnt/expand/"))) {
+                return false;
+            }
+            File parent = candidate.getParentFile();
+            if (parent == null || parent.getName() == null
+                    || !parent.getName().startsWith(packageName + "-")) {
+                return false;
+            }
+            PackageInfo archive = packageManager.getPackageArchiveInfo(path, 0);
+            if (archive == null || archive.packageName == null) {
+                return false;
+            }
+            return packageName.equals(archive.packageName);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**

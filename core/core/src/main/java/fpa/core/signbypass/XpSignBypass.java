@@ -31,11 +31,26 @@ class XpSignBypass extends BaseNativeSignBypass {
     @Override
     public boolean enable() throws Exception {
         String target = getRedirectTarget();
+        // Java 侧对齐 XPatch 最新实现：
+        // PMSignBypass 负责 Parcel/getPackageInfo/checkSignatures/hasSigningCertificate/
+        // 安装来源/摘要等签名外观；AppInfoCompatHooks 补齐上游 AppInfoHooks 的工厂还原，
+        // 以及文件/APK 路径外观，避免应用直接读补丁包路径时看到 fpa.AppEntry。
         PMSignBypass.enableSignBypassByHook();
+        if (type >= AppEnv.BYPASS_SIGN_MIX
+                || AppEnv.resolveSignBypassEnhanceLevel() >= AppEnv.SIGN_BYPASS_ENHANCE_STANDARD) {
+            PMSignBypass.ensureStandardEnhanceHooks();
+        }
+        PMSignBypass.ensureGetPackageInfoHook();
+        AppInfoCompatHooks.installFactoryHooks();
+        AppInfoCompatHooks.installApplicationInfoHooks();
+        AppInfoCompatHooks.installApkPathHooks();
+        AppInfoCompatHooks.installFileAccessorHooks();
         // 与 XPatch 源码一致：没有原包或 selfApk 时 native 重定向无意义，直接跳过。
         if (AppEnv.selfApk == null || target == null || target.isEmpty()
                 || !new java.io.File(target).isFile()) {
             FPAHook.log0("FPA", "xp native redirect skipped: no usable origin apk, java layer only");
+            DiagnosticEvents.record("bypass", "xp_engine_start", "degraded",
+                    "type=" + type + " reason=origin_apk_missing");
             return true;
         }
         DiagnosticEvents.record("bypass", "xp_engine_start", "running",

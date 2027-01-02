@@ -216,8 +216,10 @@ public class FPAInit {
             factory = factory.trim();
             String lower = factory.toLowerCase(java.util.Locale.ROOT);
             String vendor;
-            if (lower.startsWith("s.h.e.l.l.")
-                    || lower.startsWith("com.stub.stubapp")
+            if (lower.startsWith("s.h.e.l.l.")) {
+                // 爱加密（Ijiami）企业版壳的 AppComponentFactory 特征；过去误归到了 360。
+                vendor = "ijiami";
+            } else if (lower.startsWith("com.stub.stubapp")
                     || lower.startsWith("com.qihoo.")) {
                 vendor = "360";
             } else if (lower.startsWith("com.secneo.")) {

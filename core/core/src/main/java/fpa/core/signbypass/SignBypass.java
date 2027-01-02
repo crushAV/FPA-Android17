@@ -10,7 +10,7 @@ import fpa.hook.FPAHook;
  * 各引擎的档位编号含义不同，由 {@link BypassEngineRegistry} 的插件按 engine 分派：
  * - FPA：0 none / 1 seccomp / 2 hook / 3 mix / 5 strong
  * - NPatch：0 关闭 / 1 basic / 2 high / 3 extreme / 4 seccomp
- * - XPatch：1 seccomp / 2 dobby / 3 mix / 4 plt
+ * - XPatch：0 none / 1 seccomp / 2 dobby / 3 mix / 4 plt
  * - GOTBinder：1 binder_safe
  *
  * 生命周期：normalize → coerce → native 自检 → 不可用时记录错误码并降级 → enable → 结构化事件。

@@ -45,6 +45,10 @@ public class PMSignBypass {
     /** native hook 本身幂等，但回调会被重复追加，这里兜住重复初始化（需线程安全）。 */
     private static final java.util.concurrent.atomic.AtomicBoolean hooksInstalled =
             new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean getPackageInfoHookInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean standardHooksInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean();
     /** checkSignatures 首次命中日志标记。 */
     private static volatile boolean checkSignaturesHitLogged;
     private static volatile boolean hasSigningCertificateHitLogged;
@@ -83,13 +87,12 @@ public class PMSignBypass {
             hookPackageArchiveInfo();
             int enhanceLevel = AppEnv.resolveSignBypassEnhanceLevel();
             if (enhanceLevel >= AppEnv.SIGN_BYPASS_ENHANCE_STANDARD) {
-                hookSignatureDigest();
-                hookInstallSourceInfo();
+                ensureStandardEnhanceHooks();
             }
             // 全部 getPackageInfo 重载属于高风险增强：只给 strong / GOTBINDER 或显式开启，
             // 并且只处理查询本包的结果，避免对其它包做 ZipFile 读取导致启动卡死。
             if (enhanceLevel >= AppEnv.SIGN_BYPASS_ENHANCE_FULL) {
-                hookPackageManagerGetPackageInfo();
+                ensureGetPackageInfoHook();
             }
             // 确认 hook 真的装上了；成功时也必须留一条记录，
             // 否则无法从日志区分「hook 未生效」与「应用没调用」。
@@ -172,6 +175,38 @@ public class PMSignBypass {
             }
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "skip ApplicationPackageManager hook: " + t);
+        }
+    }
+
+    /**
+     * 强制补齐 getPackageInfo 入口，供 NPatch High/Extreme 与 XPatch 档位使用。
+     *
+     * auto 策略默认只给 FPA strong / GOTBinder 打开完整 getPackageInfo，但 NPatch/XPatch
+     * 的 High 及以上本身就是“更严格的 PM 校验档位”，需要显式补齐这一层。
+     */
+    public static void ensureGetPackageInfoHook() {
+        if (!getPackageInfoHookInstalled.compareAndSet(false, true)) {
+            return;
+        }
+        hookPackageManagerGetPackageInfo();
+    }
+
+    /**
+     * 强制补齐签名摘要与安装来源外观 hook，供 XPatch / NPatch 档位对齐上游使用。
+     */
+    public static void ensureStandardEnhanceHooks() {
+        if (!standardHooksInstalled.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            hookSignatureDigest();
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "hookSignatureDigest failed: " + t);
+        }
+        try {
+            hookInstallSourceInfo();
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "hookInstallSourceInfo failed: " + t);
         }
     }
 

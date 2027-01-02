@@ -86,17 +86,24 @@ public class AppEntry extends AppComponentFactory {
         AppComponentFactory delegate = resolveDelegate();
         if (delegate != null) {
             try {
-                return delegate.instantiateClassLoader(cl, aInfo);
+                ClassLoader result = delegate.instantiateClassLoader(cl, aInfo);
+                // 爱加密等加固壳的原工厂要在这里完成解壳/安装 ClassLoader；
+                // 等它返回后再加载 FPA core，避免早期 Hook 干扰壳流程。
+                AppStubLoader.loadDeferredCore();
+                return result;
             } catch (Throwable t) {
                 AppStubLoader.bootstrapLog(TAG, "delegate instantiateClassLoader failed: " + t);
             }
         }
+        AppStubLoader.loadDeferredCore();
         return super.instantiateClassLoader(cl, aInfo);
     }
 
     @Override
     public Application instantiateApplication(ClassLoader cl, String className)
             throws ClassNotFoundException, IllegalAccessException, InstantiationException {
+        // 保底：某些系统路径若不经过 instantiateClassLoader，在 Application 创建前补上延迟初始化。
+        AppStubLoader.loadDeferredCore();
         AppComponentFactory delegate = resolveDelegate();
         if (delegate != null) {
             try {

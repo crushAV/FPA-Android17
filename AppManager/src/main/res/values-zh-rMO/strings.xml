@@ -80,9 +80,9 @@
     <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
     <string name="patch_bypass_gb_minimal">Binder 猫爪改写</string>
     <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三只重定向猫爪</string>
-    <string name="patch_bypass_engine_npatch_hint">叠上 Java IO 重定向和 PM 层猫爪 hook，seccomp 档用纯 Seccomp-BPF + SIGSYS 信号重定向喵</string>
+    <string name="patch_bypass_engine_npatch_hint">对齐 NPatch 上游 Lv0-Lv4 喵：Java IO/路径外观 + 原生 open 重定向，High 起补原工厂和 PM 严格校验，Extreme 加 Parcel/ApplicationInfo 与 raw svc 观察，Seccomp 用纯 Seccomp-BPF + SIGSYS 并刷新模块范围喵</string>
     <string name="patch_bypass_engine_gotbinder_hint">拦截 libbinder 的 ioctl，当场改 PM 应答；不换缓冲指针，最坏也就是没挠中喵</string>
-    <string name="patch_bypass_engine_xpatch_hint">主打 libc 猫爪 hook（openat2 + stat 伪装 + maps 过滤），另用 GOT/PLT 槽位改写应对内联 svc 调用喵</string>
+    <string name="patch_bypass_engine_xpatch_hint">对齐 XPatch 1-4 档喵：seccomp / dobby / mix / plt，又补上 Java 原工厂还原、签名外观和 APK 路径访问器喵</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
@@ -484,4 +484,25 @@
     <string name="module_scope_enabled_recommended_format">已经开好 %1$d 个推荐模块啦喵</string>
     <string name="patch_embed_modules_confirm_format">确定 · 拣咗 %1$d 个喵</string>
     <string name="patch_android17_large_screen_warning">目标应用 targetSdk %1$d：Android 17 喺大屏/折叠屏会忽略固定方向同不可调整大小嘅设置，若果出现布局异常，系目标应用未适配。</string>
+    <string name="repo_filter_search_hint">搜应用名或包名喵</string>
+    <string name="repo_filter_no_match">没找到匹配的应用喵</string>
+    <string name="patch_history_title">修补历史喵</string>
+    <string name="patch_history_subtitle_format">%1$d 条 · %2$s 喵</string>
+    <string name="patch_history_empty">还没有修补历史喵，成功修补后会自动记下来喵</string>
+    <string name="patch_history_missing">产物文件不见喵</string>
+    <string name="patch_history_install">安装喵</string>
+    <string name="patch_history_install_preparing">准备安装喵…</string>
+    <string name="patch_history_share">分享喵</string>
+    <string name="patch_history_export">导出喵</string>
+    <string name="patch_history_delete">删除喵</string>
+    <string name="patch_history_clear_missing">清空缺失喵</string>
+    <string name="patch_history_cleared_missing_format">清理了 %1$d 条缺失记录喵</string>
+    <string name="patch_history_no_missing">没有缺失记录喵</string>
+    <string name="patch_history_delete_confirm_title">删掉这条历史记录喵？</string>
+    <string name="patch_history_delete_confirm_message">对应的产物副本也一起删掉，恢复不了喵。</string>
+    <string name="patch_history_action_failed">没成功喵：%1$s</string>
+    <string name="patch_history_exported_format">导出到 %1$s 喵</string>
+    <string name="patch_history_dynamic">动态加载喵</string>
+    <string name="patch_history_standalone">独立模式喵</string>
+    <string name="patch_history_normal">普通模式喵</string>
 </resources>

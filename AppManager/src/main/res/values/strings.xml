@@ -80,9 +80,9 @@
     <string name="patch_bypass_engine_xpatch">XPatch</string>
     <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
     <string name="patch_bypass_gb_minimal">Binder 改写</string>
-    <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">叠加 Java IO 重定向与 PM 层 hook，seccomp 档采用纯 Seccomp-BPF + SIGSYS 信号重定向</string>
+    <string name="patch_bypass_engine_fpa_hint">FPA 自带的 seccomp / inline hook / mix 三套重定向</string>    <string name="patch_bypass_engine_npatch_hint">对齐 NPatch 上游 Lv0-Lv4：Java IO/路径外观 + 原生 open 重定向，High 起补齐原工厂恢复与 PM 严格校验，Extreme 叠加 Parcel/ApplicationInfo 与 raw svc 观察，Seccomp 档使用纯 Seccomp-BPF + SIGSYS 并支持刷新模块范围</string>
     <string name="patch_bypass_engine_gotbinder_hint">拦截 libbinder 的 ioctl，就地改写 PM 查询应答；不改缓冲指针，最坏情况只是不生效</string>
-    <string name="patch_bypass_engine_xpatch_hint">以 libc hook 为主（openat2 + stat 伪装 + maps 过滤），另有 GOT/PLT 槽改写应对内联 svc 调用</string>
+    <string name="patch_bypass_engine_xpatch_hint">对齐 XPatch 1-4 档：seccomp / dobby（openat2 + stat 伪装 + maps 过滤）/ mix（dobby + PLT）/ plt，并补齐 Java 侧原工厂还原、签名外观与 APK 路径访问器</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
@@ -484,4 +484,25 @@
     <string name="module_scope_enabled_recommended_format">已启用 %1$d 个推荐模块</string>
     <string name="patch_embed_modules_confirm_format">确定 · 已选 %1$d 个</string>
     <string name="patch_android17_large_screen_warning">目标应用 targetSdk %1$d：Android 17 在大屏/折叠屏上会忽略固定方向与不可调整大小设置，若出现布局异常属于目标应用尚未适配。</string>
+    <string name="repo_filter_search_hint">搜索应用名称或包名</string>
+    <string name="repo_filter_no_match">没有匹配的应用</string>
+    <string name="patch_history_title">修补历史</string>
+    <string name="patch_history_subtitle_format">%1$d 条 · %2$s</string>
+    <string name="patch_history_empty">暂无修补历史，成功修补后会自动记录</string>
+    <string name="patch_history_missing">产物文件已丢失</string>
+    <string name="patch_history_install">安装</string>
+    <string name="patch_history_install_preparing">正在准备安装…</string>
+    <string name="patch_history_share">分享</string>
+    <string name="patch_history_export">导出</string>
+    <string name="patch_history_delete">删除</string>
+    <string name="patch_history_clear_missing">清空缺失</string>
+    <string name="patch_history_cleared_missing_format">已清理 %1$d 条缺失记录</string>
+    <string name="patch_history_no_missing">没有缺失记录</string>
+    <string name="patch_history_delete_confirm_title">删除这条历史记录？</string>
+    <string name="patch_history_delete_confirm_message">对应的产物副本也会一起删除，且不可恢复。</string>
+    <string name="patch_history_action_failed">操作失败：%1$s</string>
+    <string name="patch_history_exported_format">已导出到 %1$s</string>
+    <string name="patch_history_dynamic">动态加载</string>
+    <string name="patch_history_standalone">独立模式</string>
+    <string name="patch_history_normal">普通模式</string>
 </resources>

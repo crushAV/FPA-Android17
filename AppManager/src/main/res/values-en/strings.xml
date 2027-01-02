@@ -81,9 +81,9 @@
     <string name="patch_bypass_engine_gotbinder">GOTBinder</string>
     <string name="patch_bypass_gb_minimal">Binder rewrite</string>
     <string name="patch_bypass_engine_fpa_hint">FPA built-in seccomp / inline hook / mix redirections</string>
-    <string name="patch_bypass_engine_npatch_hint">Adds Java IO redirection and PM hooks; the seccomp level uses a pure Seccomp-BPF + SIGSYS trap redirect</string>
+    <string name="patch_bypass_engine_npatch_hint">Aligned with NPatch Lv0-Lv4: Java IO/path facade + native open redirect; High adds factory restore and strict PM checks; Extreme adds Parcel/ApplicationInfo and raw svc observation; Seccomp uses pure Seccomp-BPF + SIGSYS with module-range refresh</string>
     <string name="patch_bypass_engine_gotbinder_hint">Intercepts libbinder ioctl and rewrites PM replies in place; never swaps the buffer pointer</string>
-    <string name="patch_bypass_engine_xpatch_hint">libc hooks (openat2 + stat spoofing + maps filtering) plus GOT/PLT slot patching for inline svc calls</string>
+    <string name="patch_bypass_engine_xpatch_hint">Aligned with XPatch tiers 1-4: seccomp / dobby (openat2 + stat spoofing + maps filtering) / mix (dobby + PLT) / plt, plus Java factory restore, signature facade and APK path accessors</string>
     <string name="patch_bypass_none">none</string>
     <string name="patch_bypass_seccomp">seccomp</string>
     <string name="patch_bypass_hook">hook</string>
@@ -485,4 +485,25 @@ Choose merge or replace next; a snapshot of current settings is saved before imp
     <string name="module_scope_enabled_recommended_format">Enabled %1$d recommended modules</string>
     <string name="patch_embed_modules_confirm_format">Confirm · %1$d selected</string>
     <string name="patch_android17_large_screen_warning">Target app targetSdk %1$d: Android 17 ignores fixed orientation and non-resizable opt-outs on large/foldable screens; layout issues mean the target app has not adapted yet.</string>
+    <string name="repo_filter_search_hint">Search app name or package</string>
+    <string name="repo_filter_no_match">No matching apps</string>
+    <string name="patch_history_title">Patch history</string>
+    <string name="patch_history_subtitle_format">%1$d items · %2$s</string>
+    <string name="patch_history_empty">No patch history yet. Successful patches will appear here automatically.</string>
+    <string name="patch_history_missing">Artifact missing</string>
+    <string name="patch_history_install">Install</string>
+    <string name="patch_history_install_preparing">Preparing install…</string>
+    <string name="patch_history_share">Share</string>
+    <string name="patch_history_export">Export</string>
+    <string name="patch_history_delete">Delete</string>
+    <string name="patch_history_clear_missing">Clear missing</string>
+    <string name="patch_history_cleared_missing_format">Removed %1$d missing records</string>
+    <string name="patch_history_no_missing">No missing records</string>
+    <string name="patch_history_delete_confirm_title">Delete this history record?</string>
+    <string name="patch_history_delete_confirm_message">The artifact copy will also be deleted and cannot be recovered.</string>
+    <string name="patch_history_action_failed">Action failed: %1$s</string>
+    <string name="patch_history_exported_format">Exported to %1$s</string>
+    <string name="patch_history_dynamic">Dynamic loader</string>
+    <string name="patch_history_standalone">Standalone</string>
+    <string name="patch_history_normal">Standard</string>
 </resources>

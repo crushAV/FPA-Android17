@@ -39,7 +39,7 @@ public final class BypassAlias {
         return switch (engine) {
             case ENGINE_FPA -> (type >= TYPE_DISABLE && type <= TYPE_MIX) || type == TYPE_STRONG;
             case ENGINE_NPATCH -> type >= TYPE_DISABLE && type <= TYPE_PLT;
-            case ENGINE_XPATCH -> type >= TYPE_SECCOMP && type <= TYPE_PLT;
+            case ENGINE_XPATCH -> type >= TYPE_DISABLE && type <= TYPE_PLT;
             case ENGINE_GOTBINDER -> type == TYPE_SECCOMP;
             default -> false;
         };
@@ -110,6 +110,7 @@ public final class BypassAlias {
                 default -> "seccomp_v";
             };
             case ENGINE_XPATCH -> switch (type) {
+                case TYPE_DISABLE -> "off";
                 case TYPE_SECCOMP -> "seccomp_only";
                 case TYPE_HOOK -> "hook_only";
                 case TYPE_MIX -> "mix";

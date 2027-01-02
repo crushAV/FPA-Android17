@@ -69,6 +69,7 @@ internal fun engineLevels(engine: Int): List<Pair<Int, Int>> = when (engine) {
         PatchConfig.BYPASS_SIGN_PLT to R.string.patch_bypass_np_seccomp
     )
     PatchConfig.BYPASS_ENGINE_XPATCH -> listOf(
+        PatchConfig.BYPASS_SIGN_DISABLE to R.string.patch_bypass_none,
         PatchConfig.BYPASS_SIGN_SECCOMP to R.string.patch_bypass_seccomp,
         PatchConfig.BYPASS_SIGN_HOOK to R.string.patch_bypass_hook,
         PatchConfig.BYPASS_SIGN_MIX to R.string.patch_bypass_mix,

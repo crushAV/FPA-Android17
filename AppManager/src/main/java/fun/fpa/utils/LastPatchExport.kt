@@ -191,7 +191,7 @@ object LastPatchExport {
                 }
                 FileUtils.delete(backupDir)
             }
-            LastPatchInfo(
+            val info = LastPatchInfo(
                 packageName = config.packageName,
                 appName = appName,
                 savedAt = savedAt,
@@ -201,6 +201,21 @@ object LastPatchExport {
                 sizeBytes = payloadSize,
                 split = isSplit
             )
+            try {
+                PatchHistoryStore.record(
+                    appContext,
+                    config,
+                    File(storeDir(appContext), payloadName),
+                    appName,
+                    savedAt,
+                    displayName,
+                    mimeType,
+                    isSplit
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "record patch history failed", t)
+            }
+            info
         } catch (t: Throwable) {
             FileUtils.delete(tempDir)
             throw t
@@ -549,15 +564,30 @@ object LastPatchExport {
             if (!payload.isFile || payload.length() <= 0L) {
                 throw java.io.IOException("Last patch payload missing")
             }
-            val saved = savedTarget(appContext)
-            if (saved != null) {
-                try {
-                    return exportToSafTree(appContext, payload, info, saved)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "export to saved directory failed, falling back", t)
-                }
-            }
-            return exportToLocal(appContext, payload, info)
+            return exportPayloadLocked(appContext, payload, info)
         }
+    }
+
+    /** 导出历史记录里的任意 payload（IO 线程）；逻辑与最近一次导出一致。 */
+    fun exportPayloadToConfigured(context: Context, payload: File, info: LastPatchInfo): ExportResult {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            if (!payload.isFile || payload.length() <= 0L) {
+                throw java.io.IOException("Patch history payload missing")
+            }
+            return exportPayloadLocked(appContext, payload, info)
+        }
+    }
+
+    private fun exportPayloadLocked(appContext: Context, payload: File, info: LastPatchInfo): ExportResult {
+        val saved = savedTarget(appContext)
+        if (saved != null) {
+            try {
+                return exportToSafTree(appContext, payload, info, saved)
+            } catch (t: Throwable) {
+                Log.w(TAG, "export to saved directory failed, falling back", t)
+            }
+        }
+        return exportToLocal(appContext, payload, info)
     }
 }

@@ -483,6 +483,7 @@ private fun RepoScopeFilterSheet(
     val colors = MiuixTheme.colorScheme
     var rows by remember { mutableStateOf<List<ScopeFilterRow>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var searchQuery by remember { mutableStateOf("") }
     LaunchedEffect(dataRevision) {
         loading = true
         val snapshot = modules.toList()
@@ -558,6 +559,32 @@ private fun RepoScopeFilterSheet(
                     .padding(horizontal = spacing.horizontal)
             )
         }
+        val filteredRows = remember(rows, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) rows
+            else rows.filter { row ->
+                row.label.contains(q, ignoreCase = true) ||
+                    row.packageName.contains(q, ignoreCase = true)
+            }
+        }
+        TextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.horizontal, vertical = 4.dp),
+            label = stringResource(R.string.repo_filter_search_hint),
+            singleLine = true,
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    TextButton(
+                        text = stringResource(R.string.common_clear),
+                        onClick = { searchQuery = ""
+                        }
+                    )
+                }
+            } else null
+        )
         val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -569,7 +596,19 @@ private fun RepoScopeFilterSheet(
             ),
             verticalArrangement = Arrangement.spacedBy(spacing.listGap)
         ) {
-            items(items = rows, key = { it.packageName }) { row ->
+            if (filteredRows.isEmpty() && rows.isNotEmpty() && !loading) {
+                item(key = "scope-filter-empty") {
+                    Text(
+                        text = stringResource(R.string.repo_filter_no_match),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.horizontal, vertical = 24.dp)
+                    )
+                }
+            }
+            items(items = filteredRows, key = { it.packageName }) { row ->
                 SimpleAppRow(
                     label = row.label,
                     packageName = row.packageName,

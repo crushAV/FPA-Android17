@@ -85,6 +85,9 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
         stringResource(R.string.refresh_refreshed)
     )
 
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(modifier = Modifier.fillMaxSize()) {
     PullToRefresh(
         isRefreshing = state.refreshing,
         onRefresh = actions.refresh,
@@ -107,10 +110,10 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                         tint = MiuixTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = { showAddDialog = true }) {
+                IconButton(onClick = actions.openHistory) {
                     Icon(
-                        painter = painterResource(R.drawable.icon_add),
-                        contentDescription = stringResource(R.string.apps_add),
+                        painter = painterResource(R.drawable.ic_history),
+                        contentDescription = stringResource(R.string.patch_history_title),
                         modifier = Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -164,8 +167,6 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
             )
         }
 
-        val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
         if (visibleApps.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -200,6 +201,27 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
                 }
             }
         }
+    }
+    }
+
+    // 添加应用改为右下角悬浮按钮（位于液态玻璃底栏上方，避开导航栏安全区）；
+    // 右上角固定按钮改作“修补历史”入口，参考 XPatch 首页布局。
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = 20.dp, bottom = bottomInset + 92.dp)
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(accent)
+            .clickable { showAddDialog = true },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.icon_add),
+            contentDescription = stringResource(R.string.apps_add),
+            modifier = Modifier.size(26.dp),
+            tint = Color.White
+        )
     }
     }
 

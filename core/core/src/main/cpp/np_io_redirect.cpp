@@ -383,8 +383,7 @@ void hook_one(const char *name, dobby_dummy_func_t replacement, dobby_dummy_func
 
 }  // namespace np_redirect
 
-extern "C" __attribute__((used, visibility("default"))) jboolean
-do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
+static jboolean install_np_redirect(JNIEnv *env, jstring source_, jstring target_, bool minimal) {
     using namespace np_redirect;
     if (source_ == nullptr || target_ == nullptr) {
         return JNI_FALSE;
@@ -408,20 +407,34 @@ do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
         return g_install_ok ? JNI_TRUE : JNI_FALSE;
     }
 
+    // NPatch High/Extreme 的完整路径；minimal 对齐 NPatch enableOpenatHookMinimal：
+    // 只挂 open/openat/fopen，尽量少干扰加固壳自身对 stat/maps 的读取。
     hook_one("openat", reinterpret_cast<dobby_dummy_func_t>(openat_hook), &g_openat_raw);
     hook_one("open", reinterpret_cast<dobby_dummy_func_t>(open_hook), &g_open_raw);
     hook_one("fopen", reinterpret_cast<dobby_dummy_func_t>(fopen_hook), &g_fopen_raw);
-    hook_one("stat", reinterpret_cast<dobby_dummy_func_t>(stat_hook), &g_stat_raw);
-    hook_one("lstat", reinterpret_cast<dobby_dummy_func_t>(lstat_hook), &g_lstat_raw);
-    hook_one("fstatat", reinterpret_cast<dobby_dummy_func_t>(fstatat_hook), &g_fstatat_raw);
-    hook_one("statx", reinterpret_cast<dobby_dummy_func_t>(statx_hook), &g_statx_raw);
-    hook_one("dl_iterate_phdr", reinterpret_cast<dobby_dummy_func_t>(dl_iterate_phdr_hook), &g_dl_iterate_raw);
-    hook_one("openat2", reinterpret_cast<dobby_dummy_func_t>(openat2_hook), &g_openat2_raw);
+    if (!minimal) {
+        hook_one("stat", reinterpret_cast<dobby_dummy_func_t>(stat_hook), &g_stat_raw);
+        hook_one("lstat", reinterpret_cast<dobby_dummy_func_t>(lstat_hook), &g_lstat_raw);
+        hook_one("fstatat", reinterpret_cast<dobby_dummy_func_t>(fstatat_hook), &g_fstatat_raw);
+        hook_one("statx", reinterpret_cast<dobby_dummy_func_t>(statx_hook), &g_statx_raw);
+        hook_one("dl_iterate_phdr", reinterpret_cast<dobby_dummy_func_t>(dl_iterate_phdr_hook), &g_dl_iterate_raw);
+        hook_one("openat2", reinterpret_cast<dobby_dummy_func_t>(openat2_hook), &g_openat2_raw);
+    }
 
     bool ok = g_openat_raw != nullptr || g_open_raw != nullptr || g_fopen_raw != nullptr;
     g_installed = true;
     g_install_ok = ok;
-    logp("np redirect 安装完成 ok=%d (openat=%p open=%p fopen=%p openat2=%p stat=%p)", ok ? 1 : 0,
-         g_openat_raw, g_open_raw, g_fopen_raw, g_openat2_raw, g_stat_raw);
+    logp("np redirect 安装完成 minimal=%d ok=%d (openat=%p open=%p fopen=%p openat2=%p stat=%p)",
+         minimal ? 1 : 0, ok ? 1 : 0, g_openat_raw, g_open_raw, g_fopen_raw, g_openat2_raw, g_stat_raw);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" __attribute__((used, visibility("default"))) jboolean
+do_io_redirect_np(JNIEnv *env, jclass, jstring source_, jstring target_) {
+    return install_np_redirect(env, source_, target_, false);
+}
+
+extern "C" __attribute__((used, visibility("default"))) jboolean
+do_io_redirect_np_minimal(JNIEnv *env, jclass, jstring source_, jstring target_) {
+    return install_np_redirect(env, source_, target_, true);
 }

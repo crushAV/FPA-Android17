@@ -50,6 +50,7 @@ import fpa.ui.pages.AppPickerActivity
 import fpa.ui.pages.FpaLoadingOverlay
 import fpa.ui.pages.LogViewerActivity
 import fpa.ui.pages.ModuleScopeActivity
+import fpa.ui.pages.PatchHistoryActivity
 import fpa.ui.pages.RepoAct
 import fpa.ui.pages.SignatureActivity
 import fpa.ui.pages.UserManagementActivity
@@ -138,6 +139,7 @@ class MainActivity : FpaActivity() {
                 Patcher_PrePatch.doProcess(this, item.apkPath, item.splitPath, true)
             },
             uninstallApp = { item -> uninstallPatchedApp(item) },
+            openHistory = { startActivity(Intent(this, PatchHistoryActivity::class.java)) },
             openRepo = { startActivity(Intent(this, RepoAct::class.java)) },
             openSignatures = { startActivity(Intent(this, SignatureActivity::class.java)) },
             openUsers = {

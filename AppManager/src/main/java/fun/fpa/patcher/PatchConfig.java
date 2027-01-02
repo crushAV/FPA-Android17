@@ -126,8 +126,8 @@ public class PatchConfig {
             // NPatch：lv0 none / lv1 basic / lv2 high / lv3 extreme / lv4 seccomp
             case BYPASS_ENGINE_NPATCH -> bypassSignType >= BYPASS_SIGN_DISABLE
                     && bypassSignType <= BYPASS_SIGN_PLT;
-            // XPatch：1 seccomp / 2 dobby / 3 mix / 4 plt（没有 none 档）
-            case BYPASS_ENGINE_XPATCH -> bypassSignType >= BYPASS_SIGN_SECCOMP
+            // XPatch：0 none / 1 seccomp / 2 dobby / 3 mix / 4 plt（对齐上游 normalizeType 0..4）
+            case BYPASS_ENGINE_XPATCH -> bypassSignType >= BYPASS_SIGN_DISABLE
                     && bypassSignType <= BYPASS_SIGN_PLT;
             // GOTBinder：mix 档的修复版，seccomp + 安全的 binder 改写，只有一个档位
             case BYPASS_ENGINE_GOTBINDER -> bypassSignType == BYPASS_SIGN_SECCOMP;
@@ -241,6 +241,7 @@ public class PatchConfig {
                 default -> "seccomp_v";
             };
             case BYPASS_ENGINE_XPATCH -> switch (type) {
+                case BYPASS_SIGN_DISABLE -> "off";
                 case BYPASS_SIGN_SECCOMP -> "seccomp_only";
                 case BYPASS_SIGN_HOOK -> "hook_only";
                 case BYPASS_SIGN_MIX -> "mix";

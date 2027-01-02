@@ -28,33 +28,81 @@ public class AppStubLoader {
      * AppEntry 可能被不同 ClassLoader 各加载一次，静态块会重复触发 load()。
      * 重复执行会再次装 seccomp 过滤器，导致系统调用被拦两次、应用卡死。
      */
+    private static volatile boolean prepared;
     private static volatile boolean loaded;
+    /** 早期只读配置、延后加载 core 的加固壳（爱加密等）路径。 */
+    private static volatile boolean deferredCore;
     /** 失败重试次数上限：早期时机不对导致的偶发失败允许再试一次，但不能无限重来。 */
     private static int attempts;
+    private static int coreAttempts;
 
     /**
-     * 处理load相关逻辑。
+     * 准备阶段只读 appInfo 和 config.json，不加载核心 dex。
+     *
+     * 加固壳的 AppComponentFactory 往往还在 instantiateClassLoader 里完成解壳或安装自身
+     * ClassLoader；此时先让原工厂运行，避免 FPA 的 Hook / seccomp 抢在壳之前。
      */
-    public static synchronized void load() {
-        if (loaded) {
+    public static synchronized void prepare() {
+        if (prepared) {
             return;
         }
-        if (attempts >= 2) {
-            return;
-        }
-        attempts++;
         try {
             getSelfApplicationInfo();
-
-            // 启动最早期只保留必要工作：原版这里只有一个 ZipFile 打开动作。
-            // config.json 一次读全，避免在 LoadedApk.getClassLoader 期间反复做文件 IO。
             org.json.JSONObject config = readConfig();
             if (config != null) {
                 String factory = config.optString("app_component_name", "");
                 originalComponentFactory = factory.isEmpty() || "fpa.AppEntry".equals(factory)
                         ? null : factory;
             }
+            prepared = true;
+        } catch (Throwable t) {
+            Log.e("FPA", "FPA准备阶段失败，降级启动", t);
+            bootstrapLog("AppStubLoader", "prepare failed, degrade to stock: " + Log.getStackTraceString(t));
+        }
+    }
 
+    /**
+     * 静态入口：普通应用立即加载 core；识别到爱加密 AppComponentFactory 时只做准备，
+     * 等 AppEntry 先完成原工厂的 instantiateClassLoader 再调用 loadDeferredCore()。
+     */
+    public static synchronized void load() {
+        prepare();
+        if (!prepared) {
+            return;
+        }
+        String factory = originalComponentFactory;
+        if (factory != null && isDeferredHardeningFactory(factory)) {
+            deferredCore = true;
+            bootstrapLog("AppStubLoader", "defer FPA core until delegate classloader ready, factory=" + factory);
+            return;
+        }
+        loadCoreLocked();
+    }
+
+    /** 是否为需要延后 FPA 初始化的加固壳工厂（当前覆盖爱加密 s.h.e.l.l.*）。 */
+    public static boolean isDeferredHardeningFactory(String factory) {
+        if (factory == null) {
+            return false;
+        }
+        String lower = factory.trim().toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("s.h.e.l.l.");
+    }
+
+    /** 原工厂 instantiateClassLoader 完成后调用；仅在延后路径生效，可重复调用。 */
+    public static synchronized void loadDeferredCore() {
+        if (!deferredCore) {
+            return;
+        }
+        deferredCore = false;
+        loadCoreLocked();
+    }
+
+    private static void loadCoreLocked() {
+        if (loaded || coreAttempts >= 2) {
+            return;
+        }
+        coreAttempts++;
+        try {
             Log.d("FPA", "Load from " + appInfo.sourceDir);
             byte[] dex;
             try (ZipFile zf = new ZipFile(appInfo.sourceDir)) {
@@ -76,7 +124,7 @@ public class AppStubLoader {
 
             loaded = true;
             bootstrapLog("AppStubLoader", "bootstrap done, factory=" + originalComponentFactory);
-        }catch (Throwable t){
+        } catch (Throwable t) {
             // 独立模式下设备上可能根本没有管理器、或某个 hook 步骤与机型不兼容。
             // 这里再抛 ExceptionInInitializerError 会让 Application 创建直接失败，
             // 表现就是点开黑屏进不去；改成只记日志降级启动：补丁不生效，但应用能用。

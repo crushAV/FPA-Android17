@@ -1404,3 +1404,10 @@ namespace np_seccomp {
     }
 
 } // namespace np_seccomp
+
+
+extern "C" __attribute__((used, visibility("default"))) jboolean
+fpa_refresh_seccomp_module_ranges(JNIEnv *, jclass) {
+    np_seccomp::RefreshSeccompModuleRanges();
+    return JNI_TRUE;
+}

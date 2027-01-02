@@ -91,8 +91,10 @@ public class AppEnv {
             return SIGN_BYPASS_ENHANCE_FULL;
         }
         boolean mixTier = (sign_bypass_engine == BYPASS_ENGINE_FPA && sign_bypass_type == BYPASS_SIGN_MIX)
-                || (sign_bypass_engine == BYPASS_ENGINE_XPATCH && sign_bypass_type == BYPASS_SIGN_MIX)
-                || (sign_bypass_engine == BYPASS_ENGINE_NPATCH && sign_bypass_type == BYPASS_SIGN_MIX);
+                || (sign_bypass_engine == BYPASS_ENGINE_XPATCH
+                        && (sign_bypass_type == BYPASS_SIGN_MIX || sign_bypass_type == BYPASS_SIGN_PLT))
+                || (sign_bypass_engine == BYPASS_ENGINE_NPATCH
+                        && (sign_bypass_type == BYPASS_SIGN_MIX || sign_bypass_type == BYPASS_SIGN_PLT));
         return mixTier ? SIGN_BYPASS_ENHANCE_STANDARD : SIGN_BYPASS_ENHANCE_OFF;
     }
 

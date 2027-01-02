@@ -28,6 +28,10 @@ public class NativeCalls {
      * NPatch 引擎的 libc open/stat 重定向。
      */
     public static native boolean enable_io_redirect_np(String source, String target);
+    /** NPatch 360 类加固壳的 minimal 路径：只挂 open/openat/fopen，不碰 stat/maps。 */
+    public static native boolean enable_io_redirect_np_minimal(String source, String target);
+    /** NPatch Seccomp 档在模块原生库延迟加载后刷新受信任模块范围。 */
+    public static native boolean refresh_seccomp_module_ranges();
     /**
      * NPatch 4 档（Seccomp）：纯 Seccomp-BPF + SIGSYS 信号处理的文件重定向，
      * 不 inline hook 任何 libc 函数。

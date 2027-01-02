@@ -239,6 +239,10 @@ void crashWithSignatureVerifyCode() {
 }
 
 
+
+extern "C" jboolean do_io_redirect_np_minimal(JNIEnv*, jclass, jstring, jstring);
+extern "C" jboolean fpa_refresh_seccomp_module_ranges(JNIEnv*, jclass);
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     JNIEnv *env;
     if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
@@ -257,7 +261,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"enable_io_redirect_xp_mix", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_xp_mix)},
             {"enable_io_redirect_plt", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_enable_io_redirect_plt)},
             {"enable_io_redirect_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_np)},
+            {"enable_io_redirect_np_minimal", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_np_minimal)},
             {"enable_io_redirect_seccomp_np", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_seccomp_np)},
+            {"refresh_seccomp_module_ranges", "()Z", reinterpret_cast<void*>(fpa_refresh_seccomp_module_ranges)},
             {"enable_got_binder", "(Ljava/lang/String;IIIIIII)Z", reinterpret_cast<void*>(fpa_got_binder_enable)},
             {"read_pm_transaction_code", "(Ljava/lang/String;)I", reinterpret_cast<void*>(fpa_read_pm_transaction_code)},
             {"enable_binder_engine", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_binder_engine)},
