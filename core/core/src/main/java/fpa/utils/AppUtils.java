@@ -26,8 +26,10 @@ public class AppUtils {
      * 移除ProfileFiles相关内容。
      */
     public static void removeProfileFiles(String packageName){
-        FileUtils.delete(new File("/data/misc/profiles/cur/" + (Os.getuid() / 100000)+ "/" + packageName + "/primary.prof"));
-        new File("/data/misc/profiles/cur/" + (Os.getuid() / 100000)+ "/" + packageName + "/primary.prof").mkdirs();
+        // 只删除文件；旧实现在 primary.prof 路径上 mkdirs()，会把文件位置建造成目录。
+        File profile = new File("/data/misc/profiles/cur/" + (Os.getuid() / 100000)
+                + "/" + packageName + "/primary.prof");
+        FileUtils.delete(profile);
     }
 
     /**

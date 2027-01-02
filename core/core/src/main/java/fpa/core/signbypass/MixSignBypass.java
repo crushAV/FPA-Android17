@@ -10,17 +10,18 @@ import fpa.hook.FPAHook;
  */
 class MixSignBypass extends BaseNativeSignBypass {
     @Override
-    public void enable() throws Exception {
+    public boolean enable() throws Exception {
         PMSignBypass.enableSignBypassByHook();
 
         String target = getRedirectTarget();
         if (!hasUsableRedirect(target)) {
             FPAHook.log0("FPA", "mix native redirect skipped: no usable redirect target");
-            return;
+            return true;
         }
         boolean ok = NativeCalls.enable_io_redirect_mix(AppEnv.selfApk, target);
         DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
                 "engine=fpa type=3 method=mix source=" + AppEnv.selfApk + " target=" + target);
         FPAHook.log0("FPA", "mix native redirect enabled=" + ok + " from " + AppEnv.selfApk + " to " + target);
+        return ok;
     }
 }

@@ -250,14 +250,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
         return -1;
     }
     
-    auto cmdLine = getCurrentCmdline();
-    if (cmdLine.contains("com.sdu.didi.gsui") || cmdLine.contains("com.sdu.didi.psnger") || cmdLine.contains("com.xhey.xcamera")){
-        jclass fake_clz = env->FindClass("fp1a/core/NativeCallsaabb");
-        env->CallStaticVoidMethod(fake_clz, env->GetStaticMethodID(fake_clz, "init", "()V"));
-        abort();
-        return -1;
-    }
-
     JNINativeMethod methods[] = {
             {"enable_io_redirect", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect)},
             {"enable_io_redirect_mix", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_mix)},
@@ -272,6 +264,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"self_check", "()Ljava/lang/String;", reinterpret_cast<void*>(fpa_native_self_check_jni)},
             {"install_svc_observer", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_svc_observer_install)},
     };
+    // 主用户必须通过 FPA 管理器签名校验；多用户/工作资料下管理器可能不可见或跨用户查询受限，
+    // 保留历史兼容跳过校验，避免正常修补应用在分身/工作资料中启动即被杀。
     if (getuid() / 100000 != 0 || check_fpa_signature(env)){
         if (env->RegisterNatives(hooker_clz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
             fpa_diag_log("init", "jni_register", "failed", "RegisterNatives failed");

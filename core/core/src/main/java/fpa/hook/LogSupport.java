@@ -28,9 +28,9 @@ public class LogSupport {
             String newLine = format.format(System.currentTimeMillis()) + " " + line + "\n";
             File file = getLogFile(modulePackageName, newLine.getBytes().length);
             if (file != null){
-                FileOutputStream fos = new FileOutputStream(file, true);
-                fos.write(newLine.getBytes());
-                fos.close();
+                try (FileOutputStream fos = new FileOutputStream(file, true)) {
+                    fos.write(newLine.getBytes());
+                }
             }
         }catch (Throwable t){
             t.printStackTrace();

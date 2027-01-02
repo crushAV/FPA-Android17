@@ -149,6 +149,74 @@ static bool write_remote_path(struct seccomp_notif *req) {
            == static_cast<ssize_t>(size);
 }
 
+#ifndef AT_FDCWD
+#define AT_FDCWD -100
+#endif
+
+__attribute__((visibility("hidden")))
+static bool fpa_is_same_source_inode(const char *path) {
+    if (source == nullptr || path == nullptr || path[0] == '\0') {
+        return false;
+    }
+    struct stat path_stat = {};
+    struct stat source_stat = {};
+    if (stat(path, &path_stat) != 0 || stat(source, &source_stat) != 0) {
+        return false;
+    }
+    return path_stat.st_dev == source_stat.st_dev && path_stat.st_ino == source_stat.st_ino;
+}
+
+__attribute__((visibility("hidden")))
+static bool fpa_build_remote_stat_path(const seccomp_notif *req, const char *path,
+                                       char resolved[PATH_MAX]) {
+    if (path == nullptr || path[0] == '\0') {
+        return false;
+    }
+    if (path[0] == '/') {
+        size_t len = strlen(path);
+        if (len >= PATH_MAX) {
+            return false;
+        }
+        memcpy(resolved, path, len + 1);
+        return true;
+    }
+    int dirfd = static_cast<int>(req->data.args[0]);
+    int written;
+    if (dirfd == AT_FDCWD) {
+        written = snprintf(resolved, PATH_MAX, "/proc/%u/cwd/%s",
+                           static_cast<unsigned int>(req->pid), path);
+    } else if (dirfd >= 0) {
+        written = snprintf(resolved, PATH_MAX, "/proc/%u/fd/%d/%s",
+                           static_cast<unsigned int>(req->pid), dirfd, path);
+    } else {
+        return false;
+    }
+    return written > 0 && written < PATH_MAX;
+}
+
+__attribute__((visibility("hidden")))
+static bool fpa_path_matches_source(const seccomp_notif *req, const char *path,
+                                    bool *inode_hit) {
+    if (inode_hit != nullptr) {
+        *inode_hit = false;
+    }
+    if (source == nullptr || path == nullptr) {
+        return false;
+    }
+    if (strcmp(path, source) == 0) {
+        return true;
+    }
+    char stat_path[PATH_MAX] = {};
+    if (fpa_build_remote_stat_path(req, path, stat_path)
+        && fpa_is_same_source_inode(stat_path)) {
+        if (inode_hit != nullptr) {
+            *inode_hit = true;
+        }
+        return true;
+    }
+    return false;
+}
+
 __attribute__((visibility("hidden")))
 static void seccomp_notify_handler(){
     struct seccomp_notif *req;
@@ -190,25 +258,38 @@ static void seccomp_notify_handler(){
             fpa_svc_detector_on_syscall(req->data.instruction_pointer,
                                         static_cast<long>(req->data.nr),
                                         real_path, source, target);
-            if (strcmp(real_path, source) == 0) {
-                bool wrote = write_remote_path(req);
-                static std::atomic<int> fpa_seccomp_hits{0};
-                int hit = fpa_seccomp_hits.fetch_add(1);
-                if (hit < 4) {
-                    char detail[320];
-                    snprintf(detail, sizeof(detail), "engine=fpa type=seccomp wrote=%d path=%s",
-                             wrote ? 1 : 0, real_path);
-                    fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
-                }
-                if (!wrote) {
-                    resp->id = req->id;
-                    resp->error = -EFAULT;
-                    resp->val = 0;
-                    resp->flags = 0;
-                    ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
-                    free(resp);
-                    free(req);
-                    return;
+            bool inode_hit = false;
+            if (fpa_path_matches_source(req, real_path, &inode_hit)) {
+                if (strlen(real_path) < strlen(target)) {
+                    static std::atomic<int> fpa_seccomp_short_hits{0};
+                    if (fpa_seccomp_short_hits.fetch_add(1) < 4) {
+                        char detail[320];
+                        snprintf(detail, sizeof(detail),
+                                 "engine=fpa type=seccomp inode=%d reason=path_buffer_too_small path=%s",
+                                 inode_hit ? 1 : 0, real_path);
+                        fpa_diag_log("bypass", "redirect_skipped", "degraded", detail);
+                    }
+                } else {
+                    bool wrote = write_remote_path(req);
+                    static std::atomic<int> fpa_seccomp_hits{0};
+                    int hit = fpa_seccomp_hits.fetch_add(1);
+                    if (hit < 4) {
+                        char detail[320];
+                        snprintf(detail, sizeof(detail),
+                                 "engine=fpa type=seccomp wrote=%d inode=%d path=%s",
+                                 wrote ? 1 : 0, inode_hit ? 1 : 0, real_path);
+                        fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
+                    }
+                    if (!wrote) {
+                        resp->id = req->id;
+                        resp->error = -EFAULT;
+                        resp->val = 0;
+                        resp->flags = 0;
+                        ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
+                        free(resp);
+                        free(req);
+                        return;
+                    }
                 }
             }
         }
@@ -219,26 +300,38 @@ static void seccomp_notify_handler(){
             fpa_svc_detector_on_syscall(req->data.instruction_pointer,
                                         static_cast<long>(req->data.nr),
                                         real_path, source, target);
-            if (strcmp(real_path, source) == 0) {
-                bool wrote = write_remote_path(req);
-                static std::atomic<int> fpa_seccomp_openat2_hits{0};
-                int hit = fpa_seccomp_openat2_hits.fetch_add(1);
-                if (hit < 4) {
-                    char detail[320];
-                    snprintf(detail, sizeof(detail),
-                             "engine=fpa type=seccomp method=openat2 wrote=%d path=%s",
-                             wrote ? 1 : 0, real_path);
-                    fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
-                }
-                if (!wrote) {
-                    resp->id = req->id;
-                    resp->error = -EFAULT;
-                    resp->val = 0;
-                    resp->flags = 0;
-                    ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
-                    free(resp);
-                    free(req);
-                    return;
+            bool inode_hit = false;
+            if (fpa_path_matches_source(req, real_path, &inode_hit)) {
+                if (strlen(real_path) < strlen(target)) {
+                    static std::atomic<int> fpa_seccomp_openat2_short_hits{0};
+                    if (fpa_seccomp_openat2_short_hits.fetch_add(1) < 4) {
+                        char detail[320];
+                        snprintf(detail, sizeof(detail),
+                                 "engine=fpa type=seccomp method=openat2 inode=%d reason=path_buffer_too_small path=%s",
+                                 inode_hit ? 1 : 0, real_path);
+                        fpa_diag_log("bypass", "redirect_skipped", "degraded", detail);
+                    }
+                } else {
+                    bool wrote = write_remote_path(req);
+                    static std::atomic<int> fpa_seccomp_openat2_hits{0};
+                    int hit = fpa_seccomp_openat2_hits.fetch_add(1);
+                    if (hit < 4) {
+                        char detail[320];
+                        snprintf(detail, sizeof(detail),
+                                 "engine=fpa type=seccomp method=openat2 wrote=%d inode=%d path=%s",
+                                 wrote ? 1 : 0, inode_hit ? 1 : 0, real_path);
+                        fpa_diag_log("bypass", "redirect_hit", wrote ? "ok" : "failed", detail);
+                    }
+                    if (!wrote) {
+                        resp->id = req->id;
+                        resp->error = -EFAULT;
+                        resp->val = 0;
+                        resp->flags = 0;
+                        ioctl(seccomp_fd, SECCOMP_IOCTL_NOTIF_SEND, resp);
+                        free(resp);
+                        free(req);
+                        return;
+                    }
                 }
             }
         }
@@ -342,11 +435,25 @@ jboolean do_io_redirect(JNIEnv *env, jclass clazz, jstring source_, jstring targ
         return false;
     }
     pthread_t thread;
-    if (pthread_create(&thread, NULL, seccomp_notify_handler_thread, NULL) == 0) {
-        pthread_detach(thread);
-        pthread_setname_np(thread, "binder:sec_mon");
-    } else {
-        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "failed to create seccomp monitor thread");
+    int create_err = pthread_create(&thread, NULL, seccomp_notify_handler_thread, NULL);
+    if (create_err != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "FPANative",
+                            "failed to create seccomp monitor thread: %s", strerror(create_err));
+        // The filter is already installed; closing the listener makes matching syscalls fail
+        // with ENOSYS instead of blocking forever waiting for a nonexistent handler.
+        close(seccomp_fd);
+        seccomp_fd = -1;
+        free(srcCopy);
+        free(dstCopy);
+        source = nullptr;
+        target = nullptr;
+        char detail[96];
+        snprintf(detail, sizeof(detail),
+                 "engine=fpa type=seccomp pthread_create_errno=%d", create_err);
+        fpa_diag_log("bypass", "seccomp_listener", "failed", detail);
+        return false;
     }
+    pthread_detach(thread);
+    pthread_setname_np(thread, "binder:sec_mon");
     return true;
 }

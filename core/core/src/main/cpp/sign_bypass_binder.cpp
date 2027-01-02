@@ -88,24 +88,43 @@ struct mix_binder_pri_ptr_cookie {
     mix_binder_uintptr_t cookie;
 };
 
+struct mix_binder_frozen_state_info {
+    mix_binder_uintptr_t cookie;
+    __u32 is_frozen;
+    __u32 reserved;
+};
+
 enum {
+    MIX_BR_OK = _IO('r', 1),
     MIX_BR_ERROR = _IOR('r', 0, __s32),
     MIX_BR_TRANSACTION_SEC_CTX = _IOR('r', 2, struct mix_binder_transaction_data_secctx),
     MIX_BR_TRANSACTION = _IOR('r', 2, struct mix_binder_transaction_data),
     MIX_BR_REPLY = _IOR('r', 3, struct mix_binder_transaction_data),
     MIX_BR_ACQUIRE_RESULT = _IOR('r', 4, __s32),
+    MIX_BR_DEAD_REPLY = _IO('r', 5),
+    MIX_BR_TRANSACTION_COMPLETE = _IO('r', 6),
     MIX_BR_INCREFS = _IOR('r', 7, struct mix_binder_ptr_cookie),
     MIX_BR_ACQUIRE = _IOR('r', 8, struct mix_binder_ptr_cookie),
     MIX_BR_RELEASE = _IOR('r', 9, struct mix_binder_ptr_cookie),
     MIX_BR_DECREFS = _IOR('r', 10, struct mix_binder_ptr_cookie),
     MIX_BR_ATTEMPT_ACQUIRE = _IOR('r', 11, struct mix_binder_pri_ptr_cookie),
+    MIX_BR_NOOP = _IO('r', 12),
+    MIX_BR_SPAWN_LOOPER = _IO('r', 13),
+    MIX_BR_FINISHED = _IO('r', 14),
     MIX_BR_DEAD_BINDER = _IOR('r', 15, mix_binder_uintptr_t),
     MIX_BR_CLEAR_DEATH_NOTIFICATION_DONE = _IOR('r', 16, mix_binder_uintptr_t),
+    MIX_BR_FAILED_REPLY = _IO('r', 17),
+    MIX_BR_FROZEN_REPLY = _IO('r', 18),
+    MIX_BR_ONEWAY_SPAM_SUSPECT = _IO('r', 19),
+    MIX_BR_TRANSACTION_PENDING_FROZEN = _IO('r', 20),
+    MIX_BR_FROZEN_BINDER = _IOR('r', 21, struct mix_binder_frozen_state_info),
+    MIX_BR_CLEAR_FREEZE_NOTIFICATION_DONE = _IOR('r', 22, mix_binder_uintptr_t),
 };
 
 enum {
     MIX_BC_TRANSACTION = _IOW('c', 0, struct mix_binder_transaction_data),
     MIX_BC_REPLY = _IOW('c', 1, struct mix_binder_transaction_data),
+    MIX_BC_ACQUIRE_RESULT = _IOW('c', 2, __s32),
     MIX_BC_FREE_BUFFER = _IOW('c', 3, mix_binder_uintptr_t),
     MIX_BC_INCREFS = _IOW('c', 4, __u32),
     MIX_BC_ACQUIRE = _IOW('c', 5, __u32),
@@ -114,11 +133,17 @@ enum {
     MIX_BC_INCREFS_DONE = _IOW('c', 8, struct mix_binder_ptr_cookie),
     MIX_BC_ACQUIRE_DONE = _IOW('c', 9, struct mix_binder_ptr_cookie),
     MIX_BC_ATTEMPT_ACQUIRE = _IOW('c', 10, struct mix_binder_pri_desc),
+    MIX_BC_REGISTER_LOOPER = _IO('c', 11),
+    MIX_BC_ENTER_LOOPER = _IO('c', 12),
+    MIX_BC_EXIT_LOOPER = _IO('c', 13),
     MIX_BC_REQUEST_DEATH_NOTIFICATION = _IOW('c', 14, struct mix_binder_handle_cookie),
     MIX_BC_CLEAR_DEATH_NOTIFICATION = _IOW('c', 15, struct mix_binder_handle_cookie),
     MIX_BC_DEAD_BINDER_DONE = _IOW('c', 16, mix_binder_uintptr_t),
     MIX_BC_TRANSACTION_SG = _IOW('c', 17, struct mix_binder_transaction_data_sg),
     MIX_BC_REPLY_SG = _IOW('c', 18, struct mix_binder_transaction_data_sg),
+    MIX_BC_REQUEST_FREEZE_NOTIFICATION = _IOW('c', 19, struct mix_binder_handle_cookie),
+    MIX_BC_CLEAR_FREEZE_NOTIFICATION = _IOW('c', 20, struct mix_binder_handle_cookie),
+    MIX_BC_FREEZE_NOTIFICATION_DONE = _IOW('c', 21, mix_binder_uintptr_t),
 };
 
 enum class MixPmMethod {
@@ -137,7 +162,11 @@ enum class MixBinderHandleKind {
 struct MixBinderTxnContext {
     MixPmMethod method = MixPmMethod::None;
     __u32 code = 0;
+    bool one_way = false;
 };
+
+constexpr size_t MIX_CMD_SIZE_UNKNOWN = ~static_cast<size_t>(0);
+constexpr size_t MIX_MAX_PENDING_TXN = 128;
 
 static std::mutex mix_binder_hook_lock;
 static bool mix_binder_hook_installed = false;
@@ -417,9 +446,23 @@ static size_t mix_cmd_data_size(uint32_t cmd, bool is_read) {
                 return sizeof(mix_binder_pri_ptr_cookie);
             case MIX_BR_DEAD_BINDER:
             case MIX_BR_CLEAR_DEATH_NOTIFICATION_DONE:
+            case MIX_BR_CLEAR_FREEZE_NOTIFICATION_DONE:
                 return sizeof(mix_binder_uintptr_t);
-            default:
+            case MIX_BR_FROZEN_BINDER:
+                return sizeof(mix_binder_frozen_state_info);
+            case MIX_BR_OK:
+            case MIX_BR_DEAD_REPLY:
+            case MIX_BR_TRANSACTION_COMPLETE:
+            case MIX_BR_NOOP:
+            case MIX_BR_SPAWN_LOOPER:
+            case MIX_BR_FINISHED:
+            case MIX_BR_FAILED_REPLY:
+            case MIX_BR_FROZEN_REPLY:
+            case MIX_BR_ONEWAY_SPAM_SUSPECT:
+            case MIX_BR_TRANSACTION_PENDING_FROZEN:
                 return 0;
+            default:
+                return MIX_CMD_SIZE_UNKNOWN;
         }
     }
 
@@ -427,11 +470,14 @@ static size_t mix_cmd_data_size(uint32_t cmd, bool is_read) {
         case MIX_BC_TRANSACTION:
         case MIX_BC_REPLY:
             return sizeof(mix_binder_transaction_data);
+        case MIX_BC_ACQUIRE_RESULT:
+            return sizeof(__s32);
         case MIX_BC_TRANSACTION_SG:
         case MIX_BC_REPLY_SG:
             return sizeof(mix_binder_transaction_data_sg);
         case MIX_BC_FREE_BUFFER:
         case MIX_BC_DEAD_BINDER_DONE:
+        case MIX_BC_FREEZE_NOTIFICATION_DONE:
             return sizeof(mix_binder_uintptr_t);
         case MIX_BC_INCREFS:
         case MIX_BC_ACQUIRE:
@@ -445,9 +491,15 @@ static size_t mix_cmd_data_size(uint32_t cmd, bool is_read) {
             return sizeof(mix_binder_pri_desc);
         case MIX_BC_REQUEST_DEATH_NOTIFICATION:
         case MIX_BC_CLEAR_DEATH_NOTIFICATION:
+        case MIX_BC_REQUEST_FREEZE_NOTIFICATION:
+        case MIX_BC_CLEAR_FREEZE_NOTIFICATION:
             return sizeof(mix_binder_handle_cookie);
-        default:
+        case MIX_BC_REGISTER_LOOPER:
+        case MIX_BC_ENTER_LOOPER:
+        case MIX_BC_EXIT_LOOPER:
             return 0;
+        default:
+            return MIX_CMD_SIZE_UNKNOWN;
     }
 }
 
@@ -914,16 +966,13 @@ static bool mix_binder_write_int_reply(mix_binder_transaction_data *txn, int32_t
     memcpy(new_data, data, size);
     auto *ints = reinterpret_cast<int32_t *>(new_data);
 
-    // Framework replies normally start with exception code 0 followed by the method result.
-    if (ints[0] == 0) {
-        ints[1] = value;
-    } else if (size <= sizeof(int32_t) * 4) {
-        // Some light fallback for compact replies: only patch if the buffer is tiny.
-        ints[0] = value;
-    } else {
+    // Framework replies start with exception code 0 followed by the method result.
+    // Non-zero exception (including -127/-128 header exceptions) must not be faked into success.
+    if (ints[0] != 0) {
         free(new_data);
         return false;
     }
+    ints[1] = value;
 
     bool replaced = mix_binder_replace_reply_data(txn, new_data, size);
     free(new_data);
@@ -1010,7 +1059,10 @@ static void mix_process_write_commands(mix_binder_write_read *bwr) {
     while (remaining >= sizeof(uint32_t)) {
         uint32_t cmd = *reinterpret_cast<uint32_t *>(ptr);
         size_t data_len = mix_cmd_data_size(cmd, false);
-        if (remaining < sizeof(uint32_t) + data_len) {
+        if (data_len == MIX_CMD_SIZE_UNKNOWN) {
+            break;
+        }
+        if (data_len > remaining - sizeof(uint32_t)) {
             break;
         }
 
@@ -1030,9 +1082,13 @@ static void mix_process_write_commands(mix_binder_write_read *bwr) {
         }
 
         if (txn != nullptr && (cmd == MIX_BC_TRANSACTION || cmd == MIX_BC_TRANSACTION_SG)) {
-            MixPmMethod method = mix_classify_pm_transaction(txn);
+            bool one_way = (txn->flags & 0x01) != 0;
+            MixPmMethod method = one_way ? MixPmMethod::None : mix_classify_pm_transaction(txn);
+            if (mix_pm_txn_stack.size() >= MIX_MAX_PENDING_TXN) {
+                mix_pm_txn_stack.erase(mix_pm_txn_stack.begin());
+            }
+            mix_pm_txn_stack.push_back({method, txn->code, one_way});
             if (method != MixPmMethod::None) {
-                mix_pm_txn_stack.push_back({method, txn->code});
                 MIX_BINDER_LOG(ANDROID_LOG_INFO,
                                "mix binder pm transaction code=%u method=%d",
                                txn->code, static_cast<int>(method));
@@ -1056,19 +1112,34 @@ static void mix_process_read_commands(mix_binder_write_read *bwr) {
     while (remaining >= sizeof(uint32_t)) {
         uint32_t cmd = *reinterpret_cast<uint32_t *>(ptr);
         size_t data_len = mix_cmd_data_size(cmd, true);
-        if (remaining < sizeof(uint32_t) + data_len) {
+        if (data_len == MIX_CMD_SIZE_UNKNOWN) {
+            break;
+        }
+        if (data_len > remaining - sizeof(uint32_t)) {
             break;
         }
 
         auto *data_ptr = ptr + sizeof(uint32_t);
+        if (cmd == MIX_BR_TRANSACTION_COMPLETE && !mix_pm_txn_stack.empty()
+            && mix_pm_txn_stack.back().one_way) {
+            mix_pm_txn_stack.pop_back();
+        } else if ((cmd == MIX_BR_DEAD_REPLY || cmd == MIX_BR_FAILED_REPLY
+                    || cmd == MIX_BR_FROZEN_REPLY) && !mix_pm_txn_stack.empty()) {
+            mix_pm_txn_stack.pop_back();
+        }
         mix_binder_transaction_data *txn = nullptr;
         if (cmd == MIX_BR_REPLY) {
             txn = reinterpret_cast<mix_binder_transaction_data *>(data_ptr);
         }
 
+        MixBinderTxnContext ctx;
+        bool has_pending = false;
         if (txn != nullptr && !mix_pm_txn_stack.empty()) {
-            MixBinderTxnContext ctx = mix_pm_txn_stack.back();
+            ctx = mix_pm_txn_stack.back();
             mix_pm_txn_stack.pop_back();
+            has_pending = true;
+        }
+        if (has_pending) {
             if (ctx.method == MixPmMethod::HasSigningCertificate) {
                 if (mix_binder_write_int_reply(txn, 1)) {
                     MIX_BINDER_LOG(ANDROID_LOG_INFO,

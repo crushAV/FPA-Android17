@@ -58,7 +58,7 @@ public class PMSignBypass {
             return;
         }
         try {
-            FPAHook.doHook(XClass.getInit(PackageInfo.class, Parcel.class), 0, new FPAHook.FPACallback() {
+            if (FPAHook.doHook(XClass.getInit(PackageInfo.class, Parcel.class), 0, new FPAHook.FPACallback() {
                 /**
                  * 处理onHook相关回调。
                  */
@@ -74,7 +74,9 @@ public class PMSignBypass {
                         packageInfo.setLongVersionCode(AppEnv.read_version_code);
                     }
                 }
-            });
+            }) == null) {
+                throw new IllegalStateException("hook PackageInfo(Parcel) failed");
+            }
             hookHasSigningCertificate();
             hookCheckSignatures();
             // 解析 APK 归档的签名也要换：应用可直接 getPackageArchiveInfo 自校验。
@@ -195,15 +197,21 @@ public class PMSignBypass {
                 continue;
             }
             try {
-                FPAHook.doHook(method, 0, param -> {
+                if (FPAHook.doHook(method, 0, param -> {
                     param.proceed();
                     if (param.getResult() instanceof PackageInfo info
                             && isTargetPackageRequest(param.args)) {
                         replaceSignature(info);
                     }
-                });
+                }) == null) {
+                    FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageInfo failed: null");
+                    DiagnosticEvents.record("bypass", "hook_get_package_info", "failed",
+                            "method=" + method + " reason=doHook_returned_null");
+                }
             } catch (Throwable t) {
                 FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageInfo failed: " + t);
+                DiagnosticEvents.record("bypass", "hook_get_package_info", "failed",
+                        "method=" + method + " error=" + t.getClass().getSimpleName());
             }
         }
     }
@@ -249,7 +257,7 @@ public class PMSignBypass {
                 continue;
             }
             try {
-                FPAHook.doHook(method, 0, param -> {
+                if (FPAHook.doHook(method, 0, param -> {
                     Object[] args = param.args;
                     if (args != null && args.length > 0 && args[0] instanceof String path
                             && AppEnv.selfApk != null && AppEnv.selfApk.equals(path)
@@ -262,9 +270,15 @@ public class PMSignBypass {
                             && AppEnv.packageName.equals(info.packageName)) {
                         replaceSignature(info);
                     }
-                });
+                }) == null) {
+                    FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageArchiveInfo failed: null");
+                    DiagnosticEvents.record("bypass", "hook_package_archive_info", "failed",
+                            "method=" + method + " reason=doHook_returned_null");
+                }
             } catch (Throwable t) {
                 FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageArchiveInfo failed: " + t);
+                DiagnosticEvents.record("bypass", "hook_package_archive_info", "failed",
+                        "method=" + method + " error=" + t.getClass().getSimpleName());
             }
         }
     }
@@ -316,7 +330,7 @@ public class PMSignBypass {
         }
 
 
-        FPAHook.doHook(XMethod.clz("android.content.pm.PackageParser").ignoreParam().name("generatePackageInfo").get(), 0, new FPAHook.FPACallback() {
+        if (FPAHook.doHook(XMethod.clz("android.content.pm.PackageParser").ignoreParam().name("generatePackageInfo").get(), 0, new FPAHook.FPACallback() {
             /**
              * 处理onHook相关回调。
              */
@@ -327,7 +341,11 @@ public class PMSignBypass {
                 if (packageInfo == null)return;
                 replaceSignature(packageInfo);
             }
-        });
+        }) == null) {
+            FPAHook.log0("FPASignBypass", "hook PackageParser.generatePackageInfo failed: null");
+            DiagnosticEvents.record("bypass", "hook_generate_package_info", "failed",
+                    "reason=doHook_returned_null");
+        }
         hookHasSigningCertificate();
     }
 
@@ -357,7 +375,7 @@ public class PMSignBypass {
     private static void hookCheckSignatures(Class<?> manager, Class<?>[] params) {
         try {
             Method method = manager.getMethod("checkSignatures", params);
-            FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
+            FPAHook.FPAUnhook unhook = FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
                 @Override
                 public void onHook(FPAHook.FPAParam param) throws Throwable {
                     Object[] args = param.args;
@@ -378,6 +396,12 @@ public class PMSignBypass {
                     param.proceed();
                 }
             });
+            if (unhook == null) {
+                FPAHook.log0("FPASignBypass", "hook checkSignatures failed: null " + method);
+                DiagnosticEvents.record("bypass", "hook_check_signatures", "failed",
+                        "method=" + method + " reason=doHook_returned_null");
+                return;
+            }
             FPAHook.log0("FPASignBypass", "hook checkSignatures ok: " + method);
             DiagnosticEvents.record("bypass", "hook_check_signatures", "ok", "method=" + method);
         } catch (Throwable t) {
@@ -428,7 +452,7 @@ public class PMSignBypass {
                 continue;
             }
             try {
-                FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
+                FPAHook.FPAUnhook unhook = FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
                     /**
                      * 处理onHook相关回调。
                      */
@@ -450,6 +474,12 @@ public class PMSignBypass {
                         param.proceed();
                     }
                 });
+                if (unhook == null) {
+                    FPAHook.log0("FPASignBypass", "hook hasSigningCertificate failed: null " + method);
+                    DiagnosticEvents.record("bypass", "hook_has_signing_certificate", "failed",
+                            "method=" + method + " reason=doHook_returned_null");
+                    continue;
+                }
                 FPAHook.log0("FPASignBypass", "hook hasSigningCertificate ok: " + method);
                 DiagnosticEvents.record("bypass", "hook_has_signing_certificate", "ok",
                         "method=" + method);
@@ -542,7 +572,7 @@ public class PMSignBypass {
                 if (!"getInstallSourceInfo".equals(method.getName())) {
                     continue;
                 }
-                FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
+                if (FPAHook.doHook(method, 0, new FPAHook.FPACallback() {
                     /**
                      * 处理onHook相关回调。
                      */
@@ -559,10 +589,16 @@ public class PMSignBypass {
                             replaceSigningInfoField(info, "mInitiatingPackageSigningInfo");
                         }
                     }
-                });
+                }) == null) {
+                    FPAHook.log0("FPASignBypass", "hook install source failed: null " + method);
+                    DiagnosticEvents.record("bypass", "hook_install_source", "failed",
+                            "method=" + method + " reason=doHook_returned_null");
+                }
             }
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook install source failed: " + t);
+            DiagnosticEvents.record("bypass", "hook_install_source", "failed",
+                    "error=" + t.getClass().getSimpleName());
         }
     }
 
@@ -628,7 +664,7 @@ public class PMSignBypass {
             return;
         }
         try {
-            FPAHook.doHook(
+            if (FPAHook.doHook(
                     XMethod.clz(MessageDigest.class).name("digest").param(byte[].class).get(), 0,
                     new FPAHook.FPACallback() {
                         /**
@@ -652,12 +688,18 @@ public class PMSignBypass {
                             }
                             param.proceed();
                         }
-                    });
+                    }) == null) {
+                FPAHook.log0("FPASignBypass", "hook digest failed: null");
+                DiagnosticEvents.record("bypass", "hook_digest", "failed",
+                        "reason=doHook_returned_null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook digest failed: " + t);
+            DiagnosticEvents.record("bypass", "hook_digest", "failed",
+                    "error=" + t.getClass().getSimpleName());
         }
         try {
-            FPAHook.doHook(
+            if (FPAHook.doHook(
                     XMethod.clz(MessageDigest.class).name("digest")
                             .param(byte[].class, int.class, int.class).get(), 0,
                     new FPAHook.FPACallback() {
@@ -693,9 +735,15 @@ public class PMSignBypass {
                             }
                             param.proceed();
                         }
-                    });
+                    }) == null) {
+                FPAHook.log0("FPASignBypass", "hook bulk digest failed: null");
+                DiagnosticEvents.record("bypass", "hook_bulk_digest", "failed",
+                        "reason=doHook_returned_null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hook bulk digest failed: " + t);
+            DiagnosticEvents.record("bypass", "hook_bulk_digest", "failed",
+                    "error=" + t.getClass().getSimpleName());
         }
     }
 

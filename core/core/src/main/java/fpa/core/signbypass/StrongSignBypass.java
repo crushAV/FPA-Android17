@@ -17,14 +17,14 @@ class StrongSignBypass extends BaseNativeSignBypass {
     private static final String TAG = "FPAStrong";
 
     @Override
-    public void enable() throws Exception {
+    public boolean enable() throws Exception {
         // Java 层先装上，保证 PackageInfo 反序列化时签名已被替换。
         PMSignBypass.enableSignBypassByHook();
 
         String target = getRedirectTarget();
         if (!hasUsableRedirect(target)) {
             FPAHook.log0(TAG, "skip: no usable redirect target");
-            return;
+            return true;
         }
 
         boolean seccompOk;
@@ -33,7 +33,7 @@ class StrongSignBypass extends BaseNativeSignBypass {
             seccompOk = NativeCalls.enable_binder_engine(AppEnv.selfApk, target);
         } catch (UnsatisfiedLinkError e) {
             FPAHook.log0(TAG, "seccomp entry missing: " + e);
-            return;
+            return false;
         }
         DiagnosticEvents.record("bypass", "native_redirect", seccompOk ? "ok" : "failed",
                 "engine=fpa type=" + AppEnv.BYPASS_SIGN_STRONG
@@ -49,8 +49,9 @@ class StrongSignBypass extends BaseNativeSignBypass {
         PackageTransactionCodes codes = PackageTransactionCodes.resolve();
         String codeStatus = codes.allResolved() ? "ok" : "degraded";
         DiagnosticEvents.record("bypass", "transaction_codes", codeStatus, codes.describe());
+        boolean binderOk = false;
         try {
-            boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
+            binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
                     codes.hasSigningCertificate, codes.checkSignatures,
                     codes.getPackageInfo, codes.getPackageInfoVersioned,
                     codes.checkUidSignatures, codes.hasUidSigningCertificate,
@@ -65,5 +66,6 @@ class StrongSignBypass extends BaseNativeSignBypass {
         } catch (UnsatisfiedLinkError e) {
             FPAHook.log0(TAG, "binder entry missing: " + e);
         }
+        return seccompOk || binderOk;
     }
 }

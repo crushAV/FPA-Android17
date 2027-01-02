@@ -52,7 +52,7 @@ class NpSignBypass extends BaseNativeSignBypass {
     }
 
     @Override
-    public void enable() throws Exception {
+    public boolean enable() throws Exception {
         String target = getRedirectTarget();
 
         PMSignBypass.enableSignBypassByHook();
@@ -61,7 +61,7 @@ class NpSignBypass extends BaseNativeSignBypass {
         if (AppEnv.selfApk == null || target == null || target.isEmpty()
                 || !new java.io.File(target).isFile()) {
             FPAHook.log0("FPA", "np native redirect skipped: no usable origin apk, java layer only");
-            return;
+            return true;
         }
 
         if (atLeast(type, AppEnv.BYPASS_SIGN_SECCOMP)) {
@@ -76,6 +76,7 @@ class NpSignBypass extends BaseNativeSignBypass {
             hookPackageInfoParcel();
         }
 
+        boolean active;
         if (type == AppEnv.BYPASS_SIGN_PLT) {
             // 上游最新 4 档：纯 Seccomp-BPF（SIGSYS 信号处理，不 inline hook libc）
             boolean ok = NativeCalls.enable_io_redirect_seccomp_np(AppEnv.selfApk, target);
@@ -88,6 +89,7 @@ class NpSignBypass extends BaseNativeSignBypass {
                 ok = NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
                 FPAHook.log0("FPA", "np seccomp-v unavailable, fallback io redirect ok=" + ok);
             }
+            active = ok;
         } else {
             boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
             if (!ok) {
@@ -96,9 +98,12 @@ class NpSignBypass extends BaseNativeSignBypass {
                     NativeCalls.enable_io_redirect_np(AppEnv.selfApk, target);
                 }
                 FPAHook.log0("FPA", "np dobby failed, fallback seccomp-v ok=" + fallback);
+                ok = fallback;
             }
+            active = ok;
         }
-        FPAHook.log0("FPA", "np bypass enabled level=" + type);
+        FPAHook.log0("FPA", "np bypass enabled level=" + type + " active=" + active);
+        return active;
     }
 
     /**
@@ -106,19 +111,23 @@ class NpSignBypass extends BaseNativeSignBypass {
      */
     void hookJavaIo(String target) {
         try {
-            FPAHook.doHook(XClass.getInit(ZipFile.class, File.class), 0, param -> {
+            if (FPAHook.doHook(XClass.getInit(ZipFile.class, File.class), 0, param -> {
                 // 必须先改参数再 proceed：proceed 之后再改 args 不会影响已执行的构造器。
                 redirectArg(param, target);
                 param.proceed();
-            });
+            }) == null) {
+                FPAHook.log0("FPA", "np hook ZipFile failed: doHook returned null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook ZipFile failed: " + t);
         }
         try {
-            FPAHook.doHook(XClass.getInit(FileInputStream.class, File.class), 0, param -> {
+            if (FPAHook.doHook(XClass.getInit(FileInputStream.class, File.class), 0, param -> {
                 redirectArg(param, target);
                 param.proceed();
-            });
+            }) == null) {
+                FPAHook.log0("FPA", "np hook FileInputStream failed: doHook returned null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook FileInputStream failed: " + t);
         }
@@ -153,7 +162,7 @@ class NpSignBypass extends BaseNativeSignBypass {
                 if (!"getApplicationInfo".equals(m.getName())) {
                     continue;
                 }
-                FPAHook.doHook(m, 0, param -> {
+                if (FPAHook.doHook(m, 0, param -> {
                     param.proceed();
                     if (param.getResult() instanceof ApplicationInfo info
                             && AppEnv.packageName.equals(info.packageName)
@@ -162,19 +171,23 @@ class NpSignBypass extends BaseNativeSignBypass {
                         info.sourceDir = target;
                         info.publicSourceDir = target;
                     }
-                });
+                }) == null) {
+                    FPAHook.log0("FPA", "np hook getApplicationInfo failed: doHook returned null " + m);
+                }
             }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook getApplicationInfo failed: " + t);
         }
         try {
-            FPAHook.doHook(XMethod.clz("android.content.pm.PackageParser")
+            if (FPAHook.doHook(XMethod.clz("android.content.pm.PackageParser")
                     .ignoreParam().name("generatePackageInfo").get(), 0, param -> {
                 param.proceed();
                 if (param.getResult() instanceof PackageInfo info) {
                     hidePatchedPath(info);
                 }
-            });
+            }) == null) {
+                FPAHook.log0("FPA", "np hook generatePackageInfo failed: doHook returned null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook generatePackageInfo failed: " + t);
         }
@@ -196,7 +209,7 @@ class NpSignBypass extends BaseNativeSignBypass {
                 if (!"getPackageArchiveInfo".equals(m.getName())) {
                     continue;
                 }
-                FPAHook.doHook(m, 0, param -> {
+                if (FPAHook.doHook(m, 0, param -> {
                     Object[] args = param.args;
                     String requested = null;
                     if (args != null && args.length > 0 && args[0] instanceof String path
@@ -212,7 +225,9 @@ class NpSignBypass extends BaseNativeSignBypass {
                     if (requested != null) {
                         FPAHook.log0("FPA", "np archive redirect " + requested + " -> " + AppEnv.source_apk_path);
                     }
-                });
+                }) == null) {
+                    FPAHook.log0("FPA", "np hook getPackageArchiveInfo failed: doHook returned null " + m);
+                }
             }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook getPackageArchiveInfo failed: " + t);
@@ -244,12 +259,14 @@ class NpSignBypass extends BaseNativeSignBypass {
      */
     void hookPackageInfoParcel() {
         try {
-            FPAHook.doHook(XClass.getInit(PackageInfo.class, Parcel.class), 0, param -> {
+            if (FPAHook.doHook(XClass.getInit(PackageInfo.class, Parcel.class), 0, param -> {
                 param.proceed();
                 if (param.this0 instanceof PackageInfo info) {
                     hidePatchedPath(info);
                 }
-            });
+            }) == null) {
+                FPAHook.log0("FPA", "np hook PackageInfo(Parcel) failed: doHook returned null");
+            }
         } catch (Throwable t) {
             FPAHook.log0("FPA", "np hook PackageInfo(Parcel) failed: " + t);
         }

@@ -285,8 +285,16 @@ public class AppPatchHandler {
         ArrayList<String> new_split_apk_paths = new ArrayList<>();
         ArrayList<String> failedSplitNames = new ArrayList<>();
         File splitCacheDir = new File(FPAApp.appContext.getCacheDir(), "split_cache");
-        if (!splitCacheDir.exists()) {
-            splitCacheDir.mkdirs();
+        if (!splitCacheDir.exists() && !splitCacheDir.mkdirs() && !splitCacheDir.isDirectory()) {
+            throw new IllegalStateException("无法创建 split 缓存目录: " + splitCacheDir);
+        }
+        // 每次签名使用独立目录，保留原 split 文件名（安装器和导出逻辑都依赖文件名），
+        // 同时避免输入 split 恰好位于 cache/split_cache 时同路径读写截断，以及并行同名冲突。
+        File splitRunDir = new File(splitCacheDir,
+                "run_" + System.currentTimeMillis() + "_"
+                        + java.util.UUID.randomUUID().toString().substring(0, 8));
+        if (!splitRunDir.mkdirs() && !splitRunDir.isDirectory()) {
+            throw new IllegalStateException("无法创建 split 输出目录: " + splitRunDir);
         }
         // 密钥库只加载一次；旧实现每个 split 都重新解析一次密钥库。
         final PrivateKey privateKey;
@@ -312,7 +320,7 @@ public class AppPatchHandler {
             for (String splitPath : splits) {
                 try {
                     log_print.println("正在签名 " + new File(splitPath).getName());
-                    new_split_apk_paths.add(signSplitApk(splitPath, splitCacheDir, privateKey, certificate).getAbsolutePath());
+                    new_split_apk_paths.add(signSplitApk(splitPath, splitRunDir, privateKey, certificate).getAbsolutePath());
                 } catch (Exception e) {
                     failedSplitNames.add(new File(splitPath).getName());
                     logError("对split apk签名失败:" + splitPath, e);
@@ -327,7 +335,7 @@ public class AppPatchHandler {
                 for (String splitPath : splits) {
                     log_print.println("正在签名 " + new File(splitPath).getName());
                     futures.add(pool.submit(() ->
-                            signSplitApk(splitPath, splitCacheDir, privateKey, certificate).getAbsolutePath()));
+                            signSplitApk(splitPath, splitRunDir, privateKey, certificate).getAbsolutePath()));
                 }
                 for (int i = 0; i < futures.size(); i++) {
                     String splitPath = splits.get(i);
@@ -358,7 +366,11 @@ public class AppPatchHandler {
 
     private File signSplitApk(String splitApkPath, File splitCacheDir,
                               PrivateKey privateKey, X509Certificate certificate) throws Exception {
-        File tempSignedApk = new File(splitCacheDir, new File(splitApkPath).getName());
+        File inputApk = new File(splitApkPath);
+        File tempSignedApk = new File(splitCacheDir, inputApk.getName());
+        if (inputApk.getCanonicalFile().equals(tempSignedApk.getCanonicalFile())) {
+            throw new IOException("split 签名输入输出路径相同: " + splitApkPath);
+        }
         DefaultApkSignerEngine.SignerConfig signerConfig =
                 new DefaultApkSignerEngine.SignerConfig.Builder(
                         "CERT", privateKey, Collections.singletonList(certificate))
@@ -753,9 +765,9 @@ public class AppPatchHandler {
     private static Signature[] collectApkSignatures(PackageInfo info) {
         Signature[] signs = null;
         if (info.signingInfo != null) {
-            signs = info.signingInfo.hasMultipleSigners()
-                    ? info.signingInfo.getApkContentsSigners()
-                    : info.signingInfo.getSigningCertificateHistory();
+            // 只取当前 APK 实际签名者；getSigningCertificateHistory() 会包含密钥轮换前的旧证书，
+            // 写进 config.old_sign 会让过签签名集合混入历史证书。
+            signs = info.signingInfo.getApkContentsSigners();
         }
         if ((signs == null || signs.length == 0) && info.signatures != null) {
             signs = info.signatures;

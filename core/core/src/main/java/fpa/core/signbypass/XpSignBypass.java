@@ -29,14 +29,14 @@ class XpSignBypass extends BaseNativeSignBypass {
     }
 
     @Override
-    public void enable() throws Exception {
+    public boolean enable() throws Exception {
         String target = getRedirectTarget();
         PMSignBypass.enableSignBypassByHook();
         // 与 XPatch 源码一致：没有原包或 selfApk 时 native 重定向无意义，直接跳过。
         if (AppEnv.selfApk == null || target == null || target.isEmpty()
                 || !new java.io.File(target).isFile()) {
             FPAHook.log0("FPA", "xp native redirect skipped: no usable origin apk, java layer only");
-            return;
+            return true;
         }
         DiagnosticEvents.record("bypass", "xp_engine_start", "running",
                 "type=" + type + " source=" + AppEnv.selfApk + " target=" + target);
@@ -46,6 +46,7 @@ class XpSignBypass extends BaseNativeSignBypass {
                 DiagnosticEvents.record("bypass", "native_redirect", ok ? "ok" : "failed",
                         "engine=xpatch type=1 method=seccomp");
                 FPAHook.log0("FPA", "xp seccomp redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+                return ok;
             }
             case AppEnv.BYPASS_SIGN_HOOK -> {
                 boolean ok = NativeCalls.enable_io_redirect_dobby(AppEnv.selfApk, target);
@@ -56,8 +57,10 @@ class XpSignBypass extends BaseNativeSignBypass {
                     boolean fallback = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);
                     FPAHook.log0("FPA", "xp dobby redirect failed, fallback plt ok=" + fallback
                             + " " + AppEnv.selfApk + " -> " + target);
+                    return fallback;
                 } else {
                     FPAHook.log0("FPA", "xp dobby redirect ok=true " + AppEnv.selfApk + " -> " + target);
+                    return true;
                 }
             }
             case AppEnv.BYPASS_SIGN_MIX -> {
@@ -67,6 +70,7 @@ class XpSignBypass extends BaseNativeSignBypass {
                         "engine=xpatch type=3 method=dobby_plt");
                 FPAHook.log0("FPA", "xp mix redirect (dobby+plt) ok=" + ok + " "
                         + AppEnv.selfApk + " -> " + target);
+                return ok;
             }
             case AppEnv.BYPASS_SIGN_PLT -> {
                 boolean ok = NativeCalls.enable_io_redirect_plt(AppEnv.selfApk, target);
@@ -83,8 +87,12 @@ class XpSignBypass extends BaseNativeSignBypass {
                     }
                 }
                 FPAHook.log0("FPA", "xp plt redirect ok=" + ok + " " + AppEnv.selfApk + " -> " + target);
+                return ok;
             }
-            default -> FPAHook.log0("FPA", "xp bypass unsupported type " + type);
+            default -> {
+                FPAHook.log0("FPA", "xp bypass unsupported type " + type);
+                return false;
+            }
         }
     }
 }

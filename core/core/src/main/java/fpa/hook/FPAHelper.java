@@ -1,6 +1,7 @@
 package fpa.hook;
 
 import android.provider.Settings;
+import android.system.Os;
 import android.util.Log;
 
 import java.io.FileOutputStream;
@@ -12,6 +13,7 @@ import java.util.zip.ZipFile;
 
 import dalvik.system.BaseDexClassLoader;
 import fpa.core.NativeCalls;
+import fpa.core.diagnostics.DiagnosticEvents;
 import fpa.core.reflect.XField;
 import fpa.utils.DataUtils;
 
@@ -36,6 +38,11 @@ public class FPAHelper {
             // 共写同一个目标文件会互相截断，可能让某个进程 dlopen 到半截 so 直接崩溃，
             // 所以每个进程写自己的文件名，加载后由调用方删除。
             java.io.File target = new java.io.File(dir, libName + "-" + android.os.Process.myPid() + ".so");
+            // 上次同 PID 异常退出时可能留下只读文件，先清掉再重写。
+            if (target.exists() && !target.canWrite()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
             try (InputStream is = zf.getInputStream(ze);
                  FileOutputStream os = new FileOutputStream(target)) {
                 DataUtils.copyStream(is, os);
@@ -46,6 +53,26 @@ public class FPAHelper {
                 throw new java.io.IOException("extract " + libName + " incomplete: "
                         + target.length() + "/" + ze.getSize());
             }
+            // Android 17（targetSdk 37）的 safer native DCL 要求 System.load 的原生库必须只读。
+            // 必须在 System.load 之前设置 0444，否则会直接抛 UnsatisfiedLinkError。
+            try {
+                Os.chmod(target.getAbsolutePath(), 0444);
+            } catch (Throwable t) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                DiagnosticEvents.record("native", "so_prepare_failed", "failed",
+                        "lib=" + libName + " reason=chmod_readonly error=" + t);
+                throw new java.io.IOException("chmod read-only failed: " + libName, t);
+            }
+            if (target.canWrite()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+                DiagnosticEvents.record("native", "so_prepare_failed", "failed",
+                        "lib=" + libName + " reason=still_writable");
+                throw new java.io.IOException("extracted " + libName + " is still writable");
+            }
+            DiagnosticEvents.record("native", "so_ready", "ok",
+                    "lib=" + libName + " readonly=1 size=" + target.length());
             return target.getAbsolutePath();
         }
     }

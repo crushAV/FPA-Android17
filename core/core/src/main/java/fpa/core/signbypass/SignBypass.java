@@ -93,11 +93,12 @@ public class SignBypass {
         SignBypassLevel level = impl == null ? null : impl.create(type);
         if (level == null) {
             lastActiveEngine = engine;
-            lastActiveType = type;
+            lastActiveType = AppEnv.BYPASS_SIGN_DISABLE;
             DiagnosticEvents.record("bypass", "engine_unavailable", "failed",
-                    "code=" + BypassEngineRegistry.ERR_NATIVE_MISSING + " engine=" + engine
+                    "code=" + lastDiagnosticCode + " engine=" + engine
                             + " type=" + type);
-            FPAHook.log0("FPA", "bypass engine unavailable engine=" + engine + " type=" + type);
+            FPAHook.log0("FPA", "bypass engine unavailable code=" + lastDiagnosticCode
+                    + " engine=" + engine + " type=" + type);
             return;
         }
 
@@ -107,12 +108,22 @@ public class SignBypass {
                         + " enhanceMode=" + AppEnv.sign_bypass_enhance_mode
                         + " enhanceLevel=" + AppEnv.resolveSignBypassEnhanceLevel());
         try {
-            level.enable();
+            boolean enabled = level.enable();
+            if (!enabled) {
+                if (BypassEngineRegistry.ERR_NONE.equals(lastDiagnosticCode)) {
+                    lastDiagnosticCode = BypassEngineRegistry.ERR_ENGINE_EXCEPTION;
+                }
+                lastActiveEngine = engine;
+                lastActiveType = AppEnv.BYPASS_SIGN_DISABLE;
+                DiagnosticEvents.record("bypass", "engine_enable_failed", "failed",
+                        "code=" + lastDiagnosticCode + " engine=" + engine
+                                + " type=" + type + " reason=native_redirect_failed");
+                FPAHook.log0("FPA", "bypass enable failed engine=" + engine + " type=" + type
+                        + " code=" + lastDiagnosticCode);
+                return;
+            }
             lastActiveEngine = engine;
             lastActiveType = type;
-            if (BypassEngineRegistry.ERR_NONE.equals(lastDiagnosticCode)) {
-                lastDiagnosticCode = BypassEngineRegistry.ERR_NONE;
-            }
             DiagnosticEvents.record("bypass", "engine_ready", "ok",
                     "engine=" + engine + " type=" + type + " alias="
                             + BypassAlias.describeType(engine, type)
@@ -121,7 +132,7 @@ public class SignBypass {
                             + " elapsedMs=" + (System.currentTimeMillis() - start));
         } catch (Throwable t) {
             lastActiveEngine = engine;
-            lastActiveType = type;
+            lastActiveType = AppEnv.BYPASS_SIGN_DISABLE;
             lastDiagnosticCode = BypassEngineRegistry.ERR_ENGINE_EXCEPTION;
             DiagnosticEvents.record("bypass", "engine_enable_failed", "failed",
                     "code=" + BypassEngineRegistry.ERR_ENGINE_EXCEPTION + " engine=" + engine
@@ -140,7 +151,8 @@ public class SignBypass {
         // GOTBinder 依赖 binder 层能力，缺失时退回 FPA mix/seccomp。
         if (engine == AppEnv.BYPASS_ENGINE_GOTBINDER && !(caps.binder && caps.seccomp)) {
             if (caps.seccomp && caps.dobby) return new int[]{AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_SIGN_MIX, 1};
-            return new int[]{AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_SIGN_SECCOMP, 1};
+            if (caps.seccomp) return new int[]{AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_SIGN_SECCOMP, 1};
+            return new int[]{engine, AppEnv.BYPASS_SIGN_DISABLE, 1};
         }
         // XPatch 2/3 依赖 dobby，缺失时退回 seccomp，再退回 PLT。
         if (engine == AppEnv.BYPASS_ENGINE_XPATCH && (type == 2 || type == 3) && !caps.dobby) {
@@ -166,9 +178,12 @@ public class SignBypass {
                 && !caps.userNotif && caps.dobby && caps.seccomp) {
             return new int[]{AppEnv.BYPASS_ENGINE_NPATCH, AppEnv.BYPASS_SIGN_MIX, 1};
         }
-        // 兜底：至少退回 FPA seccomp。
+        // 兜底：至少退回 FPA seccomp；seccomp 都不可用时只能明确禁用，不能假装启用。
         if (!caps.nativeLoaded) {
             return new int[]{engine, type, 1};
+        }
+        if (!caps.seccomp) {
+            return new int[]{engine, AppEnv.BYPASS_SIGN_DISABLE, 1};
         }
         return new int[]{AppEnv.BYPASS_ENGINE_FPA, AppEnv.BYPASS_SIGN_SECCOMP, 1};
     }
@@ -176,19 +191,26 @@ public class SignBypass {
     private static String errorCodeFor(int engine, int type, int requestedEngine,
                                        int requestedType, BypassEngineRegistry.Capabilities caps) {
         if (!caps.nativeLoaded) return BypassEngineRegistry.ERR_NATIVE_MISSING;
-        if (engine == requestedEngine && type == requestedType) return BypassEngineRegistry.ERR_NONE;
+        if (engine == requestedEngine && type == requestedType) {
+            if (type == AppEnv.BYPASS_SIGN_DISABLE || caps.supports(engine, type)) {
+                return BypassEngineRegistry.ERR_NONE;
+            }
+        }
         if (requestedEngine == AppEnv.BYPASS_ENGINE_GOTBINDER && !caps.binder) {
             return BypassEngineRegistry.ERR_BINDER_UNAVAILABLE;
         }
         if (requestedEngine == AppEnv.BYPASS_ENGINE_NPATCH && requestedType == 4 && !caps.userNotif) {
             return BypassEngineRegistry.ERR_USER_NOTIF_UNAVAILABLE;
         }
+        if (requestedEngine == AppEnv.BYPASS_ENGINE_XPATCH
+                && requestedType == AppEnv.BYPASS_SIGN_PLT && !caps.plt) {
+            return BypassEngineRegistry.ERR_PLT_UNAVAILABLE;
+        }
         if ((requestedEngine == AppEnv.BYPASS_ENGINE_FPA || requestedEngine == AppEnv.BYPASS_ENGINE_XPATCH
                 || requestedEngine == AppEnv.BYPASS_ENGINE_NPATCH)
                 && (requestedType == 2 || requestedType == 3) && !caps.dobby) {
             return BypassEngineRegistry.ERR_DOBBY_UNAVAILABLE;
         }
-        if (!caps.seccomp) return BypassEngineRegistry.ERR_SECCOMP_UNAVAILABLE;
         return BypassEngineRegistry.ERR_SECCOMP_UNAVAILABLE;
     }
 }

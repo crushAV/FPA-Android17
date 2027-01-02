@@ -2295,28 +2295,41 @@ bool mix_containsPrivilegedProcess() {
 __attribute__((visibility("hidden")))
 static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring target_,
                                      bool with_binder) {
-
+    if (mix_seccomp_fd > 0) {
+        return true;
+    }
 
     mix_source = env->GetStringUTFChars(source_, nullptr);
     mix_target = env->GetStringUTFChars(target_, nullptr);
-
-    
-//    if (isAfterFpaExpireTime()) {
-//        return true;
-//    }
-
+    auto release_paths = [&]() {
+        if (mix_source != nullptr) {
+            env->ReleaseStringUTFChars(source_, mix_source);
+            mix_source = nullptr;
+        }
+        if (mix_target != nullptr) {
+            env->ReleaseStringUTFChars(target_, mix_target);
+            mix_target = nullptr;
+        }
+    };
+    if (mix_source == nullptr || mix_target == nullptr) {
+        release_paths();
+        return false;
+    }
 
     if (strlen(mix_source) < strlen(mix_target)){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix source must be longer than target");
+        release_paths();
         return false;
     }
 
     if (mix_containsPrivilegedProcess()){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix chrome privileged_process will disable some syscall, skip set hook");
+        release_paths();
         return false;
     }
 
     if (!mix_prepare_target_mmap()) {
+        release_paths();
         return false;
     }
 
@@ -2332,10 +2345,25 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
                  with_binder ? "engine=fpa type=mix" : "engine=binder_engine");
     if (mix_seccomp_fd <= 0){
         __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix seccomp_fd error");
+        release_paths();
         return false;
     }
     pthread_t thread;
-    pthread_create(&thread, NULL, mix_seccomp_notify_handler_thread, NULL);
+    int create_err = pthread_create(&thread, NULL, mix_seccomp_notify_handler_thread, NULL);
+    if (create_err != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "FPANative",
+                            "failed to create mix seccomp monitor thread: %s",
+                            strerror(create_err));
+        // Closing the listener prevents matching syscalls from blocking forever without a handler.
+        syscall(__NR_close, mix_seccomp_fd, 0);
+        mix_seccomp_fd = -1;
+        release_paths();
+        char detail[96];
+        snprintf(detail, sizeof(detail), "engine=fpa type=mix pthread_create_errno=%d", create_err);
+        fpa_diag_log("bypass", "seccomp_listener", "failed", detail);
+        return false;
+    }
+    pthread_detach(thread);
     pthread_setname_np(thread, "binder:io_mon");
     return true;
 }

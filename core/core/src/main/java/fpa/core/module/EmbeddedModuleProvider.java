@@ -55,10 +55,11 @@ public class EmbeddedModuleProvider implements IModuleProvider {
         if (preloadDone) {
             return;
         }
-        preloadDone = true;
         try {
             List<RemoteModule> modules = new EmbeddedModuleProvider(AppEnv.appContext).readModules();
             preloaded = modules;
+            // 只有解包成功后才标记完成；失败时保留重试机会，避免半成品缓存导致后续模块全部缺失。
+            preloadDone = true;
             FPAHook.log0(TAG, "preload embedded modules: " + modules.size());
         } catch (Throwable throwable) {
             FPAHook.log0(TAG, "preload embedded modules failed\n" + Log.getStackTraceString(throwable));
@@ -186,11 +187,17 @@ public class EmbeddedModuleProvider implements IModuleProvider {
      * <p>Android 14 起 {@code DexFile} 拒绝加载当前 uid 可写的 dex，
      * 报 {@code Writable dex file '...' is not allowed}。取出 dexPath 之前必须先去掉写位。
      */
-    private static void makeReadOnly(File file) {
+    private static boolean makeReadOnly(File file) {
         try {
             android.system.Os.chmod(file.getAbsolutePath(), 0444);
+            if (file.canWrite()) {
+                FPAHook.log0(TAG, "模块仍可写，拒绝加载: " + file);
+                return false;
+            }
+            return true;
         } catch (Throwable throwable) {
             FPAHook.log0(TAG, "无法设置模块只读 " + file + "\n" + Log.getStackTraceString(throwable));
+            return false;
         }
     }
 
@@ -217,8 +224,7 @@ public class EmbeddedModuleProvider implements IModuleProvider {
             // 只看大小会复用同名旧模块（模块换版本但体积恰好相同），大小 + CRC 一起校验。
             if (target.isFile() && entry.getSize() >= 0 && target.length() == entry.getSize()
                     && cachedCrc(target) == entry.getCrc()) {
-                makeReadOnly(target);
-                return target;
+                return makeReadOnly(target) ? target : null;
             }
             // 每个进程写自己的临时文件：多进程应用同时初始化时共写 .apk.tmp 会互相截断，
             // 解出来的模块 APK 损坏后 PathClassLoader 加载直接失败。
@@ -240,7 +246,11 @@ public class EmbeddedModuleProvider implements IModuleProvider {
             }
             // 先跑 chmod，再原子替换。POSIX rename 会替换已存在的只读目标，
             // 不先 delete，避免多进程同时初始化时目标文件短暂消失。
-            makeReadOnly(tmp);
+            if (!makeReadOnly(tmp)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return null;
+            }
             if (!tmp.renameTo(target)) {
                 // 某些实现不支持 rename 覆盖已存在文件，回退到先删后改名
                 if (!(target.delete() && tmp.renameTo(target))) {
@@ -250,8 +260,7 @@ public class EmbeddedModuleProvider implements IModuleProvider {
                     return null;
                 }
             }
-            makeReadOnly(target);
-            return target;
+            return makeReadOnly(target) ? target : null;
         } catch (Throwable throwable) {
             FPAHook.log0(TAG, "解包内置模块失败 " + entryName + "\n" + Log.getStackTraceString(throwable));
             return null;
