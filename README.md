@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.2.2**（versionCode 79）：6.2.1 日志确认 `kill` 被伪成功后壳继续执行 `BRK`，随后调用 libc `abort()`，由于 `rt_tgsigqueueinfo` 也被伪成功，`abort()` 走到 `_exit(127)`。本版用 Dobby 接管 libc `abort` 入口使其直接返回并记录调用方 `AbortHookDiag`，同时保留 `AbortDiag` 与信号投递拦截。本版新增 `AbortDiag` 记录 `SIGABRT` 的 `si_code/sender/PC/LR` 并吞掉前 5 次，同时拦截 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 等替代自杀 syscall，隐藏 `SIGABRT` handler，按基线恢复 `NoNewPrivs/TracerPid`，`TraceDiag` 增加线程 tid 并扩到 160 条。
+当前版本 **6.2.3**（versionCode 80）：针对 6.2.2 日志中壳枚举 `/proc/self/task` 读取监听线程 `comm` 并在 `abort` 之后用 `rt_tgsigqueueinfo(SIGSEGV)` + 真实缺页自杀的路径，本版用 `getdents64` 过滤隐藏监听线程与 FPA 常驻 fd，同步修正 `Threads:` 并改用标准 `Binder:<pid>_1` 线程名；启动窗口内接管 `SIGSEGV/SIGBUS/SIGILL/SIGFPE` 记录 `CrashDiag/CrashBt`、跳过同步故障指令、拦截 `rt_sigaction` disposition 改写并拦截 `exit_group`；`AbortHookDiag` 增加 `dladdr` 符号与栈回溯。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

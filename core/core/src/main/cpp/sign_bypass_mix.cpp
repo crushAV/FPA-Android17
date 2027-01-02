@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <time.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -34,6 +35,13 @@
 static const char *mix_source;
 static const char *mix_target;
 static int mix_seccomp_fd = 0;
+static pid_t mix_listener_tid = 0;
+static long long mix_crash_window_start_ms = 0;
+static constexpr long long MIX_CRASH_WINDOW_MS = 12000;
+static const int mix_fault_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
+static constexpr int MIX_FAULT_SIGNAL_COUNT = 4;
+static struct sigaction mix_old_fault_actions[MIX_FAULT_SIGNAL_COUNT] = {};
+static bool mix_old_fault_valid[MIX_FAULT_SIGNAL_COUNT] = {};
 static int mix_proc_fd_apk_fd = -1;
 static void *mix_target_mmap_addr = MAP_FAILED;
 static size_t mix_target_mmap_size = 0;
@@ -74,6 +82,15 @@ static std::map<std::string, bool> mix_apk_fds;
 #endif
 #ifndef __NR_pidfd_send_signal
 #define __NR_pidfd_send_signal 424
+#endif
+#ifndef __NR_getdents64
+#define __NR_getdents64 61
+#endif
+#ifndef __NR_exit
+#define __NR_exit 93
+#endif
+#ifndef __NR_exit_group
+#define __NR_exit_group 94
 #endif
 
 #define SECMAGIC 0xABCDEF00
@@ -156,6 +173,7 @@ static bool mix_build_local_readlink_path(struct seccomp_notif *req, const char 
                                           std::string *local_path);
 static ssize_t mix_process_read(pid_t pid, void *local, const void *remote, size_t size);
 static void mix_send_syscall_result(struct seccomp_notif *req, int64_t value, int error);
+static void mix_describe_signal_ip(unsigned long ip, char *out, size_t out_size);
 static ssize_t mix_process_write(pid_t pid, void *remote, const void *local, size_t size);
 
 static char mix_native_log_path[512] = {};
@@ -320,6 +338,168 @@ static void mix_trace_flush(bool raw, const char *reason) {
     __atomic_store_n(&mix_trace_total, 0u, __ATOMIC_RELEASE);
 }
 
+// 6.2.2 日志显示 abort hook 返回后壳工作线程又通过 rt_tgsigqueueinfo(SIGSEGV)
+// 加真实缺页（linker64+0xf0ee4）自杀。这里在壳启动窗口内常驻接管
+// SIGSEGV/SIGBUS/SIGILL/SIGFPE：记录完整寄存器/栈/指令并跳过同步故障指令，
+// 同时暂时拦截壳对这几个信号的 rt_sigaction 改写，避免被重置为 SIG_DFL。
+__attribute__((visibility("hidden")))
+static long long mix_now_monotonic_ms() {
+    struct timespec ts = {};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return static_cast<long long>(ts.tv_sec) * 1000LL
+           + static_cast<long long>(ts.tv_nsec / 1000000L);
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_crash_window_active() {
+    long long start = __atomic_load_n(&mix_crash_window_start_ms, __ATOMIC_RELAXED);
+    if (start <= 0) {
+        return false;
+    }
+    long long now = mix_now_monotonic_ms();
+    return now > 0 && now >= start && now - start < MIX_CRASH_WINDOW_MS;
+}
+
+__attribute__((visibility("hidden")))
+static void mix_append_hex_token(char *buf, size_t buf_size, size_t *pos, const char *prefix,
+                                 unsigned long value) {
+    if (*pos + 1 >= buf_size) {
+        return;
+    }
+    int n = snprintf(buf + *pos, buf_size - *pos, "%s0x%lx", prefix, value);
+    if (n > 0) {
+        *pos += static_cast<size_t>(n);
+        if (*pos >= buf_size) {
+            *pos = buf_size - 1;
+        }
+    }
+}
+
+__attribute__((visibility("hidden")))
+static void mix_fault_handler(int sig, siginfo_t *info, void *ucontext) {
+    static volatile sig_atomic_t fault_logs = 0;
+    int count = static_cast<int>(fault_logs) + 1;
+    fault_logs = fault_logs + 1;
+
+    unsigned long pc = 0;
+    unsigned long lr = 0;
+    unsigned long sp = 0;
+    unsigned long fp = 0;
+#if defined(__aarch64__)
+    if (ucontext != nullptr) {
+        ucontext_t *uc = static_cast<ucontext_t *>(ucontext);
+        pc = static_cast<unsigned long>(uc->uc_mcontext.pc);
+        lr = static_cast<unsigned long>(uc->uc_mcontext.regs[30]);
+        sp = static_cast<unsigned long>(uc->uc_mcontext.sp);
+        fp = static_cast<unsigned long>(uc->uc_mcontext.regs[29]);
+    }
+#endif
+
+    if (count <= 12) {
+        char pc_desc[320] = {};
+        char lr_desc[320] = {};
+        mix_describe_signal_ip(pc, pc_desc, sizeof(pc_desc));
+        mix_describe_signal_ip(lr, lr_desc, sizeof(lr_desc));
+        unsigned int opcode = 0;
+        if (pc != 0
+            && mix_process_read(getpid(), &opcode, reinterpret_cast<const void *>(pc), sizeof(opcode))
+               != static_cast<ssize_t>(sizeof(opcode))) {
+            opcode = 0;
+        }
+        char line[1280] = {};
+        int len = snprintf(line, sizeof(line),
+                           "[signal-native] CrashDiag -> sig=%d code=%d pid=%d tid=%d addr=0x%lx "
+                           "pc=0x%lx lr=0x%lx sp=0x%lx fp=0x%lx op=0x%08x count=%d %s | lr:%s\n",
+                           sig,
+                           info != nullptr ? info->si_code : 0,
+                           static_cast<int>(getpid()),
+                           static_cast<int>(syscall(SYS_gettid)),
+                           reinterpret_cast<unsigned long>(info != nullptr ? info->si_addr : nullptr),
+                           pc, lr, sp, fp, opcode, count, pc_desc, lr_desc);
+        if (len > 0) {
+            size_t out_len = len < static_cast<int>(sizeof(line))
+                             ? static_cast<size_t>(len) : sizeof(line) - 1;
+            mix_raw_append_log(line, out_len);
+        }
+
+        // 栈回溯诊断：优先走 fp 链，失败时扫描 sp 起 256 字节里像代码指针的值。
+        char bt[768] = {};
+        size_t pos = 0;
+        int n = snprintf(bt, sizeof(bt), "[signal-native] CrashBt ->");
+        if (n > 0) {
+            pos = static_cast<size_t>(n);
+        }
+        unsigned long cur_fp = fp;
+        for (int i = 0; i < 4; i++) {
+            if (cur_fp < sp || cur_fp > sp + 0x20000UL || (cur_fp & 7UL) != 0) {
+                break;
+            }
+            unsigned long frame[2] = {};
+            if (mix_process_read(getpid(), frame, reinterpret_cast<const void *>(cur_fp), sizeof(frame))
+                != static_cast<ssize_t>(sizeof(frame))) {
+                break;
+            }
+            if (frame[1] >= 0x700000000000UL && frame[1] < 0x800000000000UL) {
+                char prefix[16] = {};
+                snprintf(prefix, sizeof(prefix), " bt%d=", i);
+                mix_append_hex_token(bt, sizeof(bt), &pos, prefix, frame[1]);
+            }
+            if (frame[0] <= cur_fp || frame[0] > sp + 0x20000UL) {
+                break;
+            }
+            cur_fp = frame[0];
+        }
+        unsigned long stack_words[32] = {};
+        if (sp != 0
+            && mix_process_read(getpid(), stack_words, reinterpret_cast<const void *>(sp), sizeof(stack_words))
+               == static_cast<ssize_t>(sizeof(stack_words))) {
+            int emitted = 0;
+            for (int i = 0; i < 32 && emitted < 4; i++) {
+                unsigned long v = stack_words[i];
+                if (v >= 0x700000000000UL && v < 0x800000000000UL && (v & 3UL) == 0) {
+                    mix_append_hex_token(bt, sizeof(bt), &pos, " stk=", v);
+                    emitted++;
+                }
+            }
+        }
+        if (pos + 1 < sizeof(bt)) {
+            bt[pos++] = '\n';
+        }
+        if (pos > 0) {
+            mix_raw_append_log(bt, pos);
+        }
+    }
+
+    bool active = mix_crash_window_active() && count <= 24;
+    if (!active) {
+        // 窗口结束后恢复原 handler，把后续 ART/应用真实故障交还给系统。
+        for (int i = 0; i < MIX_FAULT_SIGNAL_COUNT; i++) {
+            if (sig == mix_fault_signals[i] && mix_old_fault_valid[i]) {
+                sigaction(sig, &mix_old_fault_actions[i], nullptr);
+                return;
+            }
+        }
+        struct sigaction dfl = {};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        sigaction(sig, &dfl, nullptr);
+        return;
+    }
+
+    long si_code = info != nullptr ? info->si_code : 0;
+#if defined(__aarch64__)
+    if (si_code > 0 && pc != 0 && ucontext != nullptr) {
+        // 同步缺页/非法指令按 4 字节固定长度跳过，让壳的“最后自杀回退”继续往下走。
+        ucontext_t *uc = static_cast<ucontext_t *>(ucontext);
+        uc->uc_mcontext.pc = pc + 4;
+    }
+#else
+    (void) si_code;
+#endif
+}
+
 // 壳在 kill(SIGKILL) 被伪成功后常继续执行 BRK #0 触发 SIGTRAP（不走 syscall，seccomp 无法拦截）。
 // 用常驻 SIGTRAP handler 吞掉同步 trap 并记录 PC；日志写入只用原始 syscall，避免信号处理函数自锁。
 __attribute__((visibility("hidden")))
@@ -454,13 +634,71 @@ static void mix_abort_hook() {
     abort_hook_logs = abort_hook_logs + 1;
     if (count <= 12) {
         void *caller = __builtin_return_address(0);
-        char line[192] = {};
-        int len = snprintf(line, sizeof(line),
-                           "[signal-native] AbortHookDiag -> caller=0x%lx pid=%d tid=%d count=%d\n",
+        char detail[1024] = {};
+        int off = snprintf(detail, sizeof(detail),
+                           "caller=0x%lx pid=%d tid=%d count=%d",
                            reinterpret_cast<unsigned long>(caller),
                            static_cast<int>(getpid()),
                            static_cast<int>(syscall(SYS_gettid)),
                            count);
+        if (off < 0) {
+            off = 0;
+        }
+        Dl_info dl_info = {};
+        if (caller != nullptr && dladdr(caller, &dl_info) != 0) {
+            const char *obj = dl_info.dli_fname != nullptr ? dl_info.dli_fname : "?";
+            const char *slash = strrchr(obj, '/');
+            if (slash != nullptr) {
+                obj = slash + 1;
+            }
+            if (dl_info.dli_sname != nullptr) {
+                unsigned long sym_off = reinterpret_cast<unsigned long>(caller)
+                                        - reinterpret_cast<unsigned long>(dl_info.dli_saddr);
+                int n = snprintf(detail + off, sizeof(detail) - static_cast<size_t>(off),
+                                 " sym=%s+0x%lx obj=%s", dl_info.dli_sname, sym_off, obj);
+                if (n > 0) {
+                    off += n;
+                    if (off >= static_cast<int>(sizeof(detail))) {
+                        off = static_cast<int>(sizeof(detail)) - 1;
+                    }
+                }
+            } else {
+                int n = snprintf(detail + off, sizeof(detail) - static_cast<size_t>(off),
+                                 " sym=? obj=%s fbase=0x%lx", obj,
+                                 reinterpret_cast<unsigned long>(dl_info.dli_fbase));
+                if (n > 0) {
+                    off += n;
+                    if (off >= static_cast<int>(sizeof(detail))) {
+                        off = static_cast<int>(sizeof(detail)) - 1;
+                    }
+                }
+            }
+        }
+        // 栈回溯：扫描当前栈帧上方 512 字节中像 arm64 代码地址的返回地址。
+        char stack_anchor = 0;
+        unsigned long scan_start = (reinterpret_cast<unsigned long>(&stack_anchor) + 0x40UL) & ~7UL;
+        unsigned long stack_words[64] = {};
+        if (mix_process_read(getpid(), stack_words, reinterpret_cast<const void *>(scan_start),
+                             sizeof(stack_words)) == static_cast<ssize_t>(sizeof(stack_words))) {
+            int emitted = 0;
+            for (int i = 0; i < 64 && emitted < 8; i++) {
+                unsigned long v = stack_words[i];
+                if (v >= 0x700000000000UL && v < 0x800000000000UL && (v & 3UL) == 0) {
+                    int n = snprintf(detail + off, sizeof(detail) - static_cast<size_t>(off),
+                                     " bt%d=0x%lx", emitted, v);
+                    if (n > 0) {
+                        off += n;
+                        emitted++;
+                        if (off >= static_cast<int>(sizeof(detail))) {
+                            off = static_cast<int>(sizeof(detail)) - 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        char line[1200] = {};
+        int len = snprintf(line, sizeof(line), "[signal-native] AbortHookDiag -> %s\n", detail);
         if (len > 0) {
             size_t out_len = len < static_cast<int>(sizeof(line))
                              ? static_cast<size_t>(len) : sizeof(line) - 1;
@@ -489,6 +727,8 @@ static void mix_install_abort_hook() {
 
 __attribute__((visibility("hidden")))
 static void mix_install_sigtrap_handler() {
+    mix_crash_window_start_ms = mix_now_monotonic_ms();
+
     struct sigaction sa = {};
     sa.sa_sigaction = mix_sigtrap_handler;
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -500,6 +740,25 @@ static void mix_install_sigtrap_handler() {
     abort_sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&abort_sa.sa_mask);
     sigaction(SIGABRT, &abort_sa, nullptr);
+
+    for (int i = 0; i < MIX_FAULT_SIGNAL_COUNT; i++) {
+        int sig = mix_fault_signals[i];
+        struct sigaction fault_sa = {};
+        fault_sa.sa_sigaction = mix_fault_handler;
+        fault_sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&fault_sa.sa_mask);
+        struct sigaction old_sa = {};
+        int rc = sigaction(sig, &fault_sa, &old_sa);
+        mix_old_fault_actions[i] = old_sa;
+        mix_old_fault_valid[i] = rc == 0;
+        char detail[192] = {};
+        snprintf(detail, sizeof(detail),
+                 "sig=%d rc=%d old_handler=0x%lx old_flags=0x%lx",
+                 sig, rc,
+                 reinterpret_cast<unsigned long>(old_sa.sa_handler),
+                 static_cast<unsigned long>(old_sa.sa_flags));
+        mix_native_log_line("CrashHookDiag", detail);
+    }
 
     mix_install_abort_hook();
 }
@@ -831,6 +1090,10 @@ void mix_io_redirect_register(){
     add_nr(static_cast<uint32_t>(__NR_pidfd_send_signal), MIX_FILTER_ARGS4);
     // SIGTRAP handler 安装后，拦截壳对 SIGTRAP disposition 的改写/查询，伪造为默认处理。
     add_nr(static_cast<uint32_t>(__NR_rt_sigaction), MIX_FILTER_ARGS4);
+    // 监听线程枚举过滤：getdents64 内部调用把 SECMAGIC 放在第 4 个寄存器位 args[3]。
+    add_nr(static_cast<uint32_t>(__NR_getdents64), MIX_FILTER_ARGS3);
+    // 壳自杀链兜底：启动窗口内拦截 exit_group(status)（内部调用 magic 在 args[1]）。
+    add_nr(static_cast<uint32_t>(__NR_exit_group), MIX_FILTER_ARGS1);
     filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 
     auto append_magic_block = [&](size_t arg_offset) -> size_t {
@@ -1414,6 +1677,26 @@ static bool mix_build_sanitized_status(const std::string &status_path, std::stri
     mix_replace_status_line(content, "TracerPid:", "TracerPid:\t0");
     mix_replace_status_line(content, "Seccomp:", mix_baseline_seccomp_line.c_str());
     mix_replace_status_line(content, "Seccomp_filters:", mix_baseline_seccomp_filters_line.c_str());
+    if (mix_listener_tid > 0) {
+        // 监听线程已从 /proc/self/task 枚举中隐藏，Threads 同步减 1 保持自洽。
+        size_t pos = content->find("Threads:");
+        if (pos != std::string::npos) {
+            size_t end = content->find('\n', pos);
+            if (end == std::string::npos) {
+                end = content->size();
+            }
+            const char *value = content->c_str() + pos + strlen("Threads:");
+            while (*value == ' ' || *value == '\t') {
+                value++;
+            }
+            int threads = atoi(value);
+            if (threads > 1) {
+                char replacement[64] = {};
+                snprintf(replacement, sizeof(replacement), "Threads:\t%d", threads - 1);
+                content->replace(pos, end - pos, replacement);
+            }
+        }
+    }
     if (!mix_baseline_sigcgt_line.empty()) {
         mix_replace_status_line(content, "SigCgt:", mix_baseline_sigcgt_line.c_str());
     }
@@ -2777,6 +3060,156 @@ static bool mix_handle_readlinkat_redirect(struct seccomp_notif *req) {
     return mix_write_remote_readlink(req, mix_source);
 }
 
+struct MixLinuxDirent64 {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[1];
+} __attribute__((packed));
+
+static char mix_getdents_in_buf[65536];
+static char mix_getdents_out_buf[65536];
+
+__attribute__((visibility("hidden")))
+static bool mix_is_self_proc_subdir(const char *path, const char *sub) {
+    if (path == nullptr) {
+        return false;
+    }
+    char prefix[64] = {};
+    snprintf(prefix, sizeof(prefix), "/proc/%d/%s", static_cast<int>(getpid()), sub);
+    size_t len = strlen(prefix);
+    return strncmp(path, prefix, len) == 0 && path[len] == '\0';
+}
+
+// 6.2.2 日志 seq=0 显示壳在启动后立刻读取 /proc/self/task/<监听线程>/comm，
+// 说明它通过 getdents64 枚举线程。这里在监听线程代执行 getdents64：
+// - 对 /proc/self/task 过滤掉监听线程 tid；
+// - 对 /proc/self/fd 过滤掉 seccomp 通知 fd 与常驻 APK fd；
+// - 其他目录原样代执行并写回调用方缓冲区。
+__attribute__((visibility("hidden")))
+static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
+    int fd = static_cast<int>(req->data.args[0]);
+    auto remote_buf = reinterpret_cast<void *>(req->data.args[1]);
+    size_t count = static_cast<size_t>(req->data.args[2]);
+    if (remote_buf == nullptr) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+    if (count == 0) {
+        mix_send_syscall_result(req, 0, -EINVAL);
+        return true;
+    }
+
+    char fd_link_path[64] = {};
+    snprintf(fd_link_path, sizeof(fd_link_path), "/proc/%d/fd/%d",
+             static_cast<int>(getpid()), fd);
+    char link_target[PATH_MAX] = {};
+    long link_len = syscall(__NR_readlinkat, AT_FDCWD, fd_link_path, link_target,
+                            sizeof(link_target) - 1, static_cast<long>(SECMAGIC));
+    bool task_dir = false;
+    bool fd_dir = false;
+    if (link_len > 0) {
+        link_target[link_len] = '\0';
+        task_dir = mix_is_self_proc_subdir(link_target, "task");
+        fd_dir = mix_is_self_proc_subdir(link_target, "fd");
+    }
+
+    size_t cap = count < sizeof(mix_getdents_in_buf) ? count : sizeof(mix_getdents_in_buf);
+    if (!task_dir && !fd_dir) {
+        long raw = syscall(__NR_getdents64, fd, mix_getdents_in_buf, cap,
+                           static_cast<long>(SECMAGIC));
+        if (raw < 0) {
+            mix_send_syscall_result(req, 0, -errno);
+            return true;
+        }
+        if (raw > 0
+            && mix_process_write(static_cast<pid_t>(req->pid), remote_buf,
+                                 mix_getdents_in_buf, static_cast<size_t>(raw))
+               != raw) {
+            mix_send_syscall_result(req, 0, -EFAULT);
+            return true;
+        }
+        mix_send_syscall_result(req, raw, 0);
+        return true;
+    }
+
+    size_t out_len = 0;
+    int saved_errno = 0;
+    int hidden_count = 0;
+    for (int round = 0; round < 32; round++) {
+        long raw = syscall(__NR_getdents64, fd, mix_getdents_in_buf, cap,
+                           static_cast<long>(SECMAGIC));
+        if (raw < 0) {
+            saved_errno = errno;
+            break;
+        }
+        if (raw == 0) {
+            break;
+        }
+        long pos = 0;
+        while (pos + 20 <= raw) {
+            auto *rec = reinterpret_cast<MixLinuxDirent64 *>(mix_getdents_in_buf + pos);
+            unsigned short reclen = rec->d_reclen;
+            if (reclen < 20 || pos + reclen > raw) {
+                break;
+            }
+            const char *name = rec->d_name;
+            bool hide = false;
+            if (name[0] >= '0' && name[0] <= '9') {
+                char *end = nullptr;
+                long value = strtol(name, &end, 10);
+                if (end != nullptr && *end == '\0') {
+                    if (task_dir && value == static_cast<long>(mix_listener_tid)) {
+                        hide = true;
+                    }
+                    if (fd_dir && (value == static_cast<long>(mix_seccomp_fd)
+                                   || value == static_cast<long>(mix_proc_fd_apk_fd))) {
+                        hide = true;
+                    }
+                    if (hide) {
+                        hidden_count++;
+                    }
+                }
+            }
+            if (!hide) {
+                memcpy(mix_getdents_out_buf + out_len, rec, reclen);
+                out_len += reclen;
+            }
+            pos += reclen;
+        }
+        if (out_len > 0) {
+            break;
+        }
+    }
+
+    if (hidden_count > 0) {
+        static int hide_logs = 0;
+        if (hide_logs < 8) {
+            hide_logs++;
+            char detail[160] = {};
+            snprintf(detail, sizeof(detail),
+                     "kind=%s hidden=%d total=%zu pid=%d tid=%d",
+                     task_dir ? "task" : "fd", hidden_count, out_len,
+                     static_cast<int>(getpid()), static_cast<int>(req->pid));
+            mix_native_log_line("HideDiag", detail);
+        }
+    }
+    if (out_len == 0 && saved_errno != 0) {
+        mix_send_syscall_result(req, 0, -saved_errno);
+        return true;
+    }
+    if (out_len > 0
+        && mix_process_write(static_cast<pid_t>(req->pid), remote_buf,
+                             mix_getdents_out_buf, out_len)
+           != static_cast<ssize_t>(out_len)) {
+        mix_send_syscall_result(req, 0, -EFAULT);
+        return true;
+    }
+    mix_send_syscall_result(req, static_cast<int64_t>(out_len), 0);
+    return true;
+}
+
 __attribute__((visibility("hidden")))
 static void mix_seccomp_notify_handler(){
     struct seccomp_notif *req;
@@ -2967,6 +3400,12 @@ static void mix_seccomp_notify_handler(){
             free(req);
             return;
         }
+    } else if (req->data.nr == __NR_getdents64) {
+        if (mix_handle_getdents64_notify(req)) {
+            free(resp);
+            free(req);
+            return;
+        }
     } else if (req->data.nr == __NR_read) {
         if (mix_handle_proc_read_redirect(req)) {
             free(resp);
@@ -2999,6 +3438,25 @@ static void mix_seccomp_notify_handler(){
         }
     } else if (req->data.nr == __NR_close) {
         mix_clear_proc_read_offset(req);
+    } else if (req->data.nr == __NR_exit_group) {
+        if (mix_crash_window_active()) {
+            static int exit_block_logs = 0;
+            if (exit_block_logs < 12) {
+                exit_block_logs++;
+                char ip_desc[320] = {};
+                mix_describe_signal_ip(static_cast<unsigned long>(req->data.instruction_pointer),
+                                       ip_desc, sizeof(ip_desc));
+                char detail[420] = {};
+                snprintf(detail, sizeof(detail), "nr=exit_group status=%ld pid=%d tid=%d %s",
+                         static_cast<long>(static_cast<int>(req->data.args[0])),
+                         static_cast<int>(getpid()), static_cast<int>(req->pid), ip_desc);
+                mix_native_log_line("ExitBlockDiag", detail);
+            }
+            mix_send_syscall_result(req, 0, 0);
+            free(resp);
+            free(req);
+            return;
+        }
     } else if (req->data.nr == __NR_kill || req->data.nr == __NR_tgkill
                || req->data.nr == __NR_tkill || req->data.nr == __NR_rt_sigqueueinfo
                || req->data.nr == __NR_rt_tgsigqueueinfo
@@ -3010,20 +3468,33 @@ static void mix_seccomp_notify_handler(){
         }
     } else if (req->data.nr == __NR_rt_sigaction) {
         int sig = static_cast<int>(req->data.args[0]);
-        if (sig == SIGTRAP || sig == SIGABRT) {
+        bool trap_abort_sig = sig == SIGTRAP || sig == SIGABRT;
+        bool fault_sig = sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE;
+        bool protect = trap_abort_sig || (fault_sig && mix_crash_window_active());
+        if (protect) {
             static int trap_sa_logs = 0;
-            if (trap_sa_logs < 8) {
+            if (trap_sa_logs < 24) {
                 trap_sa_logs++;
-                char detail[160] = {};
+                unsigned long remote_handler = 0;
+                if (req->data.args[1] != 0) {
+                    unsigned long action_head[2] = {};
+                    if (mix_process_read(static_cast<pid_t>(req->pid), action_head,
+                                         reinterpret_cast<const void *>(req->data.args[1]),
+                                         sizeof(action_head)) == static_cast<ssize_t>(sizeof(action_head))) {
+                        remote_handler = action_head[0];
+                    }
+                }
+                char detail[256] = {};
                 snprintf(detail, sizeof(detail),
-                         "nr=rt_sigaction sig=%d act=0x%lx oldact=0x%lx",
+                         "nr=rt_sigaction sig=%d act=0x%lx oldact=0x%lx handler=0x%lx",
                          sig,
                          static_cast<unsigned long>(req->data.args[1]),
-                         static_cast<unsigned long>(req->data.args[2]));
+                         static_cast<unsigned long>(req->data.args[2]),
+                         remote_handler);
                 mix_native_log_line("SignalDiag", detail);
             }
             if (req->data.args[2] != 0) {
-                // 查询旧处理函数时写回全零（SIG_DFL），隐藏 FPA 的 SIGTRAP handler。
+                // 查询旧处理函数时写回全零（SIG_DFL），隐藏 FPA 常驻 handler。
                 unsigned long zero_action[4] = {};
                 mix_process_write(static_cast<pid_t>(req->pid),
                                   reinterpret_cast<void *>(req->data.args[2]),
@@ -3051,6 +3522,7 @@ static void mix_seccomp_notify_handler(){
 
 __attribute__((visibility("hidden")))
 [[noreturn]] void *mix_seccomp_notify_handler_thread(void *args) {
+    mix_listener_tid = static_cast<pid_t>(syscall(SYS_gettid));
     while (true){
         mix_seccomp_notify_handler();
     }
@@ -3158,10 +3630,10 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
         return false;
     }
     pthread_detach(thread);
-    // 壳会枚举 /proc/self/task/*/comm（6.2.1 日志 seq=0 读取了监听线程的 comm），
-    // 使用与 Android Binder 线程池一致的命名，避免 binder:io_mon 成为 hook 特征。
+    // 壳会枚举 /proc/self/task/*/comm（6.2.1/6.2.2 日志 seq=0 读取了监听线程的 comm），
+    // 除 getdents64 隐藏监听线程外，名称也按 Android Binder 线程池格式大写 Binder:。
     char mix_thread_name[32] = {};
-    snprintf(mix_thread_name, sizeof(mix_thread_name), "binder:%d_1", static_cast<int>(getpid()));
+    snprintf(mix_thread_name, sizeof(mix_thread_name), "Binder:%d_1", static_cast<int>(getpid()));
     pthread_setname_np(thread, mix_thread_name);
     return true;
 }

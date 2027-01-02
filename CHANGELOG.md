@@ -1,5 +1,26 @@
 # Changelog
 
+## [6.2.3] - 2027-01-03
+
+6.2.2 现场日志显示 `abort` hook 已成功拦下主线程（`AbortHookDiag caller=libc+0x84bcc`），但约 1 秒后壳工作线程（tid 30171/30230）先读取 `/proc/self/comm`、`/dev/null`，再通过 `rt_tgsigqueueinfo(self, SIGSEGV)` 并伴随真实缺页（`linker64+0xf0ee4`）自杀，进程以 `SIGNALED status=11` 结束。同时日志 seq=0 直接读取了监听线程的 `/proc/self/task/<tid>/comm`，确认壳会枚举线程做反调试。
+
+### 反检测增强
+
+- **隐藏监听线程**：新增 `getdents64` seccomp 代执行过滤，枚举 `/proc/self/task` 时剔除监听线程 tid；同时 `/proc/self/status` 的 `Threads:` 减 1 保持自洽
+- **隐藏 FPA 常驻 fd**：枚举 `/proc/self/fd` 时剔除 seccomp 通知 fd 和常驻 APK fd
+- 监听线程名改为标准大写 `Binder:<pid>_1`（6.2.2 为小写 `binder:`，不符合 Android Binder 线程池命名）
+
+### 自杀链兜底与诊断
+
+- **信号崩溃兜底**：启动窗口（12 秒）内接管 `SIGSEGV/SIGBUS/SIGILL/SIGFPE`，记录 `CrashDiag`（寄存器、故障地址、opcode、map、lr）与 `CrashBt`（fp 链 + 栈扫描候选返回地址）；同步故障跳过 4 字节继续执行，窗口结束后恢复原 handler 交还 ART/系统
+- **拦截信号 disposition 改写**：窗口内拦截壳对上述故障信号的 `rt_sigaction` 查询/改写，隐藏常驻 handler 并防止被重置为 `SIG_DFL`
+- **拦截 `exit_group` 兜底**：窗口内对 `exit_group` 伪成功并记录 `ExitBlockDiag`（含 status 与调用点 map）
+- **AbortHookDiag 增强**：新增 `dladdr` 符号解析与栈返回地址扫描，定位 `libc+0x84bcc` 调用来源
+
+### 版本
+
+- 版本号更新为 6.2.3（versionCode 80）
+
 ## [6.2.2] - 2027-01-03
 
 6.2.1 现场日志定位到完整终止链：`SignalDiag kill(9)` → `TrapDiag BRK(pc+4)` → `SignalDiag rt_tgsigqueueinfo(SIGABRT)` → `rt_sigaction(SIGABRT)` → 第二次 `rt_tgsigqueueinfo` → `ExitDiag reason=EXIT_SELF status=127`。即壳在 `BRK` 之后调用 libc `abort()`，而 6.2.1 拦截 `rt_tgsigqueueinfo` 并伪成功后，libc `abort()` 按实现走到 `_exit(127)`；同时 `SeccompDiag` 显示 `tsync=0`（`NEW_LISTENER|TSYNC` 内核返回 EINVAL，过滤器仅安装到调用线程）。
