@@ -73,8 +73,11 @@ public class DocumentHelper {
         } catch (Throwable ignored) {
         }
         try {
-            transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            transformerFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+            // Android 的 XMLConstants 未暴露这两个属性常量，直接使用标准属性 URI。
+            transformerFactory.setAttribute(
+                    "http://javax.xml.XMLConstants/property/accessExternalDTD", "");
+            transformerFactory.setAttribute(
+                    "http://javax.xml.XMLConstants/property/accessExternalStylesheet", "");
         } catch (Throwable ignored) {
         }
         Transformer transformer = transformerFactory.newTransformer();
