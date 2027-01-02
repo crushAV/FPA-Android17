@@ -419,7 +419,7 @@ private fun parseRepoGroups(jsonText: String, info: RepoData.ModuleInfo): List<R
                 obj.optInt("xplegacymax", first.optInt("xplegacymax", info.xplegacymax))
             )
             val rawSha = obj.optString("sha256", obj.optString("file_sha256", "")).trim().lowercase()
-            val sha256 = if (fun.fpa.repo.RepoIntegrityPolicy.isValidSha256(rawSha)) rawSha else ""
+            val sha256 = if (`fun`.fpa.repo.RepoIntegrityPolicy.isValidSha256(rawSha)) rawSha else ""
             assets.add(RepoAssetRow(fileName, if (apiLabel == null) "" else " (Api $apiLabel)", sha256))
         }
         groups.add(RepoVersionGroup(tag, title, time, desc, assets))
@@ -440,7 +440,7 @@ private const val REPO_SIGNER_PREFS = "fpa_repo_signers"
 
 /** 固定仓库域名，拒绝路径分隔符/控制字符，避免从索引注入任意 URL。 */
 private fun buildRepoFileUrl(pkg: String, tag: String, fileName: String): String =
-    fun.fpa.repo.RepoIntegrityPolicy.buildFileUrl(REPO_FILE_BASE, pkg, tag, fileName)
+    `fun`.fpa.repo.RepoIntegrityPolicy.buildFileUrl(REPO_FILE_BASE, pkg, tag, fileName)
 
 private fun sha256Hex(bytes: ByteArray): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

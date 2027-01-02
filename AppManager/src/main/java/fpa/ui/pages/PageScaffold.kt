@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -474,7 +475,7 @@ fun FpaSheet(
         delay(220)
         glassReady = true
     }
-    fun resetAfterClose(progress: Animatable<Float>) {
+    fun resetAfterClose(progress: Animatable<Float, AnimationVector1D>) {
         // 父级正常关闭时本浮层会在下一帧移出组合，作用域随之取消；
         // 若父级拒绝关闭（例如补丁进行中），延时后恢复显示与交互，避免停在不可见状态。
         scope.launch {

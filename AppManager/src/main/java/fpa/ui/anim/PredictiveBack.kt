@@ -2,6 +2,7 @@ package fpa.ui.anim
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -28,11 +29,11 @@ import kotlinx.coroutines.launch
 fun rememberPredictiveBackProgress(
     enabled: Boolean,
     onSettle: () -> Unit = {},
-    onCommit: suspend (Animatable<Float>) -> Unit,
-    onCancel: suspend (Animatable<Float>) -> Unit = {
+    onCommit: suspend (Animatable<Float, AnimationVector1D>) -> Unit,
+    onCancel: suspend (Animatable<Float, AnimationVector1D>) -> Unit = {
         it.animateTo(0f, FpaMotion.BackCancelSpring)
     }
-): Animatable<Float> {
+): Animatable<Float, AnimationVector1D> {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val currentOnSettle by rememberUpdatedState(onSettle)
