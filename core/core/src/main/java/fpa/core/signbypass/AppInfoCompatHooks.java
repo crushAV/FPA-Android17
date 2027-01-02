@@ -129,7 +129,7 @@ final class AppInfoCompatHooks {
         }
     }
 
-    private static void restoreFactory(ApplicationInfo info) {
+    static void restoreFactory(ApplicationInfo info) {
         if (info == null || AppEnv.packageName == null
                 || !AppEnv.packageName.equals(info.packageName)) {
             return;

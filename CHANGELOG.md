@@ -1,5 +1,28 @@
 # Changelog
 
+## [6.2.0] - 2027-01-02
+
+针对爱加密企业版在 `delegate.instantiateClassLoader` 阶段反复闪退，增加壳检查追踪并补强过签入口，同时包含未发布的 6.1.9 修复。
+
+### 新增：壳检查追踪
+
+- **`TraceDiag` 环形缓冲**：seccomp 监听线程记录 `openat/openat2/newfstatat/faccessat/faccessat2/readlinkat/statx` 的路径（含 `dirfd` 与相对路径解析结果），保留最近 96 条
+- 在 `SIGTRAP` 陷阱与 `kill/tgkill/tkill` 致命信号拦截时把缓冲内容以 `TraceDiag` 写入 native 日志，直接暴露壳在退出前检查了哪些 APK / `/proc` / 状态文件
+
+### 增强：过签入口
+
+- **签名查询统一接管**：在标准增强档位额外 hook `PackageManager` / `ApplicationPackageManager` 上所有返回 `SigningInfo`、`SigningInfo[]`、`Signature[]` 的公开签名查询入口，包括 Android 17 新增的静态 `PackageManager.getVerifiedSigningInfo(String, int)`，统一用官方签名快照重建结果
+- **ApplicationInfo 工厂恢复**：`PackageInfo` 签名替换时同步恢复 `applicationInfo.appComponentFactory`，覆盖直接 `getPackageInfo` 返回对象
+- **隐藏原包路径**：`getPackageArchiveInfo(本包补丁路径)` 内部换读原包副本后，把结果 `applicationInfo.sourceDir/publicSourceDir` 还原为调用方传入的补丁包路径
+
+### 修复（6.1.9 未发布内容）
+
+- **推进 BRK 陷阱 PC**：arm64 的 `BRK` 异常保存的 PC 指向触发指令本身，`SIGTRAP`（`si_code=TRAP_BRKPT`）处理器中将 `ucontext.arm64.pc` 前移 4 字节越过 `BRK`，并在 `TrapDiag` 中记录 `pc/next`
+
+### 版本
+
+- 版本号更新为 6.2.0（versionCode 77）
+
 ## [6.1.9] - 2027-01-02
 
 修复 6.1.8 的 `SIGTRAP` 处理器未跳过 `BRK` 指令导致同一 PC 反复重入陷阱的问题。

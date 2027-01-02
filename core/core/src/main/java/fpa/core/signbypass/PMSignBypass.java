@@ -208,6 +208,108 @@ public class PMSignBypass {
         } catch (Throwable t) {
             FPAHook.log0("FPASignBypass", "hookInstallSourceInfo failed: " + t);
         }
+        try {
+            hookSigningInfoProviders();
+        } catch (Throwable t) {
+            FPAHook.log0("FPASignBypass", "hookSigningInfoProviders failed: " + t);
+        }
+    }
+
+    /**
+     * 覆盖所有返回 SigningInfo / Signature[] 的签名查询入口。
+     *
+     * Android 17 新增静态 PackageManager.getVerifiedSigningInfo(String, int)，
+     * 安全 SDK 还可能调用隐藏的 getPackageSigningCertificates / getSigningCertificates。
+     * 这些入口绕过 PackageInfo(Parcel) 与 getPackageInfo，只能按返回类型统一接管。
+     */
+    private static void hookSigningInfoProviders() {
+        Class<?>[] targets = new Class<?>[]{
+                PackageManager.class,
+                XClass.loadEx("android.app.ApplicationPackageManager")
+        };
+        int installed = 0;
+        for (Class<?> clazz : targets) {
+            if (clazz == null) {
+                continue;
+            }
+            for (Method method : clazz.getDeclaredMethods()) {
+                if (!Modifier.isPublic(method.getModifiers())) {
+                    continue;
+                }
+                Class<?> returnType = method.getReturnType();
+                if (returnType != SigningInfo.class && returnType != SigningInfo[].class
+                        && returnType != Signature[].class) {
+                    continue;
+                }
+                String lower = method.getName().toLowerCase(java.util.Locale.ROOT);
+                if (!lower.contains("signing") && !lower.contains("signature")) {
+                    continue;
+                }
+                try {
+                    if (FPAHook.doHook(method, 0, param -> {
+                        if (!isSelfPackageProviderCall(param.args)) {
+                            param.proceed();
+                            return;
+                        }
+                        param.proceed();
+                        Object result = param.getResult();
+                        if (result instanceof SigningInfo signingInfo) {
+                            SigningInfo rebuilt = rebuildSigningInfo(signingInfo);
+                            if (rebuilt != null) {
+                                param.setResult(rebuilt);
+                                DiagnosticEvents.record("bypass", "signing_provider_hook", "hit",
+                                        "method=" + clazz.getSimpleName() + "." + method.getName()
+                                                + " kind=SigningInfo");
+                            }
+                        } else if (result instanceof SigningInfo[] signingInfos && signingInfos.length > 0) {
+                            for (int i = 0; i < signingInfos.length; i++) {
+                                SigningInfo rebuilt = rebuildSigningInfo(signingInfos[i]);
+                                if (rebuilt != null) {
+                                    signingInfos[i] = rebuilt;
+                                }
+                            }
+                            param.setResult(signingInfos);
+                            DiagnosticEvents.record("bypass", "signing_provider_hook", "hit",
+                                    "method=" + clazz.getSimpleName() + "." + method.getName()
+                                            + " kind=SigningInfo[]");
+                        } else if (result instanceof Signature[] signatures && signatures.length > 0) {
+                            SignatureSnapshot snap = snapshot();
+                            if (snap != null && !snap.isEmpty()) {
+                                param.setResult(snap.cloneCurrent());
+                                DiagnosticEvents.record("bypass", "signing_provider_hook", "hit",
+                                        "method=" + clazz.getSimpleName() + "." + method.getName()
+                                                + " kind=Signature[]");
+                            }
+                        }
+                    }) != null) {
+                        installed++;
+                    }
+                } catch (Throwable t) {
+                    FPAHook.log0("FPASignBypass", "hook signing provider " + clazz.getSimpleName()
+                            + "." + method.getName() + " failed: " + t);
+                }
+            }
+        }
+        DiagnosticEvents.record("bypass", "signing_provider_hooks_installed", installed > 0 ? "ok" : "failed",
+                "count=" + installed);
+    }
+
+    private static boolean isSelfPackageProviderCall(Object[] args) {
+        if (AppEnv.packageName == null) {
+            return false;
+        }
+        if (args == null || args.length == 0) {
+            return true;
+        }
+        for (Object arg : args) {
+            if (arg instanceof String name) {
+                return AppEnv.packageName.equals(name);
+            }
+            if (arg instanceof VersionedPackage versioned) {
+                return AppEnv.packageName.equals(versioned.getPackageName());
+            }
+        }
+        return false;
     }
 
     /**
@@ -294,9 +396,11 @@ public class PMSignBypass {
             try {
                 if (FPAHook.doHook(method, 0, param -> {
                     Object[] args = param.args;
+                    String requestedPath = null;
                     if (args != null && args.length > 0 && args[0] instanceof String path
                             && AppEnv.selfApk != null && AppEnv.selfApk.equals(path)
                             && AppEnv.source_apk_path != null) {
+                        requestedPath = path;
                         args[0] = AppEnv.source_apk_path;
                     }
                     param.proceed();
@@ -304,6 +408,11 @@ public class PMSignBypass {
                             && AppEnv.packageName != null
                             && AppEnv.packageName.equals(info.packageName)) {
                         replaceSignature(info);
+                        if (requestedPath != null && info.applicationInfo != null) {
+                            // 归档信息的 sourceDir 应保持调用方传入的补丁包路径，不暴露原包副本路径。
+                            info.applicationInfo.sourceDir = requestedPath;
+                            info.applicationInfo.publicSourceDir = requestedPath;
+                        }
                     }
                 }) == null) {
                     FPAHook.log0("FPASignBypass", "hook " + clazz.getSimpleName() + ".getPackageArchiveInfo failed: null");
@@ -838,6 +947,7 @@ public class PMSignBypass {
             return;
         }
         if (AppEnv.packageName.equals(packageInfo.packageName)) {
+            AppInfoCompatHooks.restoreFactory(packageInfo.applicationInfo);
             boolean hadSignatures = packageInfo.signatures != null && packageInfo.signatures.length > 0;
             boolean hadSigningInfo = packageInfo.signingInfo != null;
             SignatureSnapshot snapshot = snapshot();

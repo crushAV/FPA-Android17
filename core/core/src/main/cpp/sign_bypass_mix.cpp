@@ -214,6 +214,61 @@ static void mix_raw_append_log(const char *line, size_t len) {
     syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
 }
 
+// 壳检查追踪：记录 delegate 启动到 kill/SIGTRAP 窗口内的文件/状态访问路径。
+// 只在 seccomp 监听线程写环形缓冲，SIGTRAP handler / SignalDiag 落盘后清空，便于定位壳判定来源。
+#define MIX_TRACE_CAP 96
+#define MIX_TRACE_TEXT 224
+struct MixTraceEntry {
+    char text[MIX_TRACE_TEXT];
+};
+static MixTraceEntry mix_trace_ring[MIX_TRACE_CAP];
+static unsigned int mix_trace_total = 0;
+
+__attribute__((visibility("hidden")))
+static void mix_trace_record(uint32_t nr, long fd_hint, const char *path, const char *resolved) {
+    unsigned int seq = __atomic_load_n(&mix_trace_total, __ATOMIC_RELAXED);
+    MixTraceEntry &entry = mix_trace_ring[seq % MIX_TRACE_CAP];
+    char tmp[MIX_TRACE_TEXT] = {};
+    if (resolved != nullptr && resolved[0] != '\0'
+        && (path == nullptr || strcmp(resolved, path) != 0)) {
+        snprintf(tmp, sizeof(tmp), "nr=%u fd=%ld path=%s resolved=%s",
+                 nr, fd_hint, path != nullptr ? path : "", resolved);
+    } else {
+        snprintf(tmp, sizeof(tmp), "nr=%u fd=%ld path=%s",
+                 nr, fd_hint, path != nullptr ? path : "");
+    }
+    memcpy(entry.text, tmp, sizeof(entry.text));
+    __atomic_store_n(&mix_trace_total, seq + 1u, __ATOMIC_RELEASE);
+}
+
+__attribute__((visibility("hidden")))
+static void mix_trace_flush(bool raw, const char *reason) {
+    unsigned int total = __atomic_load_n(&mix_trace_total, __ATOMIC_ACQUIRE);
+    if (total == 0) {
+        return;
+    }
+    unsigned int start = total > MIX_TRACE_CAP ? total - MIX_TRACE_CAP : 0;
+    for (unsigned int seq = start; seq < total; seq++) {
+        MixTraceEntry &entry = mix_trace_ring[seq % MIX_TRACE_CAP];
+        if (raw) {
+            char line[384] = {};
+            int len = snprintf(line, sizeof(line),
+                               "[signal-native] TraceDiag -> reason=%s seq=%u %s\n",
+                               reason, seq, entry.text);
+            if (len > 0) {
+                size_t out_len = len < static_cast<int>(sizeof(line))
+                                 ? static_cast<size_t>(len) : sizeof(line) - 1;
+                mix_raw_append_log(line, out_len);
+            }
+        } else {
+            char detail[288] = {};
+            snprintf(detail, sizeof(detail), "reason=%s seq=%u %s", reason, seq, entry.text);
+            mix_native_log_line("TraceDiag", detail);
+        }
+    }
+    __atomic_store_n(&mix_trace_total, 0u, __ATOMIC_RELEASE);
+}
+
 // 壳在 kill(SIGKILL) 被伪成功后常继续执行 BRK #0 触发 SIGTRAP（不走 syscall，seccomp 无法拦截）。
 // 用常驻 SIGTRAP handler 吞掉同步 trap 并记录 PC；日志写入只用原始 syscall，避免信号处理函数自锁。
 __attribute__((visibility("hidden")))
@@ -222,7 +277,11 @@ static void mix_sigtrap_handler(int, siginfo_t *info, void *ucontext) {
     if (trap_logs >= 20) {
         return;
     }
+    bool first_trap = (trap_logs == 0);
     trap_logs = trap_logs + 1;
+    if (first_trap) {
+        mix_trace_flush(true, "trap");
+    }
     unsigned long pc = 0;
     unsigned long next_pc = 0;
     long si_code = info != nullptr ? info->si_code : 0;
@@ -463,6 +522,9 @@ static bool mix_handle_signal_notify(struct seccomp_notif *req) {
         return false;
     }
     bool fatal = mix_is_fatal_signal(sig);
+    if (fatal) {
+        mix_trace_flush(false, "signal");
+    }
     static int signal_logs = 0;
     if (signal_logs < 40) {
         signal_logs++;
@@ -2570,6 +2632,24 @@ static void mix_seccomp_notify_handler(){
         free(resp);
         free(req);
         return;
+    }
+
+    if (req->data.nr == __NR_openat || req->data.nr == __NR_openat2
+        || req->data.nr == __NR_newfstatat || req->data.nr == __NR_faccessat
+        || req->data.nr == __NR_faccessat2 || req->data.nr == __NR_readlinkat
+        || req->data.nr == __NR_statx) {
+        char trace_path[PATH_MAX] = {};
+        if (mix_read_remote_path(req, trace_path)) {
+            char trace_resolved[PATH_MAX] = {};
+            const char *resolved = nullptr;
+            if (trace_path[0] != '/' && trace_path[0] != '\0') {
+                if (mix_resolve_remote_at_path(req, trace_path, trace_resolved)) {
+                    resolved = trace_resolved;
+                }
+            }
+            mix_trace_record(req->data.nr, static_cast<long>(req->data.args[0]),
+                             trace_path, resolved);
+        }
     }
 
     if (req->data.nr == __NR_openat) {
