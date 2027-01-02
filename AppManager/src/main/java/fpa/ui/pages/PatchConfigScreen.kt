@@ -34,6 +34,7 @@ import `fun`.fpa.R
 import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.patcher.AppPatchHandler
 import `fun`.fpa.patcher.PatchConfig
+import `fun`.fpa.patcher.SignConfig
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.provider.SignatureProvider
 import `fun`.fpa.utils.ConfigUtils
@@ -104,11 +105,9 @@ fun PatchConfigScreen(
     var standaloneMode by rememberSaveable { mutableStateOf(config.standalone) }
     var versionCodeText by rememberSaveable { mutableStateOf(packageInfo.longVersionCode.toString()) }
     var versionCodeError by remember { mutableStateOf<String?>(null) }
-    var signConfigs by remember { mutableStateOf(SignatureProvider.getSignatures()) }
+    var signConfigs by remember { mutableStateOf<List<SignConfig>>(emptyList()) }
     var signId by rememberSaveable { mutableStateOf(ConfigUtils.readString("useSignConfigId", "") ?: "") }
-    var signIndex by rememberSaveable {
-        mutableStateOf(resolveSignIndex(signConfigs, signId, ConfigUtils.readInt("useSignConfig", 0)))
-    }
+    var signIndex by rememberSaveable { mutableStateOf(0) }
     var extraApkPath by remember { mutableStateOf(config.extra_app_apk_path) }
     val embedded = rememberSaveable(
         saver = listSaver<SnapshotStateList<PatchConfig.EmbeddedModule>, String>(
@@ -158,7 +157,7 @@ fun PatchConfigScreen(
     LaunchedEffect(resumeTick) {
         val loadedSigns = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
         signConfigs = loadedSigns
-        signIndex = resolveSignIndex(signConfigs, signId, signIndex)
+        signIndex = resolveSignIndex(signConfigs, signId, ConfigUtils.readInt("useSignConfig", 0))
         val chosen = signConfigs.getOrNull(signIndex)
         if (chosen != null && chosen.p_custom_id != signId) {
             signId = chosen.p_custom_id
@@ -711,8 +710,12 @@ fun PatchConfigScreen(
                 },
                 onDismiss = {
                     showSignatureMissing = false
-                    signConfigs = SignatureProvider.getSignatures()
-                    if (signConfigs.isEmpty()) showSignatureMissing = true
+                    patchScope.launch {
+                        val loadedSigns = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+                        signConfigs = loadedSigns
+                        signIndex = resolveSignIndex(signConfigs, signId, signIndex)
+                        if (signConfigs.isEmpty()) showSignatureMissing = true
+                    }
                 },
                 onCancel = { showSignatureMissing = false }
             )

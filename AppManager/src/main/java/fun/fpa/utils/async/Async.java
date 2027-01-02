@@ -142,45 +142,45 @@ public class Async {
     public static void runLoading(Context mContext, LoadingRunnable run){
         // 统一走 Compose 层的全局加载遮罩，不再使用系统 ProgressDialog
         FpaLoading.show(mContext.getString(R.string.dialog_loading));
-        new Thread(()->{
+        RUN_POOL.execute(() -> {
             try {
                 run.run(text -> FpaLoading.setText(text));
-            }catch (Throwable t){
+            } catch (Throwable t) {
                 FPAApp.toast(mContext.getString(R.string.async_error_format, t));
                 Log.e("AsyncErr", Log.getStackTraceString(t));
-            }finally {
+            } finally {
                 FpaLoading.hide();
             }
-        },"AsyncRunOnUI").start();
+        });
     }
     /**
      * 处理runCommon相关逻辑。
      */
     public static void runCommon(String tag, NoExceptionRunnable run){
-        new Thread(()->{
+        RUN_POOL.execute(() -> {
             try {
                 run.run();
-            }catch (Throwable t){
+            } catch (Throwable t) {
                 Log.e("AsyncErr", "runCommon(" + tag + ") failed", t);
             }
-        },tag).start();
+        });
     }
     /**
      * 处理runCommon相关逻辑。
      */
     public static void runCommon(String tag, NoExceptionRunnable run,OnFailedRunnable onFailed){
-        new Thread(()->{
+        RUN_POOL.execute(() -> {
             try {
                 run.run();
-            }catch (Throwable t){
+            } catch (Throwable t) {
                 Log.e("AsyncErr", "runCommon(" + tag + ") failed", t);
                 try {
                     onFailed.run(t);
-                }catch (Throwable t2){
+                } catch (Throwable t2) {
                     Log.e("AsyncErr", "runCommon onFailed failed", t2);
                 }
             }
-        },tag).start();
+        });
     }
     private static volatile Handler mainHandler;
     /**
@@ -198,18 +198,24 @@ public class Async {
         }
         return mainHandler;
     }
-    private final static ExecutorService threadPool = Executors.newFixedThreadPool(8);
+    /** 共享后台线程池：避免每次任务新建裸线程，所有线程设为守护线程避免阻塞进程退出。 */
+    private static final ExecutorService RUN_POOL = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "fpa-async");
+        t.setDaemon(true);
+        return t;
+    });
+
     /**
-     * 处理runAsyncThread8相关逻辑。
+     * 兼容旧调用：统一提交到共享后台线程池。
      */
     public static void runAsyncThread8(Runnable runnable){
-        threadPool.submit(runnable);
+        RUN_POOL.execute(runnable);
     }
-    private final static ExecutorService singleThreadPool = Executors.newFixedThreadPool(2);
+
     /**
-     * 处理runAsyncThread2相关逻辑。
+     * 兼容旧调用：统一提交到共享后台线程池。
      */
     public static void runAsyncThread2(Runnable runnable){
-        singleThreadPool.submit(runnable);
+        RUN_POOL.execute(runnable);
     }
 }

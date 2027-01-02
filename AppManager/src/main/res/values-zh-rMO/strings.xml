@@ -237,6 +237,9 @@
     <string name="repo_app_not_installed_format">(没装进窝) %1$s</string>
     <string name="signature_manage_title">签名猫窝管理</string>
     <string name="signature_manage_subtitle">管管重新打包用的签名猫牌</string>
+    <string name="signature_builtin_toggle_title">开开自带签名喵</string>
+    <string name="signature_builtin_toggle_summary_on">自带 FPA / LSPatch 签名可以直接一键打补丁喵；猫牌材料随应用公开，只为兼容，重要应用请用自己导入的签名喵。</string>
+    <string name="signature_builtin_toggle_summary_off">已关掉喵：不加载自带签名，只用你手动导入的签名。</string>
     <string name="signature_add">再叼个签名回来</string>
     <string name="signature_missing_file">签名文件被猫叼没啦</string>
     <string name="signature_delete_this">把这份签名叼走</string>
@@ -251,8 +254,6 @@
     <string name="about_section_authors">猫作者们</string>
     <string name="about_section_community">猫猫社区</string>
     <string name="about_join_channel">钻进官方猫频道</string>
-    <string name="about_join_qq_group">进 QQ 猫群蹲罐头</string>
-    <string name="about_qq_group_number">猫群号 766234575</string>
     <string name="about_section_open_source">开源猫窝</string>
     <string name="about_licenses_entry">开源许可猫告示</string>
     <string name="about_ui_note">界面是用 Miuix Compose 搭的猫窝，悬浮底栏靠 AndroidLiquidGlass 的 Backdrop 做实时模糊和折射喵。</string>

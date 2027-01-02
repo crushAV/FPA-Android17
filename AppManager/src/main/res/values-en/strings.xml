@@ -234,6 +234,9 @@ Alias: %2$s</string>
     <string name="repo_app_not_installed_format">(not installed) %1$s</string>
     <string name="signature_manage_title">Signature management</string>
     <string name="signature_manage_subtitle">Manage signing certificates used for repackaging</string>
+    <string name="signature_builtin_toggle_title">Enable built-in signatures</string>
+    <string name="signature_builtin_toggle_summary_on">Built-in FPA / LSPatch signatures can be used for one-tap patching. Their key material is public and only kept for compatibility; use your own key for sensitive apps.</string>
+    <string name="signature_builtin_toggle_summary_off">Disabled: built-in signatures are not loaded; only signatures you imported are used.</string>
     <string name="signature_add">Add signature</string>
     <string name="signature_missing_file">Missing signature file</string>
     <string name="signature_delete_this">Delete this signature</string>
@@ -248,8 +251,6 @@ Alias: %2$s</string>
     <string name="about_section_authors">Authors</string>
     <string name="about_section_community">Community</string>
     <string name="about_join_channel">Join the official channel</string>
-    <string name="about_join_qq_group">Join the QQ group</string>
-    <string name="about_qq_group_number">Group 766234575</string>
     <string name="about_section_open_source">Open source</string>
     <string name="about_licenses_entry">Open source notices</string>
     <string name="about_ui_note">The UI is built with Miuix Compose; the floating bottom bar uses AndroidLiquidGlass Backdrop for real-time blur and refraction.</string>

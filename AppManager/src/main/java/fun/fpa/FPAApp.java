@@ -2,6 +2,7 @@ package fun.fpa;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
@@ -9,12 +10,15 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import fun.fpa.provider.SignatureProvider;
 import fun.fpa.repo.RepoCache;
 import fun.fpa.utils.AppLanguage;
 import fun.fpa.utils.DataUtils;
-import fun.fpa.utils.UserUtils;
 
 /**
  * 应用入口类，负责管理端进程的全局初始化与共享状态准备。
@@ -25,6 +29,15 @@ public class FPAApp extends Application {
 
     public static volatile IRemoteService service;
     private static volatile Handler mainHandler;
+
+    private static final String PREFS_INIT = "fpa_init";
+    private static final String KEY_FP_DEX_VERSION = "fp_dex_version";
+    private static final ExecutorService INIT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "fpa-init");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final CountDownLatch INIT_LATCH = new CountDownLatch(1);
 
     private static Handler getMainHandler() {
         Handler handler = mainHandler;
@@ -68,22 +81,50 @@ public class FPAApp extends Application {
     public void onCreate() {
         super.onCreate();
 
-        UserUtils.getAllUserIds();
+        final Context ctx = appContext;
+        fp_path = new File(ctx.getFilesDir(), "fp.dex").getAbsolutePath();
 
-        fp_path = new File(appContext.getFilesDir(), "fp.dex").getAbsolutePath();
-        copyAsset("assets/fp.dex", new File(fp_path));
+        // 首帧只做轻量初始化：释放内置 dex 与内置签名都放到后台线程，
+        // 真正打补丁前在 AppPatchHandler 中等待初始化完成。
+        INIT_EXECUTOR.execute(() -> {
+            try {
+                copyAssetIfNeeded(ctx);
+            } catch (Throwable e) {
+                e.printStackTrace();
+            }
+            try {
+                SignatureProvider.ensureBuiltinSignature();
+            } catch (Throwable e) {
+                e.printStackTrace();
+            } finally {
+                INIT_LATCH.countDown();
+            }
+        });
 
-        SignatureProvider.ensureBuiltinSignature();
-
-        // 冷启动就把仓库列表拉好，打开仓库页直接命中缓存。
+        // 冷启动就把仓库列表拉好，打开仓库页直接命中缓存（内部已走后台线程）。
         RepoCache.prefetch(appContext);
     }
 
+    /** 等待后台初始化完成；由后台修补线程调用，超时后继续以便由调用方暴露真实错误。 */
+    public static void awaitBackgroundInit() {
+        try {
+            INIT_LATCH.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /**
-     * 将内置资源复制到应用私有目录；资源缺失时跳过。
+     * 将内置 fp.dex 复制到应用私有目录；仅首次安装或版本升级后执行，资源缺失时跳过。
      */
-    private void copyAsset(String assetName, File dest) {
-        try (InputStream input = getClassLoader().getResourceAsStream(assetName)) {
+    private static void copyAssetIfNeeded(Context ctx) {
+        File dest = new File(fp_path);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_INIT, Context.MODE_PRIVATE);
+        if (dest.isFile() && dest.length() > 0
+                && prefs.getInt(KEY_FP_DEX_VERSION, -1) == BuildConfig.VERSION_CODE) {
+            return;
+        }
+        try (InputStream input = openFpDexAsset(ctx)) {
             if (input == null) {
                 return;
             }
@@ -91,11 +132,35 @@ public class FPAApp extends Application {
             if (parent != null) {
                 parent.mkdirs();
             }
-            try (FileOutputStream output = new FileOutputStream(dest)) {
+            File tmp = new File(parent, "fp.dex.tmp");
+            try (FileOutputStream output = new FileOutputStream(tmp)) {
                 DataUtils.copyStream(input, output);
+                output.getFD().sync();
             }
+            if (!tmp.renameTo(dest)) {
+                //noinspection ResultOfMethodCallIgnored
+                dest.delete();
+                if (!tmp.renameTo(dest)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                    return;
+                }
+            }
+            prefs.edit().putInt(KEY_FP_DEX_VERSION, BuildConfig.VERSION_CODE).apply();
         } catch (Exception e) {
             e.printStackTrace();
+        }
+    }
+
+    private static InputStream openFpDexAsset(Context ctx) throws Exception {
+        InputStream input = FPAApp.class.getClassLoader().getResourceAsStream("assets/fp.dex");
+        if (input != null) {
+            return input;
+        }
+        try {
+            return ctx.getAssets().open("fp.dex");
+        } catch (Exception ignored) {
+            return null;
         }
     }
 }

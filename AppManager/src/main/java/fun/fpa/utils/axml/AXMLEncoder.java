@@ -34,6 +34,12 @@ public class AXMLEncoder {
      * 处理encodeString相关逻辑。
      */
     public byte[] encodeString(Context context, String xml) throws XmlPullParserException, IOException {
+        if (xml != null) {
+            String upper = xml.toUpperCase(java.util.Locale.ROOT);
+            if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
+                throw new IOException("DOCTYPE/ENTITY is not allowed");
+            }
+        }
         XmlPullParserFactory f = XmlPullParserFactory.newInstance();
         f.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);
         XmlPullParser p = f.newPullParser();

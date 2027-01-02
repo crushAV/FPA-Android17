@@ -16,6 +16,8 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
+当前版本 **6.0.0**（versionCode 70）：在 5.9.7 的 `MainViewModel` + `StateFlow`、`FpaMotion` 动效与预测性返回、图标缓存、Baseline Profile 基础上，完成安全与稳定性加固：内置签名可禁用且不再明文落盘、桥接调用方校验与验证缓存、网络/下载大小上限、模块仓库客户端完整性校验与签名固定、冷启动后台初始化、统一守护线程池、备份/权限/XML 解析收紧及 CI 工具链对齐。
+
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
   <a href="#界面">界面</a> ·

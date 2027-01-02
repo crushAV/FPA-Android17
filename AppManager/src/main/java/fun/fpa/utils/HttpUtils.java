@@ -2,10 +2,12 @@ package fun.fpa.utils;
 
 import androidx.annotation.NonNull;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Objects;
@@ -22,6 +24,11 @@ import okhttp3.ResponseBody;
  * HttpUtils 工具类，负责通用辅助逻辑。
  */
 public class HttpUtils {
+
+    /** JSON/文本响应上限，避免异常响应或恶意服务端把内存撑爆。 */
+    private static final long MAX_TEXT_RESPONSE_BYTES = 64L * 1024 * 1024;
+    /** 单个下载文件上限（模块 APK 等）。 */
+    private static final long MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024;
 
     public static OkHttpClient client;
     /** 下载大文件用独立客户端：不受 30 秒短请求总超时限制。 */
@@ -63,7 +70,8 @@ public class HttpUtils {
         Request request = new Request.Builder().url(url).build();
         try (Response response = client.newCall(request).execute()) {
             ensureSuccess(response);
-            return requireBody(response).string();
+            byte[] bytes = readLimited(requireBody(response), MAX_TEXT_RESPONSE_BYTES);
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 
@@ -74,7 +82,28 @@ public class HttpUtils {
         Request request = new Request.Builder().url(url).build();
         try (Response response = client.newCall(request).execute()) {
             ensureSuccess(response);
-            return requireBody(response).bytes();
+            return readLimited(requireBody(response), MAX_TEXT_RESPONSE_BYTES);
+        }
+    }
+
+    private static byte[] readLimited(ResponseBody body, long maxBytes) throws IOException {
+        long declared = body.contentLength();
+        if (declared > maxBytes) {
+            throw new IOException("response too large: " + declared);
+        }
+        try (InputStream input = body.byteStream();
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new IOException("response exceeds limit: " + maxBytes);
+                }
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
         }
     }
 
@@ -87,7 +116,7 @@ public class HttpUtils {
                 .post(okhttp3.RequestBody.create(null, buffer));
         try (Response response = client.newCall(builder.build()).execute()) {
             ensureSuccess(response);
-            return requireBody(response).bytes();
+            return readLimited(requireBody(response), MAX_TEXT_RESPONSE_BYTES);
         }
     }
 
@@ -105,7 +134,8 @@ public class HttpUtils {
         }
         try (Response response = client.newCall(builder.build()).execute()) {
             ensureSuccess(response);
-            return requireBody(response).string();
+            byte[] bytes = readLimited(requireBody(response), MAX_TEXT_RESPONSE_BYTES);
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 
@@ -168,6 +198,9 @@ public class HttpUtils {
             ensureSuccess(response);
             ResponseBody body = requireBody(response);
             long total = body.contentLength();
+            if (total > MAX_DOWNLOAD_BYTES) {
+                throw new IOException("download too large: " + total);
+            }
             long readTotal = 0;
             try (InputStream ins = body.byteStream();
                  FileOutputStream fos = new FileOutputStream(tmp)) {
@@ -175,8 +208,11 @@ public class HttpUtils {
                 int len;
                 while ((len = ins.read(buffer)) != -1) {
                     if (len == 0) continue;
-                    fos.write(buffer, 0, len);
                     readTotal += len;
+                    if (readTotal > MAX_DOWNLOAD_BYTES) {
+                        throw new IOException("download exceeds limit: " + MAX_DOWNLOAD_BYTES);
+                    }
+                    fos.write(buffer, 0, len);
                 }
                 fos.flush();
                 fos.getFD().sync();
@@ -239,6 +275,9 @@ public class HttpUtils {
                     }
                     watcher.onStart(url);
                     long total = body.contentLength();
+                    if (total > MAX_DOWNLOAD_BYTES) {
+                        throw new IOException("download too large: " + total);
+                    }
                     watcher.onProgress(url, 0, total);
                     long read = 0;
                     try (InputStream ins = body.byteStream();
@@ -247,8 +286,11 @@ public class HttpUtils {
                         int len;
                         while ((len = ins.read(buffer)) != -1) {
                             if (len == 0) continue;
-                            fos.write(buffer, 0, len);
                             read += len;
+                            if (read > MAX_DOWNLOAD_BYTES) {
+                                throw new IOException("download exceeds limit: " + MAX_DOWNLOAD_BYTES);
+                            }
+                            fos.write(buffer, 0, len);
                             watcher.onProgress(url, read, total);
                             watcher.taskNotify();
                         }

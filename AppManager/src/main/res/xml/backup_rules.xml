@@ -4,4 +4,10 @@
     <exclude domain="file" path="custom_jks" />
     <!-- 运行时辅助 dex 可由安装包重新释放，不备份旧副本 -->
     <exclude domain="file" path="fp.dex" />
+    <!-- 修补产物、历史记录与内置模块体积大且可重建，不进入系统备份 -->
+    <exclude domain="file" path="patch_history" />
+    <exclude domain="file" path="last_patch" />
+    <exclude domain="file" path="fpa_modules" />
+    <!-- 仓库索引缓存可重新拉取，不备份 -->
+    <exclude domain="file" path="repo_modules_v2.json.gz" />
 </full-backup-content>

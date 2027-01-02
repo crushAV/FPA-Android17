@@ -1,5 +1,28 @@
 # Changelog
 
+## [6.0.0] - 2027-01-02
+
+安全与稳定性加固版本：在 5.9.7 UI 架构/动效改造与爱加密两阶段壳前过签修复基础上，按代码分析报告取舍落地签名、桥接、仓库下载、备份与启动线程等安全加固，并完成全仓审计与发布前优化。
+
+### 安全与完整性加固
+
+- 内置签名改为「保留但可禁用」：签名管理页新增开关，关闭时清理内置签名配置与释放出的 jks 文件，重新启用时自动恢复；内置签名口令不再明文写入 `custom_jks/config.json`，旧版本明文口令字段会自动清理
+- `FrameworkBridgeProvider` 调用方校验强化：要求调用方 APK 同时存在结构完整的 `fpa/config.json` 与 `fpa/pkg` 且包名一致，读取设体积上限，并增加按版本/更新时间/路径/大小/mtime 失效的 32 项 LRU 验证缓存
+- `HttpUtils` 为文本/JSON 与下载响应增加 64MB / 512MB 大小上限（Content-Length 与流式累计双重检查），避免异常响应撑爆内存或磁盘
+- 模块仓库下载增加客户端 best-effort 完整性校验：固定 HTTPS 仓库域名、路径片段安全校验与 URL 编码；服务端提供 `sha256` 时自动校验；校验 APK 包名与模块一致、必须已签名，并按模块首次记录签名证书指纹（TOFU）阻止证书变更；WebView 关闭文件/内容/DOM 存储访问
+- 备份规则排除修补历史、上次修补状态、内置模块与仓库缓存；移除未使用的通知权限；AXML 字符串池拒绝 DOCTYPE/ENTITY 声明
+
+### 稳定性与性能
+
+- `FPAApp` 冷启动将 `fp.dex` 释放（版本号变更才复制、临时文件原子替换）与内置签名初始化移到后台单线程，打补丁前再等待初始化完成，避免主线程磁盘 I/O 与首屏卡顿
+- `PatchConfigScreen` 签名列表改为 IO 线程加载，避免主线程读取签名配置；`PMUtils` 安装线程迁移到统一守护线程池；`DaemonServiceController` 为每个 Binder 只注册一次死亡监听并在替换/失效时解绑，刷新 Xposed 服务改走共享线程池
+- 签名选择、签名配置解析、模块配置检查等读取增加体积上限，避免异常文件导致内存占用过高
+
+### 构建与工程
+
+- CI `android.yml` 对齐 `build.yml` 的工具链版本与 `platforms;android-37.2`，默认签名改为复制内置官方签名；`fpa-packaging.gradle` 在 `gradle/fpa_default.p12` 缺失时自动回退到内置 `fpa_app_signing.p12`
+- 新增仓库路径/摘要策略单测 `RepoIntegrityPolicyTest`；同步更新版本号（versionCode 70 / versionName 6.0.0）与 README
+
 ## [5.9.7] - 2027-01-02
 
 UI 架构与动效统一版本：引入 ViewModel + StateFlow 不可变状态快照、统一动效 token 与预测性返回实现，补齐有界图标缓存和 Baseline Profile 基础设施（按要求本轮仅本地提交，未推送 / 未构造 / 未发布）。

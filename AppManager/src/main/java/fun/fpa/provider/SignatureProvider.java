@@ -60,6 +60,64 @@ public class SignatureProvider {
     }
 
     private static final String TAG = "SignatureProvider";
+    private static final String PREFS_NAME = "signature_prefs";
+    private static final String KEY_BUILTIN_ENABLED = "builtin_enabled";
+
+    /** 内置签名默认启用；用户可在签名管理页关闭，关闭后不再加载内置签名。 */
+    public static boolean isBuiltinEnabled() {
+        try {
+            return FPAApp.appContext.getSharedPreferences(PREFS_NAME, 0)
+                    .getBoolean(KEY_BUILTIN_ENABLED, true);
+        } catch (Throwable e) {
+            return true;
+        }
+    }
+
+    /** 切换内置签名开关；关闭时清理已释放的内置密钥文件与配置项。 */
+    public static synchronized void setBuiltinEnabled(boolean enabled) {
+        if (!FPAApp.appContext.getSharedPreferences(PREFS_NAME, 0)
+                .edit().putBoolean(KEY_BUILTIN_ENABLED, enabled).commit()) {
+            Log.w(TAG, "persist builtin signature switch failed");
+        }
+        if (enabled) {
+            ensureBuiltinSignature();
+        } else {
+            removeBuiltinEntries();
+        }
+    }
+
+    private static String[] findBuiltin(String id) {
+        if (id != null) {
+            for (String[] builtin : BUILTIN_SIGNATURES) {
+                if (builtin[0].equals(id)) {
+                    return builtin;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void removeBuiltinEntries() {
+        try {
+            JSONObject json = readConfig();
+            boolean changed = false;
+            for (String[] builtin : BUILTIN_SIGNATURES) {
+                if (json.has(builtin[0])) {
+                    json.remove(builtin[0]);
+                    changed = true;
+                }
+                File keyFile = new File(customDir(), builtin[0] + ".jks");
+                if (keyFile.isFile() && !keyFile.delete()) {
+                    Log.w(TAG, "failed to delete builtin signature file: " + keyFile);
+                }
+            }
+            if (changed) {
+                writeConfig(json);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "removeBuiltinEntries failed", e);
+        }
+    }
 
     private static File customDir() {
         File dir = new File(FPAApp.appContext.getFilesDir(), "custom_jks");
@@ -97,6 +155,10 @@ public class SignatureProvider {
      */
     public static synchronized void ensureBuiltinSignature() {
         try {
+            if (!isBuiltinEnabled()) {
+                removeBuiltinEntries();
+                return;
+            }
             File dir = customDir();
             JSONObject json = readConfig();
 
@@ -120,6 +182,14 @@ public class SignatureProvider {
                 String existingPath = existing == null ? "" : existing.optString("path", "");
                 boolean registered = !existingPath.isEmpty() && new File(existingPath).isFile();
                 if (registered) {
+                    // 内置签名口令不再明文落盘到 config.json，统一从内存表读取；
+                    // 兼容清理旧版本写入的明文口令字段。
+                    if (existing.has("key") || existing.has("aliaskey")) {
+                        existing.remove("key");
+                        existing.remove("aliaskey");
+                        json.put(id, existing);
+                        changed = true;
+                    }
                     continue;
                 }
 
@@ -138,9 +208,7 @@ public class SignatureProvider {
                 JSONObject item = new JSONObject();
                 item.put("path", keyFile.getAbsolutePath());
                 item.put("name", builtin[2]);
-                item.put("key", builtin[3]);
                 item.put("alias", builtin[4]);
-                item.put("aliaskey", builtin[5]);
                 json.put(id, item);
                 changed = true;
             }
@@ -172,12 +240,16 @@ public class SignatureProvider {
                     if (item == null) {
                         continue;
                     }
+                    String[] builtin = findBuiltin(key);
+                    if (builtin != null && !isBuiltinEnabled()) {
+                        continue;
+                    }
                     SignConfig config = new SignConfig();
                     config.path = item.optString("path", "");
                     config.name = item.optString("name", "");
-                    config.key = item.optString("key", "");
+                    config.key = builtin != null ? builtin[3] : item.optString("key", "");
                     config.alias = item.optString("alias", "");
-                    config.aliasKey = item.optString("aliaskey", "");
+                    config.aliasKey = builtin != null ? builtin[5] : item.optString("aliaskey", "");
                     config.p_custom_id = key;
                     if (!config.path.isEmpty() && new File(config.path).isFile()) {
                         signatures.add(config);

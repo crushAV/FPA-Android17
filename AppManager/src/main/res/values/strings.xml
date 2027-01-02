@@ -237,6 +237,9 @@
     <string name="repo_app_not_installed_format">(未安装) %1$s</string>
     <string name="signature_manage_title">签名管理</string>
     <string name="signature_manage_subtitle">管理重打包使用的签名证书</string>
+    <string name="signature_builtin_toggle_title">启用内置签名</string>
+    <string name="signature_builtin_toggle_summary_on">内置 FPA / LSPatch 签名可直接用于一键补丁；密钥材料随应用公开，仅用于兼容，敏感场景请使用自持签名。</string>
+    <string name="signature_builtin_toggle_summary_off">已禁用：不加载内置签名，仅使用你手动导入的签名。</string>
     <string name="signature_add">添加签名</string>
     <string name="signature_missing_file">缺少签名文件</string>
     <string name="signature_delete_this">删除此签名</string>
@@ -251,8 +254,6 @@
     <string name="about_section_authors">作者</string>
     <string name="about_section_community">官方社区</string>
     <string name="about_join_channel">加入官方频道</string>
-    <string name="about_join_qq_group">加入 QQ 群</string>
-    <string name="about_qq_group_number">群号 766234575</string>
     <string name="about_section_open_source">开放源代码</string>
     <string name="about_licenses_entry">开源许可公告</string>
     <string name="about_ui_note">界面使用 Miuix Compose 构建，悬浮底栏基于 AndroidLiquidGlass 的 Backdrop 实时模糊与折射效果。</string>

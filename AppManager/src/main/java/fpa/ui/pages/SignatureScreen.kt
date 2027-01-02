@@ -1,6 +1,9 @@
 package fpa.ui.pages
 
 import android.os.Bundle
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import fpa.ui.FpaActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -50,7 +53,7 @@ import fpa.ui.theme.LocalUiSpacing
 import `fun`.fpa.R
 import `fun`.fpa.patcher.SignConfig
 import `fun`.fpa.provider.SignatureProvider
-import `fun`.fpa.utils.DataUtils
+import `fun`.fpa.utils.ConfigUtils
 import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
 import top.yukonga.miuix.kmp.basic.Button
@@ -68,6 +71,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MAX_SIGNATURE_FILE_BYTES = 16 * 1024 * 1024
+
+private fun readBytesLimited(input: InputStream, maxBytes: Int): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) throw IOException("Signature file is too large")
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
+}
+
 /** 签名管理页（原来的 SignatureEditDialog）。 */
 @Composable
 fun SignatureScreen(onBack: () -> Unit) {
@@ -78,6 +97,7 @@ fun SignatureScreen(onBack: () -> Unit) {
     val spacing = LocalUiSpacing.current
 
     var signatures by remember { mutableStateOf<List<SignConfig>>(emptyList()) }
+    var builtinEnabled by remember { mutableStateOf(true) }
     var signaturesLoading by remember { mutableStateOf(true) }
     var form by remember { mutableStateOf<SignatureForm?>(null) }
     var deleteTarget by remember { mutableStateOf<SignConfig?>(null) }
@@ -97,14 +117,20 @@ fun SignatureScreen(onBack: () -> Unit) {
 
     fun reload() {
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+            val (enabled, loaded) = withContext(Dispatchers.IO) {
+                SignatureProvider.isBuiltinEnabled() to SignatureProvider.getSignatures()
+            }
+            builtinEnabled = enabled
             signatures = loaded
             signaturesLoading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+        val (enabled, loaded) = withContext(Dispatchers.IO) {
+            SignatureProvider.isBuiltinEnabled() to SignatureProvider.getSignatures()
+        }
+        builtinEnabled = enabled
         signatures = loaded
         signaturesLoading = false
     }
@@ -183,7 +209,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                                             ?: throw IllegalStateException(
                                                 context.getString(R.string.common_file_open_failed)
                                             )
-                                        input.use { DataUtils.readAllBytes(it) }
+                                        input.use { readBytesLimited(it, MAX_SIGNATURE_FILE_BYTES) }
                                     }
                                     form = SignatureForm(existing = null, jksBytes = bytes)
                                 } catch (c: CancellationException) {
@@ -278,6 +304,35 @@ fun SignatureScreen(onBack: () -> Unit) {
                                 )
                             }
                         }
+                    }
+                }
+                Spacer(Modifier.height(spacing.listGap))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        SwitchRow(
+                            title = stringResource(R.string.signature_builtin_toggle_title),
+                            summary = stringResource(
+                                if (builtinEnabled) R.string.signature_builtin_toggle_summary_on
+                                else R.string.signature_builtin_toggle_summary_off
+                            ),
+                            checked = builtinEnabled,
+                            onCheckedChange = { checked ->
+                                builtinEnabled = checked
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        SignatureProvider.setBuiltinEnabled(checked)
+                                        if (!checked) {
+                                            val selected = ConfigUtils.readString("useSignConfigId", "") ?: ""
+                                            if (SignatureProvider.isBuiltin(selected)) {
+                                                ConfigUtils.writeString("useSignConfigId", "")
+                                                ConfigUtils.writeInt("useSignConfig", 0)
+                                            }
+                                        }
+                                    }
+                                    reload()
+                                }
+                            }
+                        )
                     }
                 }
                 Spacer(Modifier.height(24.dp))

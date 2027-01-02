@@ -49,9 +49,23 @@ public class AppHelper {
             if (ze == null){
                 return null;
             }
+            if (ze.getSize() > 64 * 1024) {
+                return null;
+            }
             byte[] raw;
-            try (InputStream is = zf.getInputStream(ze)) {
-                raw = DataUtils.readAllBytes(is);
+            try (InputStream is = zf.getInputStream(ze);
+                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int read;
+                int total = 0;
+                while ((read = is.read(buffer)) != -1) {
+                    total += read;
+                    if (total > 64 * 1024) {
+                        return null;
+                    }
+                    out.write(buffer, 0, read);
+                }
+                raw = out.toByteArray();
             }
             PatchAppInfo info = new PatchAppInfo();
             JSONObject json = new JSONObject(new String(raw, StandardCharsets.UTF_8));

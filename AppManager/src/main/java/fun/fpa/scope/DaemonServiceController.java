@@ -10,6 +10,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -30,6 +31,8 @@ public final class DaemonServiceController {
     private static final String TAG = "FPADaemonController";
     private static final AtomicReference<IRemoteService> CACHED_REMOTE_SERVICE = new AtomicReference<>();
     private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<>();
+    /** 每个 binder 只注册一次死亡监听，避免重复缓存造成监听器泄漏。 */
+    private static final WeakHashMap<IBinder, IBinder.DeathRecipient> DEATH_RECIPIENTS = new WeakHashMap<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final long BIND_TIMEOUT_MS = 8000L;
     private static final int MAX_RETRY = 5;
@@ -158,12 +161,21 @@ public final class DaemonServiceController {
             clearCachedOnMain(null);
             return;
         }
-        CACHED_REMOTE_SERVICE.set(service);
+        IRemoteService previous = CACHED_REMOTE_SERVICE.getAndSet(service);
+        if (previous != null && previous != service) {
+            unlinkDeath(previous);
+        }
         FPAApp.service = service;
         try {
             IBinder binder = service.asBinder();
             if (binder != null) {
-                binder.linkToDeath(() -> handleBinderDeath(service), 0);
+                synchronized (DEATH_RECIPIENTS) {
+                    if (!DEATH_RECIPIENTS.containsKey(binder)) {
+                        IBinder.DeathRecipient recipient = () -> handleBinderDeath(service);
+                        binder.linkToDeath(recipient, 0);
+                        DEATH_RECIPIENTS.put(binder, recipient);
+                    }
+                }
             }
         } catch (Throwable e) {
             Log.w(TAG, "Failed to observe daemon binder death", e);
@@ -171,7 +183,28 @@ public final class DaemonServiceController {
         notifyStateChanged();
     }
 
+    private static void unlinkDeath(IRemoteService service) {
+        if (service == null) {
+            return;
+        }
+        try {
+            IBinder binder = service.asBinder();
+            if (binder == null) {
+                return;
+            }
+            IBinder.DeathRecipient recipient;
+            synchronized (DEATH_RECIPIENTS) {
+                recipient = DEATH_RECIPIENTS.remove(binder);
+            }
+            if (recipient != null) {
+                binder.unlinkToDeath(recipient, 0);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void handleBinderDeath(IRemoteService service) {
+        unlinkDeath(service);
         if (CACHED_REMOTE_SERVICE.compareAndSet(service, null)) {
             if (FPAApp.service == service) {
                 FPAApp.service = null;
@@ -190,6 +223,7 @@ public final class DaemonServiceController {
             return;
         }
         if (CACHED_REMOTE_SERVICE.compareAndSet(service, null)) {
+            unlinkDeath(service);
             if (FPAApp.service == service) {
                 FPAApp.service = null;
             }
@@ -201,11 +235,13 @@ public final class DaemonServiceController {
     private static void clearCachedOnMain(IRemoteService expected) {
         IRemoteService current = CACHED_REMOTE_SERVICE.get();
         if (expected == null ? current != null : current == expected) {
-            CACHED_REMOTE_SERVICE.compareAndSet(current, null);
-            if (expected == null || FPAApp.service == expected) {
-                FPAApp.service = null;
+            if (CACHED_REMOTE_SERVICE.compareAndSet(current, null)) {
+                unlinkDeath(current);
+                if (expected == null || FPAApp.service == expected) {
+                    FPAApp.service = null;
+                }
+                notifyStateChanged();
             }
-            notifyStateChanged();
         }
     }
 
@@ -452,18 +488,20 @@ public final class DaemonServiceController {
             }
             IRemoteService cached = CACHED_REMOTE_SERVICE.get();
             if (cached != null && !isServiceAlive(cached)) {
-                CACHED_REMOTE_SERVICE.compareAndSet(cached, null);
-                if (FPAApp.service == cached) {
-                    FPAApp.service = null;
+                if (CACHED_REMOTE_SERVICE.compareAndSet(cached, null)) {
+                    unlinkDeath(cached);
+                    if (FPAApp.service == cached) {
+                        FPAApp.service = null;
+                    }
+                    notifyStateChanged();
                 }
-                notifyStateChanged();
             }
             scheduleRetryOnMain();
         }
     }
 
     private static void refreshXposedServicesAsync(IRemoteService service) {
-        new Thread(() -> {
+        fun.fpa.utils.async.Async.runCommon("fpa-refresh-xposed", () -> {
             try {
                 service.refreshXposedServices();
             } catch (Throwable e) {
@@ -472,6 +510,6 @@ public final class DaemonServiceController {
                     invalidateService(service);
                 }
             }
-        }, "fpa-refresh-xposed").start();
+        });
     }
 }

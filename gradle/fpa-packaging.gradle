@@ -180,7 +180,13 @@ ext.getFpaSigningConfig = {
 }
 
 // FPA 官方默认签名（CN=FPA, O=FunProject），签名材料与 xpatch-manager 的 assets/xp/sign/fpa 一致。
-ext.fpaDefaultKeystoreFile = rootProject.file('gradle/fpa_default.p12')
+// gradle/fpa_default.p12 被 .gitignore 忽略，干净克隆中不存在时回退到仓库内置的官方签名，
+// 保证不传 -PfpaKeystore 也能直接打包。
+def fpaDefaultKeystore = rootProject.file('gradle/fpa_default.p12')
+if (!fpaDefaultKeystore.isFile()) {
+    fpaDefaultKeystore = rootProject.file('gradle/builtin-signatures/fpa_app_signing.p12')
+}
+ext.fpaDefaultKeystoreFile = fpaDefaultKeystore
 ext.fpaDefaultKeystorePassword = '12345678'
 ext.fpaDefaultKeyAlias = 'fpa'
 ext.fpaDefaultKeyPassword = '12345678'

@@ -34,6 +34,7 @@ import java.util.zip.ZipFile;
 import fun.fpa.FPAApp;
 import fun.fpa.R;
 import fun.fpa.provider.InstallProvider;
+import fun.fpa.utils.async.Async;
 
 /**
  * PMUtils 工具类，负责通用辅助逻辑。
@@ -249,7 +250,7 @@ public class PMUtils {
         // 大包复制要几秒到几十秒，放在主线程会阻塞 UI 触发 ANR，
         // 表现就是界面被系统退出或点击无响应。
         final Context appContext = context.getApplicationContext();
-        new Thread(() -> {
+        Async.runCommon("fpa-install-apk", () -> {
             try {
                 File apk = new File(path);
                 if (!apk.isFile() || apk.length() == 0) {
@@ -276,15 +277,14 @@ public class PMUtils {
                         ex.getMessage() != null ? ex.getMessage() : ex.toString()
                 ));
             }
-        }, "fpa-install-apk").start();
+        });
     }
     /**
      * 处理installApks相关逻辑。
      */
     public static void installApks(Context context, String baseApk, List<String> apkFiles){
         // 同 installApk：复制 + 写 session 都很耗时，不能占主线程。
-        new Thread(() -> installApksBlocking(context, baseApk, apkFiles),
-                "fpa-install-apks").start();
+        Async.runCommon("fpa-install-apks", () -> installApksBlocking(context, baseApk, apkFiles));
     }
 
     private static void installApksBlocking(Context context, String baseApk, List<String> apkFiles){

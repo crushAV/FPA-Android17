@@ -3,9 +3,17 @@
     <cloud-backup>
         <exclude domain="file" path="custom_jks" />
         <exclude domain="file" path="fp.dex" />
+        <exclude domain="file" path="patch_history" />
+        <exclude domain="file" path="last_patch" />
+        <exclude domain="file" path="fpa_modules" />
+        <exclude domain="file" path="repo_modules_v2.json.gz" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="custom_jks" />
         <exclude domain="file" path="fp.dex" />
+        <exclude domain="file" path="patch_history" />
+        <exclude domain="file" path="last_patch" />
+        <exclude domain="file" path="fpa_modules" />
+        <exclude domain="file" path="repo_modules_v2.json.gz" />
     </device-transfer>
 </data-extraction-rules>

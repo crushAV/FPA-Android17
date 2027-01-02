@@ -23,6 +23,14 @@ import fun.fpa.scope.DaemonServiceController;
 import fun.fpa.scope.ModuleScopeProvider;
 import fpa.remote.IRemoteAccessService;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
@@ -34,6 +42,18 @@ public class FrameworkBridgeProvider extends ContentProvider {
     private static final String KEY_BINDER = "binder";
     private static final String KEY_APP_PACKAGE_NAME = "appPackageName";
     private static final int PER_USER_RANGE = 100000;
+    private static final int MAX_CONFIG_BYTES = 64 * 1024;
+    private static final int MAX_PKG_BYTES = 512;
+    private static final int VERIFIED_CACHE_SIZE = 32;
+
+    /** 已验证过的调用方 APK 缓存：key 包含版本/更新时间/路径/大小/mtime，更新后自动失效。 */
+    private static final Map<String, Boolean> VERIFIED_CALLERS =
+            new LinkedHashMap<String, Boolean>(VERIFIED_CACHE_SIZE + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > VERIFIED_CACHE_SIZE;
+                }
+            };
 
     /**
      * 处理onCreate相关回调。
@@ -84,8 +104,9 @@ public class FrameworkBridgeProvider extends ContentProvider {
      * 只允许已打补丁的目标应用获取真实 Binder。
      *
      * 不能使用 signature 权限：FPA 支持自定义签名打补丁，而且管理器签名证书随包公开，
-     * 签名权限既会误伤正常用户，也提供不了真正的身份边界。这里改为检查调用方当前安装的
-     * base APK 内是否真的存在 fpa/config.json，未打补丁的普通应用一律只拿到 NoOp。
+     * 签名权限既会误伤正常用户，也提供不了真正的身份边界。这里改为校验调用方当前安装的
+     * base APK 内 fpa/config.json 结构完整且 fpa/pkg 与调用方包名一致，
+     * 未打补丁的普通应用一律只拿到 NoOp。
      */
     private boolean isCallerPatchedTarget() {
         int uid = Binder.getCallingUid();
@@ -119,12 +140,81 @@ public class FrameworkBridgeProvider extends ContentProvider {
             if (TextUtils.isEmpty(sourceDir)) {
                 return false;
             }
-            try (ZipFile zipFile = new ZipFile(sourceDir)) {
-                return zipFile.getEntry("fpa/config.json") != null;
+            java.io.File apkFile = new java.io.File(sourceDir);
+            String cacheKey = packageName + "|" + info.getLongVersionCode() + "|" + info.lastUpdateTime
+                    + "|" + sourceDir + "|" + apkFile.length() + "|" + apkFile.lastModified();
+            synchronized (VERIFIED_CALLERS) {
+                if (Boolean.TRUE.equals(VERIFIED_CALLERS.get(cacheKey))) {
+                    return true;
+                }
             }
+            boolean verified;
+            try (ZipFile zipFile = new ZipFile(sourceDir)) {
+                verified = verifyPatchedApk(zipFile, packageName);
+            }
+            if (verified) {
+                synchronized (VERIFIED_CALLERS) {
+                    VERIFIED_CALLERS.put(cacheKey, Boolean.TRUE);
+                }
+            }
+            return verified;
         } catch (Throwable t) {
             Log.w(AUTHORITY, "Failed to inspect caller APK for " + packageName, t);
             return false;
+        }
+    }
+
+    /**
+     * 校验调用方 APK 确实由 FPA 修补：除了存在 fpa/config.json，还要求
+     * fpa/config.json 是结构完整的配置且 fpa/pkg 记录的包名与调用方一致。
+     */
+    private boolean verifyPatchedApk(@NonNull ZipFile zipFile, @NonNull String packageName) {
+        try {
+            ZipEntry configEntry = zipFile.getEntry("fpa/config.json");
+            ZipEntry pkgEntry = zipFile.getEntry("fpa/pkg");
+            if (configEntry == null || pkgEntry == null) {
+                return false;
+            }
+            String pkgText = new String(readEntryLimited(zipFile, pkgEntry, MAX_PKG_BYTES),
+                    StandardCharsets.UTF_8).trim();
+            if (!packageName.equals(pkgText)) {
+                Log.w(AUTHORITY, "Bridge rejected: fpa/pkg mismatch for " + packageName);
+                return false;
+            }
+            String configText = new String(readEntryLimited(zipFile, configEntry, MAX_CONFIG_BYTES),
+                    StandardCharsets.UTF_8);
+            JSONObject config = new JSONObject(configText);
+            if (!config.has("hook_core") || !config.has("ver") || !config.has("real_version_code")) {
+                return false;
+            }
+            if (!(config.opt("ver") instanceof Number) || !(config.opt("real_version_code") instanceof Number)) {
+                return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w(AUTHORITY, "Bridge rejected: malformed fpa config for " + packageName, t);
+            return false;
+        }
+    }
+
+    private static byte[] readEntryLimited(@NonNull ZipFile zipFile, @NonNull ZipEntry entry, int maxBytes)
+            throws Exception {
+        if (entry.getSize() > maxBytes) {
+            throw new IllegalArgumentException("entry too large: " + entry.getName());
+        }
+        try (InputStream input = zipFile.getInputStream(entry);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int total = 0;
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new IllegalArgumentException("entry exceeds limit: " + entry.getName());
+                }
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
         }
     }
 

@@ -37,7 +37,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -188,21 +187,6 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     },
                     onClick = { actions.openLink("https://t.me/QToolCI") }
                 )
-                BasicComponent(
-                    title = stringResource(R.string.about_join_qq_group),
-                    summary = stringResource(R.string.about_qq_group_number),
-                    startAction = {
-                        Image(
-                            painter = painterResource(R.drawable.ic_group_qq),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                    },
-                    onClick = { actions.openLink("https://qm.qq.com/q/766234575") }
-                )
             }
 
             SectionTitle(stringResource(R.string.about_section_open_source))
@@ -211,11 +195,13 @@ fun AboutScreen(actions: fpa.ui.MainActions) {
                     title = stringResource(R.string.about_licenses_entry),
                     summary = "Miuix · Backdrop (Android Liquid Glass) · Shapes",
                     startAction = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_tab_about),
+                        Image(
+                            painter = painterResource(R.drawable.ic_opensource_license),
                             contentDescription = null,
-                            modifier = Modifier.padding(end = 12.dp).size(24.dp),
-                            tint = accent
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
                     },
                     onClick = { showLicenses = true }

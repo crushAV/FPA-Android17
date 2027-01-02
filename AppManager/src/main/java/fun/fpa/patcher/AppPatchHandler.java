@@ -139,6 +139,7 @@ public class AppPatchHandler {
     public boolean startPatch(){
         log_print.println("开始执行Patch");
         try {
+            FPAApp.awaitBackgroundInit();
             // 打包阶段静态校验 engine + type 合法组合，非法直接报错而不是静默改写。
             PatchConfig.validateBypassCombination(config.bypass_sign_engine, config.bypass_sign_type);
             config.bypass_sign_engine = PatchConfig.normalizeBypassEngine(config.bypass_sign_engine);

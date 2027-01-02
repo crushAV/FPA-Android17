@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -30,7 +30,7 @@ jobs:
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --install \
-            "platforms;android-37.0" \
+            "platforms;android-37.2" \
             "build-tools;36.0.0" \
             "ndk;28.2.13676358" \
             "cmake;4.1.2"
@@ -41,16 +41,12 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Create default debug keystore
-        # gradle/fpa_default.p12 被 .gitignore 的 *.p12 忽略，干净克隆里并不存在，
-        # 但 fpa-packaging.gradle 会硬编码读取它（alias=fpa / pass=12345678）。
-        # 这里按同样的参数现场生成一份，避免配置阶段直接失败。
+      - name: Prepare default keystore
+        # gradle/fpa_default.p12 被 .gitignore 忽略；fpa-packaging.gradle 在缺失时会
+        # 自动回退到仓库内置的 gradle/builtin-signatures/fpa_app_signing.p12。
         run: |
-          keytool -genkeypair -storetype PKCS12 \
-            -keystore gradle/fpa_default.p12 \
-            -storepass 12345678 -keypass 12345678 \
-            -alias fpa -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=FPA, OU=debug, O=FunProject, L=Guangzhou, C=CN"
+          test -f gradle/builtin-signatures/fpa_app_signing.p12
+          cp gradle/builtin-signatures/fpa_app_signing.p12 gradle/fpa_default.p12
 
       - name: Compile all modules
         run: ./gradlew --no-daemon assembleRelease
