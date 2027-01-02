@@ -5,7 +5,6 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +43,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fpa.ui.anim.FpaMotion
+import fpa.ui.anim.fpaTween
 import fpa.ui.theme.ThemeSettings
 import fpa.ui.theme.isDarkTheme
 import kotlinx.coroutines.coroutineScope
@@ -64,11 +66,13 @@ import `fun`.fpa.R
 fun FpaSplashHost(state: MainUiState, settings: ThemeSettings) {
     // 旋转/分屏/切换语言/清数据等 Activity 重建不应重播启动页；只有真正冷启动时 visible 初始为 true。
     var visible by rememberSaveable { mutableStateOf(true) }
+    // MainUiState 已是不可变快照，LaunchedEffect(Unit) 中需读取最新 loading，避免捕获初始值而固定等满 610ms。
+    val loading by rememberUpdatedState(state.loading)
     LaunchedEffect(Unit) {
         if (!visible) return@LaunchedEffect
         // 总时长约 850ms：淡出前停留约 610ms（期间最多等首屏数据到 610ms），淡出 240ms
         var waited = 0L
-        while (state.loading && waited < 610L) {
+        while (loading && waited < 610L) {
             delay(32)
             waited += 32
         }
@@ -78,7 +82,7 @@ fun FpaSplashHost(state: MainUiState, settings: ThemeSettings) {
     AnimatedVisibility(
         visible = visible,
         enter = EnterTransition.None,
-        exit = fadeOut(animationSpec = tween(240))
+        exit = fadeOut(animationSpec = fpaTween(FpaMotion.SPLASH_EXIT))
     ) {
         SplashContent(settings = settings)
     }
@@ -113,10 +117,10 @@ private fun SplashContent(settings: ThemeSettings) {
                 )
             }
             launch {
-                alpha.animateTo(1f, animationSpec = tween(280))
+                alpha.animateTo(1f, animationSpec = fpaTween(FpaMotion.SPLASH_ALPHA))
             }
             launch {
-                rise.animateTo(0f, animationSpec = tween(340))
+                rise.animateTo(0f, animationSpec = fpaTween(FpaMotion.SPLASH_RISE))
             }
         }
     }

@@ -53,6 +53,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.Writer
+import fpa.ui.util.cachedAppIcon
 
 /**
  * Patch 配置页（原来的 AppPatchConfigActivity）：
@@ -396,7 +397,9 @@ fun PatchConfigScreen(
                                     version = "${appInfo2?.versionName ?: ""} (${appInfo2?.versionCode ?: 0})",
                                     recommended = info.isRecommendedFor(packageInfo.packageName),
                                     icon = try {
-                                        drawableToImageBitmap(provider.getAppIconByPackageName(info.packageName))
+                                        cachedAppIcon("${info.packageName}#${appInfo2?.versionCode ?: 0}") {
+                                            provider.getAppIconByPackageName(info.packageName)
+                                        }
                                     } catch (t: Throwable) {
                                         null
                                     }

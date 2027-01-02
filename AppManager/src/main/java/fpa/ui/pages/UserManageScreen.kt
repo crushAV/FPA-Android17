@@ -67,6 +67,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.Collator
 import java.util.Locale
+import fpa.ui.util.cachedAppIcon
 
 private const val TAB_MODULES = 0
 private const val TAB_PATCHED_APPS = 1
@@ -384,9 +385,6 @@ private fun UserManageCard(item: ManagedAppItem, formatUser: (RemoteUserInfo?) -
     }
 }
 
-/** 多用户列表图标按“包名#版本号”缓存，切换页签/重载时避免重复加载和生成 Bitmap。 */
-private val userManageIconCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
-
 private fun loadManagedApps(context: Context, itemType: Int): List<ManagedAppItem> {
     val remote = UserManagementActivity.requireRemoteService(context)
     val rawUsers = remote.getUsers() ?: emptyList()
@@ -406,8 +404,7 @@ private fun loadManagedApps(context: Context, itemType: Int): List<ManagedAppIte
         if (!map.containsKey(pkg.packageName)) {
             val applicationInfo = pkg.applicationInfo ?: continue
             val iconKey = "${pkg.packageName}#${pkg.longVersionCode}"
-            val icon = userManageIconCache[iconKey] ?: drawableToImageBitmap(applicationInfo.loadIcon(pm))
-                .also { if (it != null) userManageIconCache[iconKey] = it }
+            val icon = cachedAppIcon(iconKey) { applicationInfo.loadIcon(pm) }
             map[pkg.packageName] = PendingApp(
                 packageName = pkg.packageName,
                 label = appInfo.name ?: pkg.packageName,

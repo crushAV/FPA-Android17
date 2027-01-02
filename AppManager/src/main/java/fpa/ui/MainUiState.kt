@@ -1,13 +1,11 @@
 package fpa.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import fpa.ui.theme.ThemeSettings
 
 /** 首页展示的一条已 Patch 应用。 */
+@Immutable
 data class PatchedAppItem(
     val packageName: String,
     val appName: String,
@@ -20,23 +18,31 @@ data class PatchedAppItem(
     val splitPath: List<String>
 )
 
-/** Compose 首页的单一状态源，由 MainActivity 在后台线程填充。 */
-class MainUiState {
-    val apps = mutableStateListOf<PatchedAppItem>()
-    var loading by mutableStateOf(true)
+/**
+ * 首页不可变状态快照。
+ *
+ * 由 MainViewModel 通过 StateFlow 暴露；更新时使用 copy 替换快照，
+ * Compose 侧用 collectAsStateWithLifecycle 订阅，不再由 Activity 直接持有业务状态。
+ */
+@Immutable
+data class MainUiState(
+    val apps: List<PatchedAppItem> = emptyList(),
+    val loading: Boolean = true,
     /** 用户主动下拉刷新时为 true，区别于首次进入的整页加载。 */
-    var refreshing by mutableStateOf(false)
-    var query by mutableStateOf("")
-    var shizukuEnabled by mutableStateOf(false)
-    var shizukuGranted by mutableStateOf(false)
-    var shizukuConnected by mutableStateOf(false)
-    var allFilesGranted by mutableStateOf(true)
-    var userManageAvailable by mutableStateOf(false)
-}
+    val refreshing: Boolean = false,
+    val query: String = "",
+    val shizukuEnabled: Boolean = false,
+    val shizukuGranted: Boolean = false,
+    val shizukuConnected: Boolean = false,
+    val allFilesGranted: Boolean = true,
+    val userManageAvailable: Boolean = false
+)
 
 /** MainScreen 向 Activity 回调的所有动作。 */
 class MainActions(
     val refresh: () -> Unit,
+    /** 更新首页应用搜索关键字。 */
+    val updateQuery: (String) -> Unit,
     val pickInstalledApp: () -> Unit,
     val pickApkFile: () -> Unit,
     val openScope: (PatchedAppItem) -> Unit,

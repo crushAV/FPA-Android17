@@ -3,9 +3,6 @@
 package `fun`.fpa
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -15,6 +12,8 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,29 +21,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import `fun`.fpa.helper.AppHelper
 import `fun`.fpa.helper.ShizukuHelper
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.patcher.Patcher_PrePatch
-import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.repo.RepoCache
 import `fun`.fpa.scope.DaemonServiceController
-import `fun`.fpa.scope.ModuleScopeProvider
 import `fun`.fpa.utils.AppDataCleaner
 import `fun`.fpa.utils.DataUtils
 import `fun`.fpa.utils.FileUtils
 import `fun`.fpa.utils.PMUtils
 import `fun`.fpa.utils.SigningUtils
 import `fun`.fpa.utils.SystemFileSelector
-import `fun`.fpa.utils.UserUtils
 import `fun`.fpa.utils.async.Async
 import fpa.ui.FpaActivity
 import fpa.ui.FpaSplashHost
 import fpa.ui.MainActions
 import fpa.ui.MainScreen
-import fpa.ui.MainUiState
+import fpa.ui.MainViewModel
 import fpa.ui.PatchedAppItem
 import fpa.ui.pages.AppPickerActivity
 import fpa.ui.pages.FpaLoadingOverlay
@@ -58,8 +51,6 @@ import fpa.ui.screens.DebugNoticeDialog
 import fpa.ui.screens.PermissionDialog
 import fpa.ui.screens.UserServiceDialog
 import fpa.ui.theme.FpaTheme
-import fpa.ui.theme.ThemePreferences
-import fpa.ui.theme.ThemeSettings
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import java.io.File
@@ -83,9 +74,7 @@ class MainActivity : FpaActivity() {
         }
     }
 
-    private val uiState = MainUiState()
-    private var themeSettings by mutableStateOf(ThemeSettings())
-    private lateinit var themePrefs: ThemePreferences
+    private lateinit var viewModel: MainViewModel
     private lateinit var actions: MainActions
 
     private var showPermissionDialog by mutableStateOf(false)
@@ -93,8 +82,6 @@ class MainActivity : FpaActivity() {
     private var showVersionDialog by mutableStateOf(false)
     private var versionDialogMessage by mutableStateOf("")
 
-    @Volatile
-    private var reloadingApps = false
     private var hadManageStoragePermission = false
     /** 回退到系统卸载界面后，返回本页时刷新列表。 */
     private var pendingUninstallRefresh = false
@@ -112,11 +99,14 @@ class MainActivity : FpaActivity() {
         HiddenApiBypass.addHiddenApiExemptions("")
         enableEdgeToEdge()
 
-        themePrefs = ThemePreferences(this)
-        themeSettings = themePrefs.load()
+        viewModel = ViewModelProvider(
+            this,
+            ViewModelProvider.AndroidViewModelFactory.getInstance(application)
+        )[MainViewModel::class.java]
 
         actions = MainActions(
-            refresh = { reloadPatchedAppList(userInitiated = true) },
+            refresh = { viewModel.reloadPatchedAppList(userInitiated = true) },
+            updateQuery = viewModel::setQuery,
             pickInstalledApp = { startActivity(Intent(this, AppPickerActivity::class.java)) },
             pickApkFile = { pickApkFile() },
             openScope = { item ->
@@ -143,7 +133,7 @@ class MainActivity : FpaActivity() {
             openRepo = { startActivity(Intent(this, RepoAct::class.java)) },
             openSignatures = { startActivity(Intent(this, SignatureActivity::class.java)) },
             openUsers = {
-                if (shouldShowUserManage()) {
+                if (viewModel.shouldShowUserManage()) {
                     startActivity(Intent(this, UserManagementActivity::class.java))
                 } else {
                     toast(getString(R.string.user_manage_unavailable))
@@ -154,18 +144,17 @@ class MainActivity : FpaActivity() {
             onOpenAllFilesSettings = { openAllFilesAccessSettings() },
             openLink = { url -> openLink(url) },
             openQq = { qq -> openQqNumber(qq) },
-            updateTheme = { settings ->
-                themeSettings = settings
-                themePrefs.save(settings)
-            }
+            updateTheme = { settings -> viewModel.updateTheme(settings) }
         )
 
         DaemonServiceController.addListener(shizukuListener)
 
         setContent {
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            val themeSettings by viewModel.themeSettings.collectAsStateWithLifecycle()
             FpaTheme(settings = themeSettings) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    MainScreen(state = uiState, themeSettings = themeSettings, actions = actions)
+                    MainScreen(state = state, themeSettings = themeSettings, actions = actions)
                     FpaLoadingOverlay()
 
                     if (showPermissionDialog) {
@@ -200,15 +189,15 @@ class MainActivity : FpaActivity() {
                             onDismiss = { showVersionDialog = false }
                         )
                     }
-                    // 液态玻璃品牌启动页：覆盖在首屏之上，约 700ms 后淡出
-                    FpaSplashHost(state = uiState, settings = themeSettings)
+                    // 液态玻璃品牌启动页：覆盖在首屏之上，等待首屏数据最多 610ms 后淡出 240ms
+                    FpaSplashHost(state = state, settings = themeSettings)
                 }
             }
         }
 
-        onAppListChangedCallback = { reloadPatchedAppList() }
+        onAppListChangedCallback = { viewModel.reloadPatchedAppList() }
         hadManageStoragePermission = Environment.isExternalStorageManager()
-        reloadPatchedAppList()
+        viewModel.reloadPatchedAppList()
 
         ensureAllFilesAccessPermission()
 
@@ -235,19 +224,18 @@ class MainActivity : FpaActivity() {
         val hasManageStorage = Environment.isExternalStorageManager()
         if (hasManageStorage && !hadManageStoragePermission) {
             // 刚授予“所有文件访问权限”后重新扫描一次，顺带把已修补应用的模块作用域同步到媒体目录
-            reloadPatchedAppList()
+            viewModel.reloadPatchedAppList()
         }
         hadManageStoragePermission = hasManageStorage
         if (pendingUninstallRefresh) {
             pendingUninstallRefresh = false
-            reloadPatchedAppList()
+            viewModel.reloadPatchedAppList()
         }
     }
 
     override fun onDestroy() {
         DaemonServiceController.removeListener(shizukuListener)
         onAppListChangedCallback = null
-        reloadingApps = false
         super.onDestroy()
     }
 
@@ -256,18 +244,7 @@ class MainActivity : FpaActivity() {
     }
 
     private fun refreshSystemState() {
-        uiState.allFilesGranted = Environment.isExternalStorageManager()
-        uiState.shizukuEnabled = ShizukuHelper.isEnabled()
-        uiState.shizukuGranted = ShizukuHelper.hasPermission()
-        uiState.shizukuConnected = DaemonServiceController.isConnected()
-        uiState.userManageAvailable = shouldShowUserManage()
-    }
-
-    private fun shouldShowUserManage(): Boolean {
-        return UserUtils.getSelfUserId() == 0 &&
-            ShizukuHelper.isEnabled() &&
-            ShizukuHelper.hasPermission() &&
-            DaemonServiceController.isConnected()
+        viewModel.refreshSystemState()
     }
 
     private fun showDebugBuildNotice() {
@@ -507,7 +484,7 @@ class MainActivity : FpaActivity() {
                     }
                     runOnUiThread {
                         toast(getString(R.string.apps_uninstall_done_format, item.appName))
-                        reloadPatchedAppList()
+                        viewModel.reloadPatchedAppList()
                     }
                 } catch (t: Throwable) {
                     Log.e("FPA_UNINSTALL", "shizuku uninstall failed, fallback to system uninstaller", t)
@@ -627,72 +604,6 @@ class MainActivity : FpaActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (e: Exception) {
             toast(getString(R.string.join_qq_group_failed))
-        }
-    }
-
-    private fun reloadPatchedAppList(userInitiated: Boolean = false) {
-        if (reloadingApps || isFinishing || isDestroyed) return
-        reloadingApps = true
-        if (userInitiated) {
-            uiState.refreshing = true
-        } else {
-            uiState.loading = true
-        }
-
-        Thread({
-            val items = ArrayList<PatchedAppItem>()
-            try {
-                val provider = IAppInfoProvider.checkAndGetProvider(applicationContext)
-                val infos = provider.queryAllAppInfo()
-                for (appInfo in infos) {
-                    val patchInfo = AppHelper.checkApkIsPatched(appInfo.apkPath) ?: continue
-                    ModuleScopeProvider.syncScopeToFile(appInfo.packageName)
-                    val icon = drawableToImageBitmap(provider.getAppIconByPackageName(appInfo.packageName))
-                    items.add(
-                        PatchedAppItem(
-                            packageName = appInfo.packageName,
-                            appName = appInfo.name ?: appInfo.packageName,
-                            versionName = appInfo.versionName ?: "",
-                            versionCode = appInfo.versionCode,
-                            patchVersionCode = patchInfo.vercode,
-                            coreLabel = hookCoreDesc(patchInfo.core_type),
-                            icon = icon,
-                            apkPath = appInfo.apkPath ?: "",
-                            splitPath = appInfo.splitPath ?: emptyList()
-                        )
-                    )
-                }
-            } catch (t: Throwable) {
-                Log.w("MainActivity", "reloadPatchedAppList failed: $t")
-            } finally {
-                runOnUiThread {
-                    try {
-                        if (!isFinishing && !isDestroyed) {
-                            uiState.apps.clear()
-                            uiState.apps.addAll(items)
-                            uiState.userManageAvailable = shouldShowUserManage()
-                        }
-                    } finally {
-                        uiState.loading = false
-                        uiState.refreshing = false
-                        reloadingApps = false
-                    }
-                }
-            }
-        }, "fpa-app-list").start()
-    }
-
-    private fun drawableToImageBitmap(drawable: Drawable?): ImageBitmap? {
-        if (drawable == null) return null
-        return try {
-            val size = 128
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(canvas)
-            bitmap.asImageBitmap()
-        } catch (t: Throwable) {
-            null
         }
     }
 

@@ -62,6 +62,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import fpa.ui.util.cachedAppIcon
 
 private class ScopeRow(
     val app: IAppInfoProvider.AppInfo,
@@ -141,7 +142,9 @@ fun ModuleScopeScreen(targetApp: String, onBack: () -> Unit) {
                             moduleInfo = moduleInfo,
                             scope = moduleScope,
                             availableApiLevels = available,
-                            icon = drawableToImageBitmap(provider.getAppIconByPackageName(app.packageName)),
+                            icon = cachedAppIcon("${app.packageName}#${app.versionCode}") {
+                                provider.getAppIconByPackageName(app.packageName)
+                            },
                             recommended = moduleInfo.isRecommendedFor(targetApp),
                             enabled = moduleScope.globalEnable,
                             useApiLevel = moduleScope.useApiLevel

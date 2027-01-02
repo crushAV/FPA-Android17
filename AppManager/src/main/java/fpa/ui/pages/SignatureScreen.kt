@@ -3,13 +3,8 @@ package fpa.ui.pages
 import android.os.Bundle
 import fpa.ui.FpaActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -36,9 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.res.painterResource
@@ -46,7 +38,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import fpa.ui.anim.FpaEaseOut
+import fpa.ui.anim.FpaMotion
+import fpa.ui.anim.fpaPredictiveBackDim
+import fpa.ui.anim.fpaPredictiveBackTransform
+import fpa.ui.anim.fpaTween
+import fpa.ui.anim.rememberPredictiveBackProgress
 import fpa.ui.components.SwitchRow
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalAnimationColor
@@ -88,7 +84,16 @@ fun SignatureScreen(onBack: () -> Unit) {
     var notice by remember { mutableStateOf<String?>(null) }
     var formClosing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val formBack = remember { Animatable(0f) }
+    val formBack = rememberPredictiveBackProgress(
+        enabled = form != null && !formClosing,
+        onSettle = { formClosing = true },
+        onCommit = { progress ->
+            progress.animateTo(1f, fpaTween(FpaMotion.SIGNATURE_FORM_CLOSE))
+            form = null
+            formClosing = false
+            progress.snapTo(0f)
+        }
+    )
 
     fun reload() {
         scope.launch {
@@ -297,7 +302,7 @@ fun SignatureScreen(onBack: () -> Unit) {
                 if (!formClosing) {
                     formClosing = true
                     scope.launch {
-                        formBack.animateTo(1f, tween(180, easing = FpaEaseOut))
+                        formBack.animateTo(1f, fpaTween(FpaMotion.SIGNATURE_FORM_CLOSE))
                         form = null
                         formClosing = false
                         formBack.snapTo(0f)
@@ -306,44 +311,20 @@ fun SignatureScreen(onBack: () -> Unit) {
             }
             // 关闭动画进行期间吞掉返回，避免手势穿透外层页面直接结束宿主 Activity
             BackHandler(enabled = formClosing) { }
-            PredictiveBackHandler(enabled = !formClosing) { backEvents ->
-                try {
-                    backEvents.collect { event ->
-                        formBack.snapTo(event.progress.coerceIn(0f, 1f))
-                    }
-                    closeForm()
-                } catch (c: CancellationException) {
-                    scope.launch {
-                        formBack.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                        )
-                    }
-                    throw c
-                }
-            }
             // 在绘制阶段读取手势进度，避免每个返回事件触发整页重组
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        val p = formBack.value
-                        if (p > 0.001f) {
-                            drawRect(animationColor.copy(alpha = 0.18f * p))
-                        }
-                    }
+                    .fpaPredictiveBackDim(
+                        progress = { formBack.value },
+                        color = animationColor,
+                        maxAlpha = FpaMotion.BACK_DIM_SHEET
+                    )
             ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val p = formBack.value
-                        translationX = p * size.width * 0.24f
-                        val scale = 1f - p * 0.045f
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    }
+                    .fpaPredictiveBackTransform { formBack.value }
             ) {
             FpaPage(
                 title = context.getString(R.string.signature_edit_title),

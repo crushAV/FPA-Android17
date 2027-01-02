@@ -2,7 +2,6 @@ package fpa.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -40,8 +39,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import fpa.ui.anim.FpaEaseOut
+import fpa.ui.anim.FpaEaseStandard
+import fpa.ui.anim.FpaMotion
+import fpa.ui.anim.fpaTween
 import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.ThemeSettings
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -153,7 +155,7 @@ fun SegmentedControl(
             val dragOffset = with(density) { dragOffsetPx.toDp() }
             val indicatorX by animateDpAsState(
                 targetValue = itemWidth * index.toFloat() + dragOffset,
-                animationSpec = if (dragging) tween(0) else tween(320, easing = FpaEaseOut),
+                animationSpec = if (dragging) fpaTween<Dp>(0) else fpaTween<Dp>(FpaMotion.SEGMENTED_SNAP),
                 label = "segmentedIndicator"
             )
             Box(modifier = Modifier.matchParentSize()) {
@@ -218,7 +220,7 @@ fun SegmentedControl(
                     val selected = i == index
                     val textColor by animateColorAsState(
                         targetValue = if (selected) accent else colors.onSurfaceVariantSummary,
-                        animationSpec = tween(220, easing = FpaEaseOut),
+                        animationSpec = fpaTween<Color>(FpaMotion.SEGMENTED_TEXT_COLOR, FpaEaseStandard),
                         label = "segmentedTextColor"
                     )
                     Box(

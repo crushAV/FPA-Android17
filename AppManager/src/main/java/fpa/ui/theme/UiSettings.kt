@@ -113,6 +113,10 @@ val LocalUiSpacing = staticCompositionLocalOf { UiSpacing(gap = 14.dp, horizonta
 
 val LocalGlassStyle = staticCompositionLocalOf { GlassStyle(blurDp = 8.dp, lensDp = 24.dp, surfaceAlpha = 0.55f, isLight = false) }
 
+/** 玻璃表面底色：与液态玻璃底栏、顶栏、浮层保持同一套深浅色基准。 */
+val GlassStyle.surfaceColor: Color
+    get() = if (isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
+
 /** 持久化外观设置。 */
 class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("fpa_ui", Context.MODE_PRIVATE)

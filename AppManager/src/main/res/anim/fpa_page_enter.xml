@@ -2,7 +2,7 @@
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:interpolator="@android:interpolator/fast_out_slow_in"
     android:shareInterpolator="true">
-    <!-- 新页面从右侧完整推入；不做透明度渐隐，保持与下层页面衔接。 -->
+    <!-- 新页面从右侧完整推入（不透明，无淡入）；duration 与 FpaMotion.PAGE_OPEN 对齐。 -->
     <translate
         android:duration="320"
         android:fromXDelta="100%p"

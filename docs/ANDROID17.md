@@ -1,15 +1,30 @@
-# Android 17（API 37）适配说明（5.9.6）
+# Android 17（API 37）适配说明（5.9.7）
 
 ## 预测性返回
 
 - **系统跨 Activity**：`FpaPage` 默认不注册 `BackHandler`，交由 Android 15+/17 框架按手势进度播放
   `overrideActivityTransition` 注册的 `fpa_page_enter/exit/pop_enter/pop_exit` 转场；5.9.0 起转场移除透明度渐隐，
   改为不透明页面完整推入/让位，二级页首帧后延迟启用玻璃模糊；仅当页面需要退出确认
-  （`PatchConfigScreen`）或临时不可返回（Patch 进行中）时通过 `interceptBack = true` + `PredictiveBackHandler`
-  接管并播放应用内跟手动画，取消时弹簧回弹。
-- **应用内**：主界面非首页 Tab 使用 `PredictiveBackHandler` 跟手侧滑/缩放并回到「应用」页；首页 Tab 不拦截，
-  由系统播放退出应用动画。`FpaSheet`、签名编辑浮层、Miuix `WindowDialog`（Compose Dialog）均验证返回路径：
-  关闭动画期间或不可关闭时吞掉返回，避免穿透宿主 Activity。
+  （`PatchConfigScreen`）或临时不可返回（Patch 进行中）时通过 `interceptBack = true` 走统一
+  `rememberPredictiveBackProgress`（内部仍由 `PredictiveBackHandler` 驱动）接管并播放应用内跟手动画，取消时弹簧回弹。
+- **应用内**：5.9.7 起首页非首屏 Tab、`FpaPage` 返回拦截、`FpaSheet` 与签名编辑浮层共用
+  `rememberPredictiveBackProgress` 与 `fpaPredictiveBackDim/Transform`：跟手阶段只做不透明位移/缩小与压染
+  （进度在绘制阶段读取，避免每个手势事件触发重组），松手提交后播放 `FpaMotion.BACK_COMMIT` 收尾动画，
+  取消时统一使用 `FpaMotion.BackCancelSpring`；首页 Tab 不拦截，由系统播放退出应用动画。关闭/动画期间或不可关闭时
+  吞掉返回，避免穿透宿主 Activity；Miuix `WindowDialog`（Compose Dialog）保持独立返回路径。
+
+## 动效与 UI 架构（5.9.7）
+
+- **状态架构**：首页业务状态由 `MainViewModel` 的不可变 `MainUiState` 快照通过 `StateFlow` 暴露，Compose 侧用
+  `collectAsStateWithLifecycle` 订阅；扫描已 Patch 应用、作用域同步与图标加载放在 `Dispatchers.IO`，对外只发布新快照。
+- **动效 token**：所有 Compose 显式时长动画改用 `FpaMotion` 语义常量 + `fpaTween`（默认 `FpaEaseOut`）；预测性返回
+  提交/复位、Tab 切换、浮层、启动页、加载遮罩、分段选择器与按压反馈按语义拆分，避免不同节奏被强行合并。
+- **转场同步**：`res/anim/fpa_page_*.xml` 无法引用 Kotlin 常量，时长需与 `FpaMotion.PAGE_OPEN`（320ms）/
+  `PAGE_CLOSE`（300ms）手工同步；`pop_enter/pop_exit` 保留线性插值，用于系统预测性返回跟手。
+- **图标缓存**：`fpa.ui.util.cachedAppIcon` 使用 `LruCache`（64 项，128px），键必须为“包名#版本号”，应用升级后自动失效。
+- **触感**：`FpaHaptics` 仅使用 Compose `HapticFeedback`（`TextHandleMove`）并遵守外观触感开关，不新增 `VIBRATE` 权限。
+- **Baseline Profile**：`:baselineprofile` 模块当前提供首页冷启动生成器（Macrobenchmark 1.5.0），可按需扩展
+  Tab 切换、仓库列表与修补配置路径；生成任务需连接设备或配置托管设备。
 
 ## 模块开发者注意：MessageQueue 无锁实现
 

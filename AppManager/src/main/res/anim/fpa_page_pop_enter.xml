@@ -2,7 +2,7 @@
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:interpolator="@android:interpolator/linear"
     android:shareInterpolator="true">
-    <!-- 返回时被露出的上一页从左侧让位位置回到原位，不渐隐。 -->
+    <!-- 返回时被露出的上一页从左侧让位位置回到原位，不渐隐；duration 与 FpaMotion.PAGE_CLOSE 对齐，线性插值用于系统预测性返回跟手。 -->
     <translate
         android:duration="300"
         android:fromXDelta="-30%p"

@@ -64,6 +64,7 @@ import `fun`.fpa.R
 import `fun`.fpa.provider.IAppInfoProvider
 import `fun`.fpa.repo.RepoCache
 import `fun`.fpa.repo.RepoData
+import fpa.ui.util.cachedAppIcon
 
 private val repoTimeFormat: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat =
@@ -505,7 +506,9 @@ private fun RepoScopeFilterSheet(
                     val count = counts[pkgName] ?: 0
                     if (count > 0) {
                         val icon = try {
-                            drawableToImageBitmap(provider.getAppIconByPackageName(pkgName))
+                            cachedAppIcon("$pkgName#${pkg.versionCode}") {
+                                provider.getAppIconByPackageName(pkgName)
+                            }
                         } catch (t: Throwable) {
                             null
                         }
@@ -650,7 +653,9 @@ private fun RepoApplicableAppsSheet(info: RepoData.ModuleInfo) {
                 for (pkg in availScopes) {
                     val app = installed[pkg] ?: continue
                     val icon = try {
-                        drawableToImageBitmap(provider.getAppIconByPackageName(pkg))
+                        cachedAppIcon("$pkg#${app.versionCode}") {
+                            provider.getAppIconByPackageName(pkg)
+                        }
                     } catch (t: Throwable) {
                         null
                     }

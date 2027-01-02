@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import fpa.ui.theme.LocalUiSpacing
+import fpa.ui.util.cachedAppIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import `fun`.fpa.R
@@ -63,7 +64,9 @@ fun AppPickerScreen(onBack: () -> Unit, onPick: (IAppInfoProvider.AppInfo) -> Un
                     list.add(
                         PickAppRow(
                             app = app,
-                            icon = drawableToImageBitmap(provider.getAppIconByPackageName(app.packageName))
+                            icon = cachedAppIcon("${app.packageName}#${app.versionCode}") {
+                                provider.getAppIconByPackageName(app.packageName)
+                            }
                         )
                     )
                 }

@@ -50,6 +50,8 @@
     <style name="Theme.FPA" parent="Base.Theme.FPA" />
 
     <!-- 二级页面转场：右侧轻推 + 淡入，返回时反向退出；尊重系统动画缩放 -->
+    <!-- 二级页面转场：不透明侧推（无淡入），时长与 FpaMotion.PAGE_OPEN / PAGE_CLOSE 手工对齐；
+         预测性返回手势由系统驱动当前页跟手位移。 -->
     <style name="FpaWindowAnimation" parent="@android:style/Animation.Activity">
         <item name="android:activityOpenEnterAnimation">@anim/fpa_page_enter</item>
         <item name="android:activityOpenExitAnimation">@anim/fpa_page_exit</item>

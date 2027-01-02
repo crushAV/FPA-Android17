@@ -2,7 +2,7 @@
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:interpolator="@android:interpolator/fast_out_linear_in"
     android:shareInterpolator="true">
-    <!-- 旧页面仅向左让位一小段，形成与上层新页面的连贯推入。 -->
+    <!-- 旧页面仅向左让位一小段，形成与上层新页面的连贯推入；duration 与 FpaMotion.PAGE_OPEN 对齐。 -->
     <translate
         android:duration="320"
         android:fromXDelta="0"

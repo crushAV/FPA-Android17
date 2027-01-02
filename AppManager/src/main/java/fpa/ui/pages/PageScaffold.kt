@@ -1,18 +1,10 @@
 package fpa.ui.pages
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -54,16 +46,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -82,7 +71,11 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import fpa.ui.anim.FpaEaseOut
+import fpa.ui.anim.FpaMotion
+import fpa.ui.anim.fpaPredictiveBackDim
+import fpa.ui.anim.fpaPredictiveBackTransform
+import fpa.ui.anim.fpaTween
+import fpa.ui.anim.rememberPredictiveBackProgress
 import fpa.ui.theme.FpaTheme
 import fpa.ui.theme.GlassStyle
 import fpa.ui.theme.LocalAccentColor
@@ -92,6 +85,7 @@ import fpa.ui.theme.LocalUiSpacing
 import fpa.ui.theme.ThemePreferences
 import fpa.ui.theme.UiSpacing
 import fpa.ui.theme.isDarkTheme
+import fpa.ui.theme.surfaceColor
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -100,7 +94,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
@@ -183,8 +176,8 @@ fun FpaLoadingOverlay() {
     val colors = MiuixTheme.colorScheme
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(200, easing = FpaEaseOut)),
-        exit = fadeOut(tween(160, easing = FpaEaseOut)),
+        enter = fadeIn(fpaTween(FpaMotion.LOADING_FADE_IN)),
+        exit = fadeOut(fpaTween(FpaMotion.LOADING_FADE_OUT)),
         modifier = Modifier.fillMaxSize()
     ) {
         Box(
@@ -202,15 +195,12 @@ fun FpaLoadingOverlay() {
                 visible = visible,
                 enter = scaleIn(
                     initialScale = 0.94f,
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(tween(180, easing = FpaEaseOut)),
+                    animationSpec = FpaMotion.BackCancelSpring
+                ) + fadeIn(fpaTween(FpaMotion.LOADING_CARD_IN)),
                 exit = scaleOut(
                     targetScale = 0.96f,
-                    animationSpec = tween(140, easing = FpaEaseOut)
-                ) + fadeOut(tween(120, easing = FpaEaseOut))
+                    animationSpec = fpaTween(FpaMotion.LOADING_CARD_OUT)
+                ) + fadeOut(fpaTween(FpaMotion.LOADING_CARD_FADE_OUT))
             ) {
                 Card(modifier = Modifier.padding(horizontal = 44.dp)) {
                     Column(
@@ -266,45 +256,16 @@ fun FpaPage(
         delay(280)
         glassReady = true
     }
-    val pageBack = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
     // 默认不注册返回拦截，让系统在 Android 15+ / 17 上直接驱动跨 Activity 的预测性返回转场；
     // 只有页面自身需要“返回前确认/取消”时才接管并做应用内跟手动画。
-    if (interceptBack) {
-        val settleBack: () -> Unit = {
-            if (backEnabled) {
-                scope.launch {
-                    try {
-                        pageBack.animateTo(1f, tween(120, easing = FastOutSlowInEasing))
-                        onBack()
-                        pageBack.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
-                    } catch (c: CancellationException) {
-                        pageBack.snapTo(0f)
-                    }
-                }
-            }
+    val pageBack = rememberPredictiveBackProgress(
+        enabled = interceptBack && backEnabled,
+        onCommit = { progress ->
+            progress.animateTo(1f, fpaTween(FpaMotion.BACK_COMMIT))
+            onBack()
+            progress.animateTo(0f, fpaTween(FpaMotion.BACK_SETTLE))
         }
-        PredictiveBackHandler(enabled = backEnabled) { backEvents ->
-            try {
-                backEvents.collect { event ->
-                    pageBack.snapTo(event.progress.coerceIn(0f, 1f))
-                }
-                settleBack()
-            } catch (c: CancellationException) {
-                scope.launch {
-                    pageBack.animateTo(
-                        0f,
-                        spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                    )
-                }
-                throw c
-            }
-        }
-    } else if (!backEnabled) {
-        // 非拦截页面把返回临时关掉（例如内部全屏编辑层由外层 PredictiveBackHandler 接管）时由调用方负责；
-        // 这里不再注册 BackHandler，避免抢占外层手势。真正需要“开启返回拦截但暂时不可返回”的页面
-        // 由 interceptBack 分支下面的 BackHandler 吞掉。
-    }
+    )
     if (interceptBack && !backEnabled) {
         // 页面声明了返回拦截（例如退出确认/正在 Patch）但当前不可返回：吞掉系统返回，避免穿透结束宿主 Activity。
         BackHandler(enabled = true) { }
@@ -314,25 +275,17 @@ fun FpaPage(
             .fillMaxSize()
             .preferredFrameRate(FrameRateCategory.High)
             .background(colors.background)
-            .drawBehind {
-                val p = pageBack.value
-                if (p > 0.001f) {
-                    drawRect(animationColor.copy(alpha = 0.16f * p))
-                }
-            }
+            .fpaPredictiveBackDim(
+                progress = { pageBack.value },
+                color = animationColor,
+                maxAlpha = FpaMotion.BACK_DIM_PAGE
+            )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    val p = pageBack.value
-                    // 预测性返回保持页面不透明，仅做跟手位移/缩小与压暗，避免渐隐感。
-                    translationX = p * size.width * 0.24f
-                    val scale = 1f - p * 0.045f
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                }
+                // 预测性返回保持页面不透明，仅做跟手位移/缩小与压暗，避免渐隐感。
+                .fpaPredictiveBackTransform { pageBack.value }
         ) {
             Column(
                 modifier = Modifier
@@ -391,8 +344,7 @@ fun PageTopBar(
                 blur(glass.blurDp.toPx())
             },
             onDrawSurface = {
-                val surface = if (glass.isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
-                drawRect(surface.copy(alpha = glass.surfaceAlpha))
+                drawRect(glass.surfaceColor.copy(alpha = glass.surfaceAlpha))
             }
         )
     } else {
@@ -452,7 +404,7 @@ fun FpaFloatingGlassBar(
     content: @Composable RowScope.() -> Unit
 ) {
     val glass = LocalGlassStyle.current
-    val surface = if (glass.isLight) Color(0xFFFAFAFA) else Color(0xFF141414)
+    val surface = glass.surfaceColor
     val rim = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = if (glass.isLight) 0.78f else 0.30f),
@@ -510,84 +462,62 @@ fun FpaSheet(
     val backdrop = rememberLayerBackdrop()
     var glassReady by remember { mutableStateOf(false) }
     val appear = remember { Animatable(0f) }
-    val backProgress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val offsetPx = with(LocalDensity.current) { 28.dp.toPx() }
     val sheetShape = remember { RoundedCornerShape(28.dp) }
     LaunchedEffect(Unit) {
-        appear.animateTo(1f, tween(300, easing = FpaEaseOut))
+        appear.animateTo(1f, fpaTween(FpaMotion.SHEET_ENTER))
     }
     LaunchedEffect(Unit) {
         // 浮层入场首帧先画纯色顶栏，入场动画接近结束再启用玻璃模糊。
         delay(220)
         glassReady = true
     }
-    fun resetAfterClose() {
+    fun resetAfterClose(progress: Animatable<Float>) {
         // 父级正常关闭时本浮层会在下一帧移出组合，作用域随之取消；
         // 若父级拒绝关闭（例如补丁进行中），延时后恢复显示与交互，避免停在不可见状态。
         scope.launch {
             delay(60)
             closing = false
-            backProgress.snapTo(0f)
+            progress.snapTo(0f)
             if (appear.value < 0.999f) {
-                appear.animateTo(1f, tween(200, easing = FpaEaseOut))
+                appear.animateTo(1f, fpaTween(FpaMotion.SHEET_REOPEN))
             }
         }
     }
+    val backProgress = rememberPredictiveBackProgress(
+        enabled = dismissable && !closing,
+        onSettle = { closing = true },
+        onCommit = { progress ->
+            progress.animateTo(1f, fpaTween(FpaMotion.SHEET_BACK_COMMIT))
+            onClose()
+            resetAfterClose(progress)
+        }
+    )
     val dismiss: () -> Unit = {
         if (dismissable && !closing) {
             closing = true
             scope.launch {
-                appear.animateTo(0f, tween(180, easing = FpaEaseOut))
+                appear.animateTo(0f, fpaTween(FpaMotion.SHEET_EXIT))
                 onClose()
                 // 如果父级暂时不允许关闭（例如 Patch 进度还在跑），恢复显示而不是卡死
-                resetAfterClose()
-            }
-        }
-    }
-    val settleCommittedBack: () -> Unit = {
-        if (dismissable && !closing) {
-            closing = true
-            scope.launch {
-                backProgress.animateTo(1f, tween(160, easing = FpaEaseOut))
-                onClose()
-                resetAfterClose()
+                resetAfterClose(backProgress)
             }
         }
     }
     // 不可关闭或正在播放关闭动画时必须吞掉系统返回，避免手势穿透后直接结束宿主 Activity。
     BackHandler(enabled = !dismissable || closing) { }
-    PredictiveBackHandler(enabled = dismissable && !closing) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                val progress = event.progress.coerceIn(0f, 1f)
-                backProgress.snapTo(progress)
-            }
-            // 手势正常结束：提交返回
-            settleCommittedBack()
-        } catch (c: CancellationException) {
-            // 手势取消：弹簧回弹到原位置
-            scope.launch {
-                backProgress.animateTo(
-                    0f,
-                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                )
-            }
-            throw c
-        }
-    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .preferredFrameRate(FrameRateCategory.High)
             // 返回手势进行时，底层页面被动画色轻微染色；在绘制阶段读取进度，避免每个手势事件触发重组
-            .drawBehind {
-                val p = backProgress.value
-                if (p > 0.001f) {
-                    drawRect(animationColor.copy(alpha = 0.18f * p))
-                }
-            }
+            .fpaPredictiveBackDim(
+                progress = { backProgress.value },
+                color = animationColor,
+                maxAlpha = FpaMotion.BACK_DIM_SHEET
+            )
     ) {
         Box(
             modifier = Modifier
@@ -597,9 +527,9 @@ fun FpaSheet(
                     val a = appear.value
                     // 返回手势不叠透明度渐隐；只有打开浮层时用 appear 做入场。
                     alpha = a
-                    translationX = p * size.width * 0.24f
+                    translationX = p * size.width * FpaMotion.BACK_TRANSLATION_FRACTION
                     translationY = (1f - a) * offsetPx
-                    val scale = 1f - p * 0.045f
+                    val scale = 1f - p * FpaMotion.BACK_SCALE_REDUCTION
                     scaleX = scale
                     scaleY = scale
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
@@ -720,19 +650,5 @@ fun FpaActionListDialog(
                 )
             }
         }
-    }
-}
-
-/** 把 Drawable 转成 Compose 用的 ImageBitmap（列表图标用）。 */
-fun drawableToImageBitmap(drawable: Drawable?, size: Int = 128): ImageBitmap? {
-    if (drawable == null) return null
-    return try {
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(canvas)
-        bitmap.asImageBitmap()
-    } catch (t: Throwable) {
-        null
     }
 }

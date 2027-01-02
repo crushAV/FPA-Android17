@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,14 +66,13 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
     var opsTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
     var uninstallTarget by remember { mutableStateOf<PatchedAppItem?>(null) }
 
-    val visibleApps by remember {
-        derivedStateOf {
-            val q = state.query.trim()
-            if (q.isEmpty()) state.apps.toList()
-            else state.apps.filter {
-                it.appName.contains(q, ignoreCase = true) ||
-                    it.packageName.contains(q, ignoreCase = true)
-            }
+    // MainUiState 现在是不可变快照：显式以 query/apps 为 key 重新过滤，避免 remember 捕获旧状态对象。
+    val visibleApps = remember(state.query, state.apps) {
+        val q = state.query.trim()
+        if (q.isEmpty()) state.apps
+        else state.apps.filter {
+            it.appName.contains(q, ignoreCase = true) ||
+                it.packageName.contains(q, ignoreCase = true)
         }
     }
 
@@ -129,7 +127,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
 
         TextField(
             value = state.query,
-            onValueChange = { state.query = it },
+            onValueChange = actions.updateQuery,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -146,7 +144,7 @@ fun AppsScreen(state: MainUiState, actions: MainActions) {
             trailingIcon = if (state.query.isNotEmpty()) {
                 {
                     IconButton(
-                        onClick = { state.query = "" },
+                        onClick = { actions.updateQuery("") },
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
                         Text(

@@ -1,5 +1,30 @@
 # Changelog
 
+## [5.9.7] - 2027-01-02
+
+UI 架构与动效统一版本：引入 ViewModel + StateFlow 不可变状态快照、统一动效 token 与预测性返回实现，补齐有界图标缓存和 Baseline Profile 基础设施（按要求本轮仅本地提交，未推送 / 未构造 / 未发布）。
+
+### UI 架构与动效
+
+- 新增 `MainViewModel` / 不可变 `MainUiState`：首页应用列表、加载/刷新、搜索词、系统权限与主题设置统一收口到 `StateFlow`，`MainActivity` 通过 `collectAsStateWithLifecycle` 订阅；应用扫描、作用域同步与图标加载迁移到 `viewModelScope + Dispatchers.IO`，`AtomicBoolean` 防止重复刷新
+- 新增 `FpaMotion` 语义 token：按预测性返回、四栏切换、浮层、启动页、加载遮罩、分段选择器与按压反馈拆分时长/曲线/变换系数，`fpaTween` 统一使用 `FpaEaseOut`；删除页面中散落的裸 `tween(数字)`，不把不同节奏强行合并为通用时长
+- 新增 `rememberPredictiveBackProgress` 与 `fpaPredictiveBackDim/Transform`：首页非首屏 Tab、`FpaPage` 返回拦截、`FpaSheet` 与签名编辑浮层统一采用“跟手不透明位移/缩放 + 压染；松手提交动画；取消弹簧回弹”，关闭/动画期间吞掉重复返回，避免穿透宿主 Activity
+- `GlassStyle.surfaceColor` 统一顶栏/玻璃胶囊底色；`FpaHaptics` 复用 Compose 自带触感并遵守外观设置触感开关，不新增 `VIBRATE` 权限或组合波形
+
+### 图标缓存与转场
+
+- 新增有界 `AppIconCache`（`LruCache` 64 项，128px）：键包含“包名#版本号”，避免应用升级换图标后命中旧 Bitmap；首页、应用选择、模块作用域、仓库列表、修补配置与多用户管理统一改用 `cachedAppIcon`
+- 启动页读取最新 `loading` 状态避免不可变快照捕获旧值导致固定等待；`FpaSplashHost` 注释与实际约 610ms + 240ms 淡出对齐
+- 首页搜索过滤改为以 `query/apps` 为 key 的 `remember`，避免不可变状态快照下 `derivedStateOf` 捕获旧对象；清除/输入统一走 `actions.updateQuery`
+- 二级页面 XML 转场时长与 `FpaMotion.PAGE_OPEN / PAGE_CLOSE` 注释对齐，保留线性跟手插值；修正主题注释中“淡入”的不实描述
+
+### 基础设施
+
+- 升级 lifecycle 依赖至 `2.11.1`（`lifecycle-runtime-compose`、`lifecycle-viewmodel-compose`、`lifecycle-viewmodel-ktx`）
+- 新增 `:baselineprofile` 模块与 `androidx.baselineprofile` 1.5.0 / `benchmark-macro-junit4` 1.5.0 依赖，提供首页冷启动 `BaselineProfileGenerator`（后续可扩展 Tab / 仓库 / 修补配置路径）
+- 同步更新版本号（versionCode 69 / versionName 5.9.7）、README 与 Android 17 适配说明
+
+
 ## [5.9.6] - 2027-01-02
 
 兼容性修复与体验增强版本：修复爱加密企业加固启动闪退与普通模式模块作用域失效，补齐 XPatch / NPatch 过签档位，完善模块仓库筛选搜索与首页补丁历史。
