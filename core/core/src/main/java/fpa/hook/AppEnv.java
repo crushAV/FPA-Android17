@@ -52,6 +52,11 @@ public class AppEnv {
     public static boolean dynamicMode;
     /** 独立模式：补丁包不依赖 FPA 管理器，模块只从包内读取。 */
     public static boolean standalone;
+    /**
+     * 加固壳前阶段：此时尚未创建 Context，无法查询管理器签名。
+     * native JNI_OnLoad 对此阶段跳过管理器签名检查，避免误装 kill seccomp 导致进程闪退。
+     */
+    public static volatile boolean preShellActive;
     public static boolean fp;
     /**
      * 过签增强层：把应用自算的签名指纹也统一成官方值。

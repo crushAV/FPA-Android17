@@ -106,6 +106,18 @@ bool check_fpa_signature(JNIEnv *env) {
         env->ExceptionClear();
         return false;
     }
+    // 加固壳前阶段还没有 Context，无法读取管理器签名；此时若按失败处理会在 JNI_OnLoad
+    // 安装 SECCOMP_RET_KILL 过滤器，表现为 core.so 加载后进程立即闪退。
+    jfieldID preShellField = env->GetStaticFieldID(appEnvClass, "preShellActive", "Z");
+    if (preShellField != nullptr && env->GetStaticBooleanField(appEnvClass, preShellField)) {
+        __android_log_print(ANDROID_LOG_INFO, "FPA",
+                            "pre-shell phase: skip manager signature check");
+        return true;
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
 
     jfieldID contextField = env->GetStaticFieldID(
             appEnvClass, "appContext", "Landroid/content/Context;");

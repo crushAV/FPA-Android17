@@ -1,5 +1,15 @@
 # Changelog
 
+## [6.0.1] - 2027-01-02
+
+修复 6.0.0 在爱加密企业加固应用壳前过签阶段 `core.so` 加载后立即闪退的问题。
+
+### 修复
+
+- 根因：加固壳前阶段（`AppStubLoader.preloadForShell`）不创建 `Context`，`core.so` 的 `JNI_OnLoad` 校验管理器签名时因 `AppEnv.appContext == null` 判定失败，随后安装 `SECCOMP_RET_KILL` 过滤器，导致进程在 `core.so` 加载后立刻被系统杀掉并反复重启
+- 为 `AppEnv` 增加 `preShellActive` 阶段标记，在 `CoreEntry.preShellInit()` 进入壳前初始化前置位、`loadAppInPack()` 进入完整初始化前复位；native 的 `check_fpa_signature()` 在该阶段跳过需要 `Context` 的管理器签名查询
+- 版本号更新为 6.0.1（versionCode 71）
+
 ## [6.0.0] - 2027-01-02
 
 安全与稳定性加固版本：在 5.9.7 UI 架构/动效改造与爱加密两阶段壳前过签修复基础上，按代码分析报告取舍落地签名、桥接、仓库下载、备份与启动线程等安全加固，并完成全仓审计与发布前优化。

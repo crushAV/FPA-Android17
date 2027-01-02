@@ -30,6 +30,7 @@ public class CoreEntry {
             Log.d("FPA", "do not init isolated process");
             return;
         }
+        AppEnv.preShellActive = true;
         FPAInit.startPreShellInit();
     }
 
@@ -45,6 +46,7 @@ public class CoreEntry {
             Log.d("FPA", "do not init isolated process");
             return;
         }
+        AppEnv.preShellActive = false;
         FPAInit.startInit();
     }
 }
