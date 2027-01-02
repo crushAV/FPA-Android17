@@ -39,7 +39,9 @@ static std::string mix_baseline_seccomp_filters_line = "Seccomp_filters:\t0";
 static std::string mix_baseline_sigcgt_line;
 static std::string mix_baseline_sigign_line;
 static std::string mix_baseline_sigblk_line;
+static std::string mix_baseline_nonewprivs_line = "NoNewPrivs:\t0";
 static int mix_baseline_seccomp_value = 0;
+static bool mix_seccomp_tsync = false;
 static pthread_mutex_t mix_proc_read_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::map<std::string, size_t> mix_proc_read_offsets;
 static std::map<std::string, std::string> mix_proc_read_fd_paths;
@@ -60,6 +62,15 @@ static std::map<std::string, bool> mix_apk_fds;
 #endif
 #ifndef __NR_rt_sigaction
 #define __NR_rt_sigaction 134
+#endif
+#ifndef __NR_rt_sigqueueinfo
+#define __NR_rt_sigqueueinfo 138
+#endif
+#ifndef __NR_rt_tgsigqueueinfo
+#define __NR_rt_tgsigqueueinfo 240
+#endif
+#ifndef __NR_pidfd_send_signal
+#define __NR_pidfd_send_signal 424
 #endif
 
 #define SECMAGIC 0xABCDEF00
@@ -216,8 +227,8 @@ static void mix_raw_append_log(const char *line, size_t len) {
 
 // 壳检查追踪：记录 delegate 启动到 kill/SIGTRAP 窗口内的文件/状态访问路径。
 // 只在 seccomp 监听线程写环形缓冲，SIGTRAP handler / SignalDiag 落盘后清空，便于定位壳判定来源。
-#define MIX_TRACE_CAP 96
-#define MIX_TRACE_TEXT 224
+#define MIX_TRACE_CAP 160
+#define MIX_TRACE_TEXT 256
 struct MixTraceEntry {
     char text[MIX_TRACE_TEXT];
 };
@@ -225,20 +236,57 @@ static MixTraceEntry mix_trace_ring[MIX_TRACE_CAP];
 static unsigned int mix_trace_total = 0;
 
 __attribute__((visibility("hidden")))
-static void mix_trace_record(uint32_t nr, long fd_hint, const char *path, const char *resolved) {
+static void mix_trace_record(uint32_t nr, pid_t tid, long fd_hint, const char *path,
+                             const char *resolved) {
     unsigned int seq = __atomic_load_n(&mix_trace_total, __ATOMIC_RELAXED);
     MixTraceEntry &entry = mix_trace_ring[seq % MIX_TRACE_CAP];
     char tmp[MIX_TRACE_TEXT] = {};
     if (resolved != nullptr && resolved[0] != '\0'
         && (path == nullptr || strcmp(resolved, path) != 0)) {
-        snprintf(tmp, sizeof(tmp), "nr=%u fd=%ld path=%s resolved=%s",
-                 nr, fd_hint, path != nullptr ? path : "", resolved);
+        snprintf(tmp, sizeof(tmp), "tid=%d nr=%u fd=%ld path=%s resolved=%s",
+                 static_cast<int>(tid), nr, fd_hint, path != nullptr ? path : "", resolved);
     } else {
-        snprintf(tmp, sizeof(tmp), "nr=%u fd=%ld path=%s",
-                 nr, fd_hint, path != nullptr ? path : "");
+        snprintf(tmp, sizeof(tmp), "tid=%d nr=%u fd=%ld path=%s",
+                 static_cast<int>(tid), nr, fd_hint, path != nullptr ? path : "");
     }
     memcpy(entry.text, tmp, sizeof(entry.text));
     __atomic_store_n(&mix_trace_total, seq + 1u, __ATOMIC_RELEASE);
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_read_pidfd_target(int pidfd, long *out_pid) {
+    if (pidfd < 0 || out_pid == nullptr) {
+        return false;
+    }
+    char path[64] = {};
+    snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", pidfd);
+    int fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, path,
+                                      O_RDONLY | O_CLOEXEC, 0, static_cast<long>(SECMAGIC)));
+    if (fd < 0) {
+        return false;
+    }
+    char buffer[512] = {};
+    long n = syscall(__NR_read, fd, buffer, sizeof(buffer) - 1, static_cast<long>(SECMAGIC));
+    syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+    if (n <= 0) {
+        return false;
+    }
+    buffer[n] = '\0';
+    const char *pid_line = strstr(buffer, "Pid:");
+    if (pid_line == nullptr) {
+        return false;
+    }
+    pid_line += 4;
+    while (*pid_line == ' ' || *pid_line == '\t') {
+        pid_line++;
+    }
+    char *end = nullptr;
+    long pid = strtol(pid_line, &end, 10);
+    if (end == pid_line || pid <= 0) {
+        return false;
+    }
+    *out_pid = pid;
+    return true;
 }
 
 __attribute__((visibility("hidden")))
@@ -350,6 +398,48 @@ static void mix_sigtrap_handler(int, siginfo_t *info, void *ucontext) {
     mix_raw_append_log(line, pos);
 }
 
+// SIGABRT 诊断：6.2.0 在跳过 BRK 约 1.6 秒后收到 status=6 且无 kill 拦截记录，
+// 先记录 siginfo（si_code/sender）并吞掉前几次，判断是壳自触发、定时器还是外部进程。
+__attribute__((visibility("hidden")))
+static void mix_sigabrt_handler(int sig, siginfo_t *info, void *ucontext) {
+    static volatile sig_atomic_t abort_logs = 0;
+    int count = static_cast<int>(abort_logs) + 1;
+    abort_logs = abort_logs + 1;
+    if (count <= 6) {
+        mix_trace_flush(true, "abort");
+        unsigned long pc = 0;
+        unsigned long lr = 0;
+#if defined(__aarch64__)
+        if (ucontext != nullptr) {
+            ucontext_t *uc = static_cast<ucontext_t *>(ucontext);
+            pc = static_cast<unsigned long>(uc->uc_mcontext.pc);
+            lr = static_cast<unsigned long>(uc->uc_mcontext.regs[30]);
+        }
+#endif
+        char line[384] = {};
+        int len = snprintf(line, sizeof(line),
+                           "[signal-native] AbortDiag -> sig=%d code=%d pid=%d tid=%d sender=%d uid=%u pc=0x%lx lr=0x%lx addr=0x%lx count=%d\n",
+                           sig,
+                           info != nullptr ? info->si_code : 0,
+                           static_cast<int>(getpid()),
+                           static_cast<int>(syscall(SYS_gettid)),
+                           info != nullptr ? static_cast<int>(info->si_pid) : 0,
+                           info != nullptr ? static_cast<unsigned int>(info->si_uid) : 0u,
+                           pc, lr,
+                           reinterpret_cast<unsigned long>(info != nullptr ? info->si_addr : nullptr),
+                           count);
+        if (len > 0) {
+            size_t out_len = len < static_cast<int>(sizeof(line))
+                             ? static_cast<size_t>(len) : sizeof(line) - 1;
+            mix_raw_append_log(line, out_len);
+        }
+    }
+    if (count >= 6) {
+        // 避免真实 abort 无限重入：直接退出，留下最后一条 AbortDiag。
+        syscall(__NR_exit_group, 134, static_cast<long>(SECMAGIC));
+    }
+}
+
 __attribute__((visibility("hidden")))
 static void mix_install_sigtrap_handler() {
     struct sigaction sa = {};
@@ -357,7 +447,14 @@ static void mix_install_sigtrap_handler() {
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTRAP, &sa, nullptr);
+
+    struct sigaction abort_sa = {};
+    abort_sa.sa_sigaction = mix_sigabrt_handler;
+    abort_sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&abort_sa.sa_mask);
+    sigaction(SIGABRT, &abort_sa, nullptr);
 }
+
 
 __attribute__((visibility("hidden")))
 static void mix_read_task_comm(pid_t tid, char *out, size_t out_size) {
@@ -504,11 +601,30 @@ static bool mix_handle_signal_notify(struct seccomp_notif *req) {
     } else if (nr == __NR_tkill) {
         target = static_cast<long>(static_cast<int>(req->data.args[0]));
         sig = static_cast<int>(req->data.args[1]);
+    } else if (nr == __NR_rt_sigqueueinfo) {
+        target = static_cast<long>(static_cast<int>(req->data.args[0]));
+        sig = static_cast<int>(req->data.args[1]);
+    } else if (nr == __NR_rt_tgsigqueueinfo) {
+        long tgid = static_cast<long>(static_cast<int>(req->data.args[0]));
+        target = static_cast<long>(static_cast<int>(req->data.args[1]));
+        sig = static_cast<int>(req->data.args[2]);
+        if (tgid != static_cast<long>(self_pid)) {
+            return false;
+        }
+    } else if (nr == __NR_pidfd_send_signal) {
+        long pidfd_target = 0;
+        if (!mix_read_pidfd_target(static_cast<int>(req->data.args[0]), &pidfd_target)
+            || pidfd_target != static_cast<long>(self_pid)) {
+            return false;
+        }
+        target = pidfd_target;
+        sig = static_cast<int>(req->data.args[1]);
     } else {
         return false;
     }
     bool self_target = false;
-    if (nr == __NR_tgkill || nr == __NR_tkill) {
+    if (nr == __NR_tgkill || nr == __NR_tkill || nr == __NR_rt_tgsigqueueinfo
+        || nr == __NR_pidfd_send_signal) {
         self_target = true;
     } else {
         self_target = mix_is_self_signal_target(target, self_pid, self_tid);
@@ -606,6 +722,7 @@ static void mix_capture_status_baseline() {
     mix_read_status_line(content, "SigCgt:", &mix_baseline_sigcgt_line);
     mix_read_status_line(content, "SigIgn:", &mix_baseline_sigign_line);
     mix_read_status_line(content, "SigBlk:", &mix_baseline_sigblk_line);
+    mix_read_status_line(content, "NoNewPrivs:", &mix_baseline_nonewprivs_line);
 }
 
 __attribute__((visibility("hidden")))
@@ -658,6 +775,11 @@ void mix_io_redirect_register(){
     add_nr(static_cast<uint32_t>(__NR_kill), MIX_FILTER_ARGS3);
     add_nr(static_cast<uint32_t>(__NR_tgkill), MIX_FILTER_ARGS3);
     add_nr(static_cast<uint32_t>(__NR_tkill), MIX_FILTER_ARGS3);
+    // 其他向自身投递致命信号的 syscall：壳可能绕过 kill/tgkill 走 sigqueue/pidfd。
+    // rt_tgsigqueueinfo/pidfd_send_signal 第 4 个参数是指针/标志，内部调用把 SECMAGIC 放在第 5 个参数位。
+    add_nr(static_cast<uint32_t>(__NR_rt_sigqueueinfo), MIX_FILTER_ARGS3);
+    add_nr(static_cast<uint32_t>(__NR_rt_tgsigqueueinfo), MIX_FILTER_ARGS4);
+    add_nr(static_cast<uint32_t>(__NR_pidfd_send_signal), MIX_FILTER_ARGS4);
     // SIGTRAP handler 安装后，拦截壳对 SIGTRAP disposition 的改写/查询，伪造为默认处理。
     add_nr(static_cast<uint32_t>(__NR_rt_sigaction), MIX_FILTER_ARGS4);
     filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
@@ -705,10 +827,14 @@ void mix_io_redirect_register(){
 
     mix_seccomp_fd = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
                              SECCOMP_FILTER_FLAG_NEW_LISTENER | SECCOMP_FILTER_FLAG_TSYNC, &prog);
+    mix_seccomp_tsync = mix_seccomp_fd > 0;
     if (mix_seccomp_fd <= 0) {
         mix_seccomp_fd = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
                                  SECCOMP_FILTER_FLAG_NEW_LISTENER, &prog);
     }
+    char seccomp_diag[96] = {};
+    snprintf(seccomp_diag, sizeof(seccomp_diag), "tsync=%d fd=%d", mix_seccomp_tsync ? 1 : 0, mix_seccomp_fd);
+    mix_native_log_line("SeccompDiag", seccomp_diag);
 }
 
 __attribute__((visibility("hidden")))
@@ -1235,7 +1361,8 @@ static bool mix_build_sanitized_status(const std::string &status_path, std::stri
     }
     mix_close_fd(status_fd);
 
-    mix_replace_status_line(content, "NoNewPrivs:", "NoNewPrivs:\t0");
+    mix_replace_status_line(content, "NoNewPrivs:", mix_baseline_nonewprivs_line.c_str());
+    mix_replace_status_line(content, "TracerPid:", "TracerPid:\t0");
     mix_replace_status_line(content, "Seccomp:", mix_baseline_seccomp_line.c_str());
     mix_replace_status_line(content, "Seccomp_filters:", mix_baseline_seccomp_filters_line.c_str());
     if (!mix_baseline_sigcgt_line.empty()) {
@@ -2647,8 +2774,8 @@ static void mix_seccomp_notify_handler(){
                     resolved = trace_resolved;
                 }
             }
-            mix_trace_record(req->data.nr, static_cast<long>(req->data.args[0]),
-                             trace_path, resolved);
+            mix_trace_record(req->data.nr, static_cast<pid_t>(req->pid),
+                             static_cast<long>(req->data.args[0]), trace_path, resolved);
         }
     }
 
@@ -2824,7 +2951,9 @@ static void mix_seccomp_notify_handler(){
     } else if (req->data.nr == __NR_close) {
         mix_clear_proc_read_offset(req);
     } else if (req->data.nr == __NR_kill || req->data.nr == __NR_tgkill
-               || req->data.nr == __NR_tkill) {
+               || req->data.nr == __NR_tkill || req->data.nr == __NR_rt_sigqueueinfo
+               || req->data.nr == __NR_rt_tgsigqueueinfo
+               || req->data.nr == __NR_pidfd_send_signal) {
         if (mix_handle_signal_notify(req)) {
             free(resp);
             free(req);
@@ -2832,13 +2961,14 @@ static void mix_seccomp_notify_handler(){
         }
     } else if (req->data.nr == __NR_rt_sigaction) {
         int sig = static_cast<int>(req->data.args[0]);
-        if (sig == SIGTRAP) {
+        if (sig == SIGTRAP || sig == SIGABRT) {
             static int trap_sa_logs = 0;
             if (trap_sa_logs < 8) {
                 trap_sa_logs++;
                 char detail[160] = {};
                 snprintf(detail, sizeof(detail),
-                         "nr=rt_sigaction sig=5 act=0x%lx oldact=0x%lx",
+                         "nr=rt_sigaction sig=%d act=0x%lx oldact=0x%lx",
+                         sig,
                          static_cast<unsigned long>(req->data.args[1]),
                          static_cast<unsigned long>(req->data.args[2]));
                 mix_native_log_line("SignalDiag", detail);

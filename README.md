@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.2.0**（versionCode 77）：在 6.1.9 推进 arm64 `BRK/SIGTRAP` 陷阱 PC 的基础上，加入壳检查追踪（`TraceDiag` 记录 `delegate` 到 `kill/SIGTRAP` 窗口内的文件与状态访问路径并随信号诊断落盘），并补强签名查询入口：覆盖 Android 17 `PackageManager.getVerifiedSigningInfo` 及所有返回 `SigningInfo` / `Signature[]` 的签名查询方法，统一恢复 `PackageInfo.applicationInfo.appComponentFactory`，同时修正归档解析结果暴露原包路径的问题。
+当前版本 **6.2.1**（versionCode 78）：6.2.0 现场日志确认跳过 `BRK` 后约 1.6 秒出现无 syscall 记录的 `SIGABRT (status=6)`。本版新增 `AbortDiag` 记录 `SIGABRT` 的 `si_code/sender/PC/LR` 并吞掉前 5 次，同时拦截 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 等替代自杀 syscall，隐藏 `SIGABRT` handler，按基线恢复 `NoNewPrivs/TracerPid`，`TraceDiag` 增加线程 tid 并扩到 160 条。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

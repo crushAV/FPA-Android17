@@ -1,5 +1,20 @@
 # Changelog
 
+## [6.2.1] - 2027-01-03
+
+根据 6.2.0 现场日志：`BRK` 已成功跳过（`next=pc+4`），进程约 1.6 秒后收到 `SIGABRT (status=6)` 且无 `SignalDiag`，说明存在未覆盖的信号投递路径或外部/定时器触发。
+
+### 诊断与修复
+
+- **新增 `AbortDiag`**：为 `SIGABRT` 安装常驻处理器，记录 `si_code`、`si_pid`、`si_uid`、`PC`、`LR`、`si_addr` 并吞掉前 5 次（第 6 次退出避免真实 abort 死循环），同时拦截 `rt_sigaction(SIGABRT)` 查询/改写并隐藏 `SigCgt`
+- **补全信号投递 syscall**：seccomp 过滤器新增 `rt_sigqueueinfo`、`rt_tgsigqueueinfo`、`pidfd_send_signal`，对自身致命信号同样伪成功并记录 `SignalDiag`
+- **状态基线补全**：`NoNewPrivs` 按启动基线恢复（原先硬编码 0），`TracerPid` 强制归零
+- **壳检查追踪增强**：`TraceDiag` 每条增加 `tid`、环形缓冲扩容到 160 条；新增 `SeccompDiag` 记录 `TSYNC` 是否成功，便于判断是否存在未受过滤的线程
+
+### 版本
+
+- 版本号更新为 6.2.1（versionCode 78）
+
 ## [6.2.0] - 2027-01-02
 
 针对爱加密企业版在 `delegate.instantiateClassLoader` 阶段反复闪退，增加壳检查追踪并补强过签入口，同时包含未发布的 6.1.9 修复。
