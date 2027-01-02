@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.1.8**（versionCode 75）：在 6.1.7 通过 seccomp 拦截爱加密 `kill(SIGKILL)` 自杀的基础上，进一步用常驻 `SIGTRAP` 处理器吞掉壳随后的 `BRK` 陷阱，并隐藏/伪造 `/proc/self/status` 信号状态与 `rt_sigaction(SIGTRAP)` 查询，继续尝试绕过企业壳的双重强杀。
+当前版本 **6.1.9**（versionCode 76）：在 6.1.7/6.1.8 拦截爱加密 `kill(SIGKILL)` 与 `SIGTRAP` 的基础上，修复 arm64 `BRK` 陷阱返回后 PC 未推进导致的无限重入，推进 `ucontext.pc` 4 字节越过 `BRK` 指令继续壳启动流程。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

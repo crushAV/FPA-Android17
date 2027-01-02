@@ -224,10 +224,17 @@ static void mix_sigtrap_handler(int, siginfo_t *info, void *ucontext) {
     }
     trap_logs = trap_logs + 1;
     unsigned long pc = 0;
+    unsigned long next_pc = 0;
+    long si_code = info != nullptr ? info->si_code : 0;
 #if defined(__aarch64__)
     if (ucontext != nullptr) {
         ucontext_t *uc = static_cast<ucontext_t *>(ucontext);
         pc = static_cast<unsigned long>(uc->uc_mcontext.pc);
+        // arm64 的 BRK 异常把 PC 保存在触发指令本身；不跳过会返回后反复重入同一陷阱。
+        if (si_code == 1 && pc != 0) {
+            next_pc = pc + 4;
+            uc->uc_mcontext.pc = next_pc;
+        }
     }
 #endif
     char line[320] = {};
@@ -270,8 +277,10 @@ static void mix_sigtrap_handler(int, siginfo_t *info, void *ucontext) {
     };
     put_str("[signal-native] TrapDiag -> sig=SIGTRAP pc=");
     put_hex(pc);
+    put_str(" next=");
+    put_hex(next_pc);
     put_str(" code=");
-    put_dec(info != nullptr ? info->si_code : 0);
+    put_dec(si_code);
     put_str(" addr=");
     put_hex(reinterpret_cast<unsigned long>(info != nullptr ? info->si_addr : nullptr));
     put_str(" pid=");

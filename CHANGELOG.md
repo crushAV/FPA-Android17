@@ -1,5 +1,18 @@
 # Changelog
 
+## [6.1.9] - 2027-01-02
+
+修复 6.1.8 的 `SIGTRAP` 处理器未跳过 `BRK` 指令导致同一 PC 反复重入陷阱的问题。
+
+### 修复
+
+- **推进 BRK 陷阱 PC**：arm64 的 `BRK` 异常保存的 PC 指向触发指令本身，6.1.8 直接返回导致同一 `BRK` 无限重入；6.1.9 在 `SIGTRAP`（`si_code=TRAP_BRKPT`）处理器中将 `ucontext.arm64.pc` 前移 4 字节越过 `BRK`，并在 `TrapDiag` 中记录 `pc/next`
+- 延续 6.1.8 的 `SIGTRAP` 捕获、`SigCgt/SigIgn/SigBlk` 状态隐藏与 `rt_sigaction(SIGTRAP)` 拦截逻辑
+
+### 版本
+
+- 版本号更新为 6.1.9（versionCode 76）
+
 ## [6.1.8] - 2027-01-02
 
 根据 6.1.7 现场 `SignalDiag` 结果继续封堵爱加密的双重自杀路径：`kill(SIGKILL)` 被拦截后壳改用 `BRK` 指令触发 `SIGTRAP` 终止进程。
