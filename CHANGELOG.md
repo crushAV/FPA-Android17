@@ -9,6 +9,7 @@
 - **拦截 libc `abort`**：在 pre-shell 安装阶段通过 Dobby 接管 `abort` 入口，记录调用方地址 `AbortHookDiag` 后直接返回，阻止进入 `raise→_exit(127)` 终止链
 - 保留 `AbortDiag`（SIGABRT 处理器）与 `rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal` 拦截作为兜底
 - 新增 `AbortHookDiag install` 日志便于确认 hook 是否安装成功
+- **监听线程改名**：6.2.1 日志显示壳枚举了 seccomp 监听线程的 `/proc/self/task/<tid>/comm`，将监听线程名从 `binder:io_mon` 改为标准 Binder 线程池格式 `binder:<pid>_1`
 
 ### 版本
 

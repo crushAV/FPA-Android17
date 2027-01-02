@@ -3158,7 +3158,11 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
         return false;
     }
     pthread_detach(thread);
-    pthread_setname_np(thread, "binder:io_mon");
+    // 壳会枚举 /proc/self/task/*/comm（6.2.1 日志 seq=0 读取了监听线程的 comm），
+    // 使用与 Android Binder 线程池一致的命名，避免 binder:io_mon 成为 hook 特征。
+    char mix_thread_name[32] = {};
+    snprintf(mix_thread_name, sizeof(mix_thread_name), "binder:%d_1", static_cast<int>(getpid()));
+    pthread_setname_np(thread, mix_thread_name);
     return true;
 }
 
