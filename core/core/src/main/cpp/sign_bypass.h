@@ -13,6 +13,7 @@ jboolean do_io_redirect_xp_mix(JNIEnv *env, jclass clazz, jstring source_, jstri
 jboolean do_io_redirect_np(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean do_io_redirect_seccomp_np(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean fpa_enable_io_redirect_plt(JNIEnv *env, jclass clazz, jstring self, jstring source);
+void mix_set_shell_guard(JNIEnv *env, jclass clazz, jboolean enable);
 void mix_binder_pm_redirect_register(JNIEnv *env);
 jboolean do_io_redirect_binder_engine(JNIEnv *env, jclass clazz, jstring source_, jstring target_);
 jboolean fpa_got_binder_enable(JNIEnv *env, jclass clazz, jstring target,

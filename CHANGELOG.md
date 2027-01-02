@@ -1,5 +1,25 @@
 # Changelog
 
+## [6.2.4] - 2027-01-03
+
+6.2.3 仍是 `SIGNALED status=7`：日志显示壳启动后立刻读取 `/proc/self/task/<监听线程tid>/comm`，而 `getdents64` 的目录识别没有命中，`HideDiag` 全程为空；随后壳按序触发 `kill(SIGKILL)`、`abort()`、多次 `CrashDiag`，并在 12 秒启动窗口结束后用 `rt_tgsigqueueinfo(SIGBUS)` 自杀。同时 6.2.3 对普通应用也全局拦截了致命自信号与 `exit_group`，导致非加固应用无法正常退出。
+
+### 反检测与自杀链兜底
+
+- **按名称无条件隐藏**：`getdents64` 代执行改为不依赖目录识别，扫描到 `/proc` 相关目录时直接剔除监听线程 tid、seccomp 通知 fd 与常驻 APK fd，并新增 `GetdentsDiag` / `HideDiag` 确认过滤生效
+- **直接路径拦截**：`openat/openat2/newfstatat/faccessat/statx/readlinkat` 识别 `/proc/self|pid|thread-self/task/<监听tid>` 返回 `ENOENT`，识别 `/proc/.../fd/<私有fd>` 与 `fdinfo` 隐藏或伪装为 `/dev/null`，防止壳猜中 tid/fd 后绕过目录枚举直接读取
+- **启动窗口延长至 120 秒**，故障接管上限提升到 96 次；绕过自家 seccomp 用原始 `rt_sigaction` 恢复旧 handler，消除反复 re-fault 的自锁循环
+- **CrashBt 指针范围修正**：按 39 位用户地址空间识别代码指针，栈回溯不再为空
+
+### 回归修复
+
+- **按加固厂商门控**：仅对检测到 `ijiami/360/bangcle/tencent` 加固壳的应用启用信号接管、`abort` hook、`exit_group` 拦截与 `rt_sigaction` 保护；普通应用恢复系统默认信号与退出行为，修复 6.2.3 普通应用无法退出的问题
+- 新增 `ShellGuardDiag`、`ListenerDiag` 诊断日志
+
+### 版本
+
+- 版本号更新为 6.2.4（versionCode 81）
+
 ## [6.2.3] - 2027-01-03
 
 6.2.2 现场日志显示 `abort` hook 已成功拦下主线程（`AbortHookDiag caller=libc+0x84bcc`），但约 1 秒后壳工作线程（tid 30171/30230）先读取 `/proc/self/comm`、`/dev/null`，再通过 `rt_tgsigqueueinfo(self, SIGSEGV)` 并伴随真实缺页（`linker64+0xf0ee4`）自杀，进程以 `SIGNALED status=11` 结束。同时日志 seq=0 直接读取了监听线程的 `/proc/self/task/<tid>/comm`，确认壳会枚举线程做反调试。

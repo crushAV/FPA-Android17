@@ -36,8 +36,12 @@ static const char *mix_source;
 static const char *mix_target;
 static int mix_seccomp_fd = 0;
 static pid_t mix_listener_tid = 0;
+static volatile int mix_shell_guard_enabled = 0;
+static volatile int mix_self_kill_seen = 0;
 static long long mix_crash_window_start_ms = 0;
-static constexpr long long MIX_CRASH_WINDOW_MS = 12000;
+// 壳在首轮自杀被拦截后会休眠约 11 秒再投递 SIGBUS，窗口必须覆盖这段延迟。
+static constexpr long long MIX_CRASH_WINDOW_MS = 120000;
+static constexpr int MIX_FAULT_MAX_COUNT = 96;
 static const int mix_fault_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
 static constexpr int MIX_FAULT_SIGNAL_COUNT = 4;
 static struct sigaction mix_old_fault_actions[MIX_FAULT_SIGNAL_COUNT] = {};
@@ -378,6 +382,22 @@ static void mix_append_hex_token(char *buf, size_t buf_size, size_t *pos, const 
 }
 
 __attribute__((visibility("hidden")))
+static bool mix_is_code_pointer(unsigned long value) {
+    // Android arm64 应用使用 39 位用户地址空间（0x7xxx_xxxx_xx），不是 48 位 0x7xxx_xxxx_xxxx。
+    return value >= 0x1000000000UL && value < 0x8000000000UL && (value & 3UL) == 0;
+}
+
+__attribute__((visibility("hidden")))
+static void mix_restore_signal_action_raw(int sig, const struct sigaction *action) {
+    if (action == nullptr) {
+        return;
+    }
+    // 绕过本进程 seccomp 对 rt_sigaction 的 USER_NOTIF 拦截，避免在信号处理器里
+    // 恢复旧 handler 时被自己伪成功拦截后反复重入故障。
+    syscall(__NR_rt_sigaction, sig, action, nullptr, 8UL, static_cast<long>(SECMAGIC));
+}
+
+__attribute__((visibility("hidden")))
 static void mix_fault_handler(int sig, siginfo_t *info, void *ucontext) {
     static volatile sig_atomic_t fault_logs = 0;
     int count = static_cast<int>(fault_logs) + 1;
@@ -441,7 +461,7 @@ static void mix_fault_handler(int sig, siginfo_t *info, void *ucontext) {
                 != static_cast<ssize_t>(sizeof(frame))) {
                 break;
             }
-            if (frame[1] >= 0x700000000000UL && frame[1] < 0x800000000000UL) {
+            if (mix_is_code_pointer(frame[1])) {
                 char prefix[16] = {};
                 snprintf(prefix, sizeof(prefix), " bt%d=", i);
                 mix_append_hex_token(bt, sizeof(bt), &pos, prefix, frame[1]);
@@ -472,19 +492,23 @@ static void mix_fault_handler(int sig, siginfo_t *info, void *ucontext) {
         }
     }
 
-    bool active = mix_crash_window_active() && count <= 24;
+    bool active = mix_crash_window_active() && count <= MIX_FAULT_MAX_COUNT;
     if (!active) {
-        // 窗口结束后恢复原 handler，把后续 ART/应用真实故障交还给系统。
+        // 窗口结束或次数超限后恢复原 handler，把后续 ART/应用真实故障交还给系统。
+        // 必须用带 SECMAGIC 的 raw syscall，否则会被本进程 seccomp 通知拦截并反复重入。
         for (int i = 0; i < MIX_FAULT_SIGNAL_COUNT; i++) {
-            if (sig == mix_fault_signals[i] && mix_old_fault_valid[i]) {
-                sigaction(sig, &mix_old_fault_actions[i], nullptr);
+            if (sig == mix_fault_signals[i]) {
+                if (mix_old_fault_valid[i]) {
+                    mix_restore_signal_action_raw(sig, &mix_old_fault_actions[i]);
+                } else {
+                    struct sigaction dfl = {};
+                    dfl.sa_handler = SIG_DFL;
+                    sigemptyset(&dfl.sa_mask);
+                    mix_restore_signal_action_raw(sig, &dfl);
+                }
                 return;
             }
         }
-        struct sigaction dfl = {};
-        dfl.sa_handler = SIG_DFL;
-        sigemptyset(&dfl.sa_mask);
-        sigaction(sig, &dfl, nullptr);
         return;
     }
 
@@ -683,7 +707,7 @@ static void mix_abort_hook() {
             int emitted = 0;
             for (int i = 0; i < 64 && emitted < 8; i++) {
                 unsigned long v = stack_words[i];
-                if (v >= 0x700000000000UL && v < 0x800000000000UL && (v & 3UL) == 0) {
+                if (mix_is_code_pointer(v)) {
                     int n = snprintf(detail + off, sizeof(detail) - static_cast<size_t>(off),
                                      " bt%d=0x%lx", emitted, v);
                     if (n > 0) {
@@ -727,6 +751,12 @@ static void mix_install_abort_hook() {
 
 __attribute__((visibility("hidden")))
 static void mix_install_sigtrap_handler() {
+    if (!mix_shell_guard_enabled) {
+        // 普通应用不接管 SIGTRAP/SIGABRT/故障信号，也不 hook abort，避免破坏正常崩溃与退出流程。
+        const char *guard_line = "[signal-native] ShellGuardDiag -> disabled, skip signal guard\n";
+        mix_raw_append_log(guard_line, strlen(guard_line));
+        return;
+    }
     mix_crash_window_start_ms = mix_now_monotonic_ms();
 
     struct sigaction sa = {};
@@ -946,7 +976,12 @@ static bool mix_handle_signal_notify(struct seccomp_notif *req) {
         return false;
     }
     bool fatal = mix_is_fatal_signal(sig);
+    if (!mix_shell_guard_enabled) {
+        // 非已知加固壳（普通应用）直接放行，不能阻断正常 Process.killProcess/退出。
+        return false;
+    }
     if (fatal) {
+        mix_self_kill_seen = 1;
         mix_trace_flush(false, "signal");
     }
     static int signal_logs = 0;
@@ -1439,6 +1474,98 @@ static bool mix_resolve_remote_at_path(struct seccomp_notif *req, const char *re
  * 路径改写要求调用方原缓冲区至少容纳目标绝对路径：相对路径（如 base.apk）和来自
  * /proc/self/fd 展开的路径长度不可靠，盲写会破坏目标进程栈；这类情况改用 ADDFD 或失败关闭。
  */
+__attribute__((visibility("hidden")))
+static int mix_hidden_fd_kind(const char *value) {
+    if (value == nullptr || *value < '0' || *value > '9') {
+        return 0;
+    }
+    char *end = nullptr;
+    long fd = strtol(value, &end, 10);
+    if (end == value || (end != nullptr && *end != '\0' && *end != '/')) {
+        return 0;
+    }
+    if (mix_seccomp_fd > 0 && fd == static_cast<long>(mix_seccomp_fd)) {
+        return 2;
+    }
+    if (mix_proc_fd_apk_fd >= 0 && fd == static_cast<long>(mix_proc_fd_apk_fd)) {
+        return 2;
+    }
+    return 0;
+}
+
+// 返回：1=监听线程 task 路径；2=seccomp/常驻 APK fd；3=隐藏 fd 的 fdinfo；0=不隐藏。
+__attribute__((visibility("hidden")))
+static int mix_hidden_proc_kind(const char *path) {
+    if (path == nullptr || strncmp(path, "/proc/", 6) != 0) {
+        return 0;
+    }
+    const char *p = path + 6;
+    const char *slash = strchr(p, '/');
+    if (slash == nullptr) {
+        return 0;
+    }
+    size_t comp_len = static_cast<size_t>(slash - p);
+    bool self_comp = false;
+    if (comp_len == 4 && strncmp(p, "self", 4) == 0) {
+        self_comp = true;
+    } else if (comp_len == 11 && strncmp(p, "thread-self", 11) == 0) {
+        self_comp = true;
+    } else if (comp_len > 0 && comp_len < 16) {
+        char tmp[16] = {};
+        memcpy(tmp, p, comp_len);
+        char *end = nullptr;
+        long v = strtol(tmp, &end, 10);
+        if (end != nullptr && *end == '\0'
+            && (v == static_cast<long>(getpid()) || (mix_listener_tid > 0 && v == static_cast<long>(mix_listener_tid)))) {
+            self_comp = true;
+        }
+    }
+    if (!self_comp) {
+        return 0;
+    }
+    p = slash + 1;
+    if (strncmp(p, "task/", 5) == 0) {
+        p += 5;
+        char *end = nullptr;
+        long tid = strtol(p, &end, 10);
+        if (end != p) {
+            if (mix_listener_tid > 0 && tid == static_cast<long>(mix_listener_tid)) {
+                return 1;
+            }
+            if (*end == '/') {
+                const char *rest = end + 1;
+                if (strncmp(rest, "fd/", 3) == 0 && mix_hidden_fd_kind(rest + 3) == 2) {
+                    return 2;
+                }
+                if (strncmp(rest, "fdinfo/", 7) == 0 && mix_hidden_fd_kind(rest + 7) == 2) {
+                    return 3;
+                }
+            }
+        }
+        return 0;
+    }
+    if (strncmp(p, "fd/", 3) == 0 && mix_hidden_fd_kind(p + 3) == 2) {
+        return 2;
+    }
+    if (strncmp(p, "fdinfo/", 7) == 0 && mix_hidden_fd_kind(p + 7) == 2) {
+        return 3;
+    }
+    return 0;
+}
+
+__attribute__((visibility("hidden")))
+static void mix_log_hidden_access(const char *kind, const char *path) {
+    static int hidden_logs = 0;
+    if (hidden_logs >= 24) {
+        return;
+    }
+    hidden_logs++;
+    char detail[320] = {};
+    snprintf(detail, sizeof(detail), "kind=%s path=%s pid=%d",
+             kind, path != nullptr ? path : "?", static_cast<int>(getpid()));
+    mix_native_log_line("HideDiag", detail);
+}
+
 __attribute__((visibility("hidden")))
 static bool mix_can_rewrite_remote_path(const char *raw_path) {
     return raw_path != nullptr && raw_path[0] == '/'
@@ -2670,6 +2797,12 @@ static bool mix_handle_statat_redirect(struct seccomp_notif *req) {
             }
             match_path = resolved_path;
         }
+        int hidden_kind = mix_hidden_proc_kind(match_path);
+        if (hidden_kind != 0) {
+            mix_log_hidden_access("task_stat", match_path);
+            mix_send_syscall_result(req, 0, -ENOENT);
+            return true;
+        }
         should_redirect = strcmp(match_path, mix_source) == 0
                           || mix_is_source_inode(match_path)
                           || mix_is_tracked_proc_fd_path(req, match_path);
@@ -2788,6 +2921,11 @@ static bool mix_handle_faccessat_redirect(struct seccomp_notif *req, bool has_fl
 
     int dirfd = static_cast<int>(req->data.args[0]);
     int flags = has_flags ? static_cast<int>(req->data.args[3]) : 0;
+    if (mix_hidden_proc_kind(real_path) != 0) {
+        mix_log_hidden_access("task_faccess", real_path);
+        mix_send_syscall_result(req, 0, -ENOENT);
+        return true;
+    }
     bool fd_target = false;
     if (!mix_path_should_operate_source_fd(req, real_path, dirfd, flags, &fd_target)) {
         return false;
@@ -2880,6 +3018,11 @@ static bool mix_handle_statx_redirect(struct seccomp_notif *req) {
     char real_path[PATH_MAX] = {};
     bool should_redirect = false;
     if (mix_read_remote_path(req, real_path)) {
+        if (mix_hidden_proc_kind(real_path) != 0) {
+            mix_log_hidden_access("task_statx", real_path);
+            mix_send_syscall_result(req, 0, -ENOENT);
+            return true;
+        }
         if (real_path[0] == '\0' && (flags & AT_EMPTY_PATH) != 0) {
             should_redirect = mix_is_tracked_apk_fd(static_cast<pid_t>(req->pid),
                                                     static_cast<int>(req->data.args[0]));
@@ -3050,6 +3193,17 @@ static bool mix_handle_readlinkat_redirect(struct seccomp_notif *req) {
     if (!mix_read_remote_path(req, real_path)) {
         return false;
     }
+    int hidden_kind = mix_hidden_proc_kind(real_path);
+    if (hidden_kind == 2 || hidden_kind == 3) {
+        // 把 seccomp 通知 fd 伪装成普通 /dev/null，避免 readlink 暴露 anon_inode:seccomp notify。
+        mix_log_hidden_access(hidden_kind == 2 ? "fd_readlink" : "fdinfo_readlink", real_path);
+        return mix_write_remote_readlink(req, "/dev/null");
+    }
+    if (hidden_kind == 1) {
+        mix_log_hidden_access("task_readlink", real_path);
+        mix_send_syscall_result(req, 0, -ENOENT);
+        return true;
+    }
     if (mix_readlinkat_result_is_source_inode(req, real_path)) {
         return mix_write_remote_readlink(req, mix_target);
     }
@@ -3073,20 +3227,26 @@ static char mix_getdents_out_buf[65536];
 
 __attribute__((visibility("hidden")))
 static bool mix_is_self_proc_subdir(const char *path, const char *sub) {
-    if (path == nullptr) {
+    if (path == nullptr || sub == nullptr) {
         return false;
     }
-    char prefix[64] = {};
-    snprintf(prefix, sizeof(prefix), "/proc/%d/%s", static_cast<int>(getpid()), sub);
-    size_t len = strlen(prefix);
-    return strncmp(path, prefix, len) == 0 && path[len] == '\0';
+    char prefixes[3][80] = {};
+    snprintf(prefixes[0], sizeof(prefixes[0]), "/proc/%d/%s", static_cast<int>(getpid()), sub);
+    snprintf(prefixes[1], sizeof(prefixes[1]), "/proc/self/%s", sub);
+    snprintf(prefixes[2], sizeof(prefixes[2]), "/proc/thread-self/%s", sub);
+    for (int i = 0; i < 3; i++) {
+        size_t len = strlen(prefixes[i]);
+        if (strncmp(path, prefixes[i], len) == 0
+            && (path[len] == '\0' || path[len] == '/')) {
+            return true;
+        }
+    }
+    return false;
 }
 
-// 6.2.2 日志 seq=0 显示壳在启动后立刻读取 /proc/self/task/<监听线程>/comm，
-// 说明它通过 getdents64 枚举线程。这里在监听线程代执行 getdents64：
-// - 对 /proc/self/task 过滤掉监听线程 tid；
-// - 对 /proc/self/fd 过滤掉 seccomp 通知 fd 与常驻 APK fd；
-// - 其他目录原样代执行并写回调用方缓冲区。
+// 壳在启动后立刻读取 /proc/self/task/<监听线程>/comm，并枚举 /proc/self/fd。
+// 监听线程代执行 getdents64：无论 readlink 是否识别出目录，都按名字过滤监听线程 tid
+// 与 FPA 私有 fd，并记录 GetdentsDiag 证明通知路径确实被触发。
 __attribute__((visibility("hidden")))
 static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
     int fd = static_cast<int>(req->data.args[0]);
@@ -3114,9 +3274,11 @@ static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
         task_dir = mix_is_self_proc_subdir(link_target, "task");
         fd_dir = mix_is_self_proc_subdir(link_target, "fd");
     }
-
+    bool scan_dir = task_dir || fd_dir || link_len <= 0
+                    || strncmp(link_target, "/proc/", 6) == 0;
     size_t cap = count < sizeof(mix_getdents_in_buf) ? count : sizeof(mix_getdents_in_buf);
-    if (!task_dir && !fd_dir) {
+    if (!scan_dir) {
+        // 普通目录直接代执行，避免拖慢应用的文件遍历。
         long raw = syscall(__NR_getdents64, fd, mix_getdents_in_buf, cap,
                            static_cast<long>(SECMAGIC));
         if (raw < 0) {
@@ -3137,6 +3299,7 @@ static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
     size_t out_len = 0;
     int saved_errno = 0;
     int hidden_count = 0;
+    int total_entries = 0;
     for (int round = 0; round < 32; round++) {
         long raw = syscall(__NR_getdents64, fd, mix_getdents_in_buf, cap,
                            static_cast<long>(SECMAGIC));
@@ -3154,17 +3317,19 @@ static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
             if (reclen < 20 || pos + reclen > raw) {
                 break;
             }
+            total_entries++;
             const char *name = rec->d_name;
             bool hide = false;
             if (name[0] >= '0' && name[0] <= '9') {
                 char *end = nullptr;
                 long value = strtol(name, &end, 10);
                 if (end != nullptr && *end == '\0') {
-                    if (task_dir && value == static_cast<long>(mix_listener_tid)) {
+                    // 按名字无条件过滤：即使 readlink 识别目录失败，也能藏住监听线程与私有 fd。
+                    if (mix_listener_tid > 0 && value == static_cast<long>(mix_listener_tid)) {
                         hide = true;
                     }
-                    if (fd_dir && (value == static_cast<long>(mix_seccomp_fd)
-                                   || value == static_cast<long>(mix_proc_fd_apk_fd))) {
+                    if ((mix_seccomp_fd > 0 && value == static_cast<long>(mix_seccomp_fd))
+                        || (mix_proc_fd_apk_fd >= 0 && value == static_cast<long>(mix_proc_fd_apk_fd))) {
                         hide = true;
                     }
                     if (hide) {
@@ -3183,15 +3348,27 @@ static bool mix_handle_getdents64_notify(struct seccomp_notif *req) {
         }
     }
 
+    static int getdents_logs = 0;
+    if (getdents_logs < 16) {
+        getdents_logs++;
+        char detail[256] = {};
+        snprintf(detail, sizeof(detail),
+                 "fd=%d task=%d fd_dir=%d entries=%d hidden=%d out=%zu link=%s tid=%d",
+                 fd, task_dir ? 1 : 0, fd_dir ? 1 : 0, total_entries, hidden_count, out_len,
+                 link_len > 0 ? link_target : "?", static_cast<int>(mix_listener_tid));
+        mix_native_log_line("GetdentsDiag", detail);
+    }
     if (hidden_count > 0) {
         static int hide_logs = 0;
-        if (hide_logs < 8) {
+        if (hide_logs < 16) {
             hide_logs++;
-            char detail[160] = {};
+            char detail[192] = {};
             snprintf(detail, sizeof(detail),
-                     "kind=%s hidden=%d total=%zu pid=%d tid=%d",
-                     task_dir ? "task" : "fd", hidden_count, out_len,
-                     static_cast<int>(getpid()), static_cast<int>(req->pid));
+                     "kind=%s hidden=%d entries=%d out=%zu pid=%d tid=%d listener=%d seccomp_fd=%d apk_fd=%d",
+                     task_dir ? "task" : (fd_dir ? "fd" : "byname"),
+                     hidden_count, total_entries, out_len,
+                     static_cast<int>(getpid()), static_cast<int>(req->pid),
+                     static_cast<int>(mix_listener_tid), mix_seccomp_fd, mix_proc_fd_apk_fd);
             mix_native_log_line("HideDiag", detail);
         }
     }
@@ -3274,6 +3451,16 @@ static void mix_seccomp_notify_handler(){
                 match_path = mix_resolve_remote_at_path(req, real_path, resolved_path)
                         ? resolved_path : nullptr;
             }
+            int hidden_kind = mix_hidden_proc_kind(match_path);
+            if (hidden_kind != 0) {
+                mix_log_hidden_access(hidden_kind == 1 ? "task_open"
+                                      : (hidden_kind == 2 ? "fd_open" : "fdinfo_open"),
+                                      match_path);
+                mix_send_syscall_result(req, 0, -ENOENT);
+                free(resp);
+                free(req);
+                return;
+            }
             if (match_path != nullptr
                 && (strcmp(match_path, mix_source) == 0 || mix_is_source_inode(match_path))) {
                 if (mix_send_redirect_fd(req)) {
@@ -3314,6 +3501,16 @@ static void mix_seccomp_notify_handler(){
             if (real_path[0] != '/') {
                 match_path = mix_resolve_remote_at_path(req, real_path, resolved_path)
                         ? resolved_path : nullptr;
+            }
+            int hidden_kind = mix_hidden_proc_kind(match_path);
+            if (hidden_kind != 0) {
+                mix_log_hidden_access(hidden_kind == 1 ? "task_open2"
+                                      : (hidden_kind == 2 ? "fd_open2" : "fdinfo_open2"),
+                                      match_path);
+                mix_send_syscall_result(req, 0, -ENOENT);
+                free(resp);
+                free(req);
+                return;
             }
             if (match_path != nullptr
                 && (strcmp(match_path, mix_source) == 0 || mix_is_source_inode(match_path))) {
@@ -3439,7 +3636,7 @@ static void mix_seccomp_notify_handler(){
     } else if (req->data.nr == __NR_close) {
         mix_clear_proc_read_offset(req);
     } else if (req->data.nr == __NR_exit_group) {
-        if (mix_crash_window_active()) {
+        if (mix_shell_guard_enabled && mix_self_kill_seen && mix_crash_window_active()) {
             static int exit_block_logs = 0;
             if (exit_block_logs < 12) {
                 exit_block_logs++;
@@ -3470,7 +3667,8 @@ static void mix_seccomp_notify_handler(){
         int sig = static_cast<int>(req->data.args[0]);
         bool trap_abort_sig = sig == SIGTRAP || sig == SIGABRT;
         bool fault_sig = sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE;
-        bool protect = trap_abort_sig || (fault_sig && mix_crash_window_active());
+        bool protect = mix_shell_guard_enabled
+                       && (trap_abort_sig || (fault_sig && mix_crash_window_active()));
         if (protect) {
             static int trap_sa_logs = 0;
             if (trap_sa_logs < 24) {
@@ -3523,6 +3721,10 @@ static void mix_seccomp_notify_handler(){
 __attribute__((visibility("hidden")))
 [[noreturn]] void *mix_seccomp_notify_handler_thread(void *args) {
     mix_listener_tid = static_cast<pid_t>(syscall(SYS_gettid));
+    char listener_diag[96] = {};
+    snprintf(listener_diag, sizeof(listener_diag), "tid=%d pid=%d",
+             static_cast<int>(mix_listener_tid), static_cast<int>(getpid()));
+    mix_native_log_line("ListenerDiag", listener_diag);
     while (true){
         mix_seccomp_notify_handler();
     }
@@ -3636,6 +3838,16 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
     snprintf(mix_thread_name, sizeof(mix_thread_name), "Binder:%d_1", static_cast<int>(getpid()));
     pthread_setname_np(thread, mix_thread_name);
     return true;
+}
+
+__attribute__((visibility("hidden")))
+void mix_set_shell_guard(JNIEnv *env, jclass clazz, jboolean enable) {
+    (void) env;
+    (void) clazz;
+    mix_shell_guard_enabled = enable ? 1 : 0;
+    char detail[64] = {};
+    snprintf(detail, sizeof(detail), "enabled=%d", mix_shell_guard_enabled);
+    mix_native_log_line("ShellGuardDiag", detail);
 }
 
 __attribute__((visibility("hidden")))

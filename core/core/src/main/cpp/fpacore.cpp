@@ -283,6 +283,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             {"self_check", "()Ljava/lang/String;", reinterpret_cast<void*>(fpa_native_self_check_jni)},
             {"install_svc_observer", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(fpa_svc_observer_install)},
             {"set_log_path", "(Ljava/lang/String;)V", reinterpret_cast<void*>(do_set_native_log_path)},
+            {"set_shell_guard", "(Z)V", reinterpret_cast<void*>(mix_set_shell_guard)},
     };
     // 主用户必须通过 FPA 管理器签名校验；多用户/工作资料下管理器可能不可见或跨用户查询受限，
     // 保留历史兼容跳过校验，避免正常修补应用在分身/工作资料中启动即被杀。

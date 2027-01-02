@@ -314,6 +314,7 @@ public class FPAInit {
         try {
             String factory = AppEnv.baseApp == null ? null : AppEnv.baseApp.appComponentFactory;
             if (factory == null || factory.trim().isEmpty()) {
+                AppEnv.hardeningVendor = "none";
                 DiagnosticEvents.record("init", "hardening_shell", "none", "factory=none");
                 return;
             }
@@ -337,6 +338,7 @@ public class FPAInit {
             } else {
                 vendor = "unknown";
             }
+            AppEnv.hardeningVendor = vendor;
             DiagnosticEvents.record("init", "hardening_shell", "detected",
                     "vendor=" + vendor + " factory=" + factory);
         } catch (Throwable t) {
@@ -679,6 +681,14 @@ public class FPAInit {
      * 根据签名绕过模式启用对应的 IO 重定向与签名替换逻辑。
      */
     private static void loadNativeBypass() throws Exception {
+        try {
+            String vendor = AppEnv.hardeningVendor == null ? "" : AppEnv.hardeningVendor;
+            boolean hardened = "ijiami".equals(vendor) || "360".equals(vendor)
+                    || "bangcle".equals(vendor) || "tencent".equals(vendor);
+            NativeCalls.set_shell_guard(hardened);
+        } catch (Throwable t) {
+            FPAHook.log0(TAG, "set shell guard failed: " + t);
+        }
         SignBypass.enable();
     }
 

@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.2.3**（versionCode 80）：针对 6.2.2 日志中壳枚举 `/proc/self/task` 读取监听线程 `comm` 并在 `abort` 之后用 `rt_tgsigqueueinfo(SIGSEGV)` + 真实缺页自杀的路径，本版用 `getdents64` 过滤隐藏监听线程与 FPA 常驻 fd，同步修正 `Threads:` 并改用标准 `Binder:<pid>_1` 线程名；启动窗口内接管 `SIGSEGV/SIGBUS/SIGILL/SIGFPE` 记录 `CrashDiag/CrashBt`、跳过同步故障指令、拦截 `rt_sigaction` disposition 改写并拦截 `exit_group`；`AbortHookDiag` 增加 `dladdr` 符号与栈回溯。
+当前版本 **6.2.4**（versionCode 81）：针对 6.2.3 仍被壳读取 `/proc/self/task/<监听线程>/comm` 并在 12 秒窗口后用 `rt_tgsigqueueinfo(SIGBUS)` 自杀的问题，`getdents64` 改为按名称无条件隐藏监听线程 tid 与 FPA 私有 fd 并输出 `GetdentsDiag/HideDiag`，同时在 `openat/openat2/newfstatat/faccessat/statx/readlinkat` 拦截针对监听线程与私有 fd 的直接路径访问；启动窗口延长到 120 秒、故障接管上限 96 次，修正 39 位指针的 `CrashBt` 回溯与原始 `rt_sigaction` 恢复；并对非加固应用关闭信号/退出拦截，修复 6.2.3 普通应用无法退出的回归。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·

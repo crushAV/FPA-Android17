@@ -57,6 +57,8 @@ public class AppEnv {
      * native JNI_OnLoad 对此阶段跳过管理器签名检查，避免误装 kill seccomp 导致进程闪退。
      */
     public static volatile boolean preShellActive;
+    /** 加固壳厂商（由 FPAInit 记录）；仅已知加固壳启用高强度自杀链接管，避免误伤普通应用退出。 */
+    public static volatile String hardeningVendor = "";
     public static boolean fp;
     /**
      * 过签增强层：把应用自算的签名指纹也统一成官方值。

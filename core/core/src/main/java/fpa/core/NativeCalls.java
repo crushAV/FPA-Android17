@@ -8,6 +8,8 @@ public class NativeCalls {
     public static native String self_check();
     /** 设置 native 侧直接落盘的 FPA 日志文件路径（避免进程被强杀时诊断丢失）。 */
     public static native void set_log_path(String path);
+    /** 仅对已知加固壳启用自杀链接管与 seccomp 状态隐藏，普通应用不启用。 */
+    public static native void set_shell_guard(boolean enable);
     /** XPatch PLT 档非阻塞 raw svc 观察器；成功返回 true。 */
     public static native boolean install_svc_observer(String source, String target);
     //seccomp
