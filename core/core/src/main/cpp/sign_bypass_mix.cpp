@@ -118,6 +118,9 @@ static constexpr mode_t MIX_STAT_PERMISSION_MASK = S_ISUID | S_ISGID | S_ISVTX
 #define SECCOMP_ADDFD_FLAG_SEND (1UL << 1)
 #endif
 
+static bool mix_build_local_readlink_path(struct seccomp_notif *req, const char *remote_path,
+                                          std::string *local_path);
+
 
 __attribute__((visibility("hidden")))
 bool isAfterFpaExpireTime() {
@@ -508,6 +511,28 @@ static bool mix_read_remote_path(struct seccomp_notif *req, char path[PATH_MAX])
     }
     path[PATH_MAX - 1] = '\0';
     return false;
+}
+
+__attribute__((visibility("hidden")))
+static bool mix_resolve_remote_at_path(struct seccomp_notif *req, const char *remote_path,
+                                       char resolved[PATH_MAX]) {
+    std::string local_path;
+    if (!mix_build_local_readlink_path(req, remote_path, &local_path)
+        || local_path.size() >= PATH_MAX) {
+        return false;
+    }
+    memcpy(resolved, local_path.c_str(), local_path.size() + 1);
+    return true;
+}
+
+/**
+ * 路径改写要求调用方原缓冲区至少容纳目标绝对路径：相对路径（如 base.apk）和来自
+ * /proc/self/fd 展开的路径长度不可靠，盲写会破坏目标进程栈；这类情况改用 ADDFD 或失败关闭。
+ */
+__attribute__((visibility("hidden")))
+static bool mix_can_rewrite_remote_path(const char *raw_path) {
+    return raw_path != nullptr && raw_path[0] == '/'
+           && strlen(raw_path) >= strlen(mix_target);
 }
 
 __attribute__((visibility("hidden")))
@@ -1686,13 +1711,30 @@ static bool mix_write_remote_fstat(struct seccomp_notif *req, const struct stat 
 }
 
 static bool mix_handle_statat_redirect(struct seccomp_notif *req) {
+    int flags = static_cast<int>(req->data.args[3]);
+    int dirfd = static_cast<int>(req->data.args[0]);
     char real_path[PATH_MAX] = {};
-    if (!mix_read_remote_path(req, real_path)) {
+    bool has_path = mix_read_remote_path(req, real_path);
+    if (!has_path && !(req->data.args[1] == 0 && (flags & AT_EMPTY_PATH) != 0)) {
         return false;
     }
-    if (strcmp(real_path, mix_source) != 0
-        && !mix_is_source_inode(real_path)
-        && !mix_is_tracked_proc_fd_path(req, real_path)) {
+    bool should_redirect = false;
+    if ((!has_path || real_path[0] == '\0') && (flags & AT_EMPTY_PATH) != 0) {
+        should_redirect = mix_is_tracked_apk_fd(static_cast<pid_t>(req->pid), dirfd);
+    } else if (has_path) {
+        char resolved_path[PATH_MAX] = {};
+        const char *match_path = real_path;
+        if (real_path[0] != '/') {
+            if (!mix_resolve_remote_at_path(req, real_path, resolved_path)) {
+                return false;
+            }
+            match_path = resolved_path;
+        }
+        should_redirect = strcmp(match_path, mix_source) == 0
+                          || mix_is_source_inode(match_path)
+                          || mix_is_tracked_proc_fd_path(req, match_path);
+    }
+    if (!should_redirect) {
         return false;
     }
 
@@ -1902,9 +1944,20 @@ static bool mix_handle_statx_redirect(struct seccomp_notif *req) {
             should_redirect = mix_is_tracked_apk_fd(static_cast<pid_t>(req->pid),
                                                     static_cast<int>(req->data.args[0]));
         } else {
-            should_redirect = strcmp(real_path, mix_source) == 0
-                              || mix_is_source_inode(real_path)
-                              || mix_is_tracked_proc_fd_path(req, real_path);
+            char resolved_path[PATH_MAX] = {};
+            const char *match_path = real_path;
+            if (real_path[0] != '/') {
+                if (mix_resolve_remote_at_path(req, real_path, resolved_path)) {
+                    match_path = resolved_path;
+                } else {
+                    match_path = nullptr;
+                }
+            }
+            if (match_path != nullptr) {
+                should_redirect = strcmp(match_path, mix_source) == 0
+                                  || mix_is_source_inode(match_path)
+                                  || mix_is_tracked_proc_fd_path(req, match_path);
+            }
         }
     } else if (req->data.args[1] == 0 && (flags & AT_EMPTY_PATH) != 0) {
         should_redirect = mix_is_tracked_apk_fd(static_cast<pid_t>(req->pid),
@@ -2106,26 +2159,35 @@ static void mix_seccomp_notify_handler(){
             fpa_svc_detector_on_syscall(req->data.instruction_pointer,
                                         static_cast<long>(req->data.nr),
                                         real_path, mix_source, mix_target);
-            if (strcmp(real_path, mix_source) == 0 || mix_is_source_inode(real_path)) {
+            char resolved_path[PATH_MAX] = {};
+            const char *match_path = real_path;
+            if (real_path[0] != '/') {
+                // 壳常用 openat(dirfd, "base.apk") 打开自身 APK：按调用方 dirfd 还原相对路径。
+                match_path = mix_resolve_remote_at_path(req, real_path, resolved_path)
+                        ? resolved_path : nullptr;
+            }
+            if (match_path != nullptr
+                && (strcmp(match_path, mix_source) == 0 || mix_is_source_inode(match_path))) {
                 if (mix_send_redirect_fd(req)) {
                     free(resp);
                     free(req);
                     return;
                 }
-                bool wrote = mix_write_remote_path(req);
+                bool wrote = mix_can_rewrite_remote_path(real_path) && mix_write_remote_path(req);
                 static int path_logs = 0;
                 if (path_logs++ < 6) {
-                    char detail[192];
+                    char detail[224];
                     snprintf(detail, sizeof(detail),
-                             "stage=path wrote=%d ip=0x%lx",
-                             wrote ? 1 : 0,
+                             "stage=path wrote=%d relative=%d ip=0x%lx",
+                             wrote ? 1 : 0, real_path[0] == '/' ? 0 : 1,
                              static_cast<unsigned long>(req->data.instruction_pointer));
                     fpa_diag_log("bypass", "mix_redirect_fd",
                                  wrote ? "ok" : "failed", detail);
                 }
                 if (!wrote) {
-                    // 连回退路径改写都失败时，不能 CONTINUE 把补丁包路径放给壳读。
-                    mix_send_syscall_result(req, 0, -EFAULT);
+                    // 相对路径或缓冲区不足时不能盲写长绝对路径；失败关闭，避免把补丁包放给壳读。
+                    mix_send_syscall_result(req, 0,
+                                            mix_can_rewrite_remote_path(real_path) ? -EFAULT : -EACCES);
                     free(resp);
                     free(req);
                     return;
@@ -2139,22 +2201,30 @@ static void mix_seccomp_notify_handler(){
             fpa_svc_detector_on_syscall(req->data.instruction_pointer,
                                         static_cast<long>(req->data.nr),
                                         real_path, mix_source, mix_target);
-            if (strcmp(real_path, mix_source) == 0 || mix_is_source_inode(real_path)) {
-                bool wrote = mix_write_remote_path(req);
+            char resolved_path[PATH_MAX] = {};
+            const char *match_path = real_path;
+            if (real_path[0] != '/') {
+                match_path = mix_resolve_remote_at_path(req, real_path, resolved_path)
+                        ? resolved_path : nullptr;
+            }
+            if (match_path != nullptr
+                && (strcmp(match_path, mix_source) == 0 || mix_is_source_inode(match_path))) {
+                bool can_rewrite = mix_can_rewrite_remote_path(real_path);
+                bool wrote = can_rewrite && mix_write_remote_path(req);
                 static int openat2_logs = 0;
                 if (openat2_logs++ < 6) {
-                    char detail[224];
+                    char detail[256];
                     snprintf(detail, sizeof(detail),
-                             "stage=path wrote=%d nr=%u ip=0x%lx",
-                             wrote ? 1 : 0,
+                             "stage=path wrote=%d relative=%d nr=%u ip=0x%lx",
+                             wrote ? 1 : 0, real_path[0] == '/' ? 0 : 1,
                              static_cast<unsigned int>(req->data.nr),
                              static_cast<unsigned long>(req->data.instruction_pointer));
                     fpa_diag_log("bypass", "mix_openat2_redirect",
                                  wrote ? "ok" : "failed", detail);
                 }
                 if (!wrote) {
-                    // 路径改写失败时绝不能把补丁包路径放给壳读；直接按 EFAULT 结束该 syscall。
-                    mix_send_syscall_result(req, 0, -EFAULT);
+                    // 路径改写失败时绝不能把补丁包路径放给壳读；直接失败关闭。
+                    mix_send_syscall_result(req, 0, can_rewrite ? -EFAULT : -EACCES);
                     free(resp);
                     free(req);
                     return;
@@ -2316,10 +2386,13 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
         return false;
     }
 
-    if (strlen(mix_source) < strlen(mix_target)){
-        __android_log_print(ANDROID_LOG_ERROR, "FPANative", "mix source must be longer than target");
-        release_paths();
-        return false;
+    if (strlen(mix_source) < strlen(mix_target)) {
+        // openat 主路径用 ADDFD 换 fd，不依赖改写调用方缓冲区；只有 openat2/回退路径改写
+        // 需要原绝对路径缓冲区容纳目标路径，长度不足时由 mix_can_rewrite_remote_path 失败关闭。
+        __android_log_print(ANDROID_LOG_WARN, "FPANative",
+                            "mix target path longer than source, path rewrite fallback disabled");
+        fpa_diag_log("bypass", "mix_path_length", "degraded",
+                     "mode=addfd_only");
     }
 
     if (mix_containsPrivilegedProcess()){

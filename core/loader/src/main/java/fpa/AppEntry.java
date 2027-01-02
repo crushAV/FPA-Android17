@@ -83,12 +83,19 @@ public class AppEntry extends AppComponentFactory {
         if (cl != null) {
             sAppClassLoader = cl;
         }
+        // 加固壳会在下面的 delegate 调用中加载 libexec/native 自校验；
+        // 必须在它之前恢复原始工厂名并装好最小壳前过签（只含配置与签名重定向）。
+        String originalFactory = AppStubLoader.getOriginalComponentFactory();
+        if (aInfo != null && originalFactory != null && !originalFactory.isEmpty()) {
+            aInfo.appComponentFactory = originalFactory;
+        }
+        AppStubLoader.preloadForShell(aInfo);
         AppComponentFactory delegate = resolveDelegate();
         if (delegate != null) {
             try {
                 ClassLoader result = delegate.instantiateClassLoader(cl, aInfo);
-                // 爱加密等加固壳的原工厂要在这里完成解壳/安装 ClassLoader；
-                // 等它返回后再加载 FPA core，避免早期 Hook 干扰壳流程。
+                // 加固壳的原工厂在这里完成解壳/安装 ClassLoader；
+                // 返回后再执行 Context、Instrumentation、模块等完整初始化。
                 AppStubLoader.loadDeferredCore();
                 return result;
             } catch (Throwable t) {
@@ -103,6 +110,7 @@ public class AppEntry extends AppComponentFactory {
     public Application instantiateApplication(ClassLoader cl, String className)
             throws ClassNotFoundException, IllegalAccessException, InstantiationException {
         // 保底：某些系统路径若不经过 instantiateClassLoader，在 Application 创建前补上延迟初始化。
+        AppStubLoader.preloadForShell(null);
         AppStubLoader.loadDeferredCore();
         AppComponentFactory delegate = resolveDelegate();
         if (delegate != null) {

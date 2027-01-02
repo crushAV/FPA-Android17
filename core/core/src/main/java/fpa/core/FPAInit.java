@@ -61,6 +61,68 @@ public class FPAInit {
     static Object activityThread;
     static LoadedApk loadedApk;
     static ApplicationInfo selfApplicationInfo;
+    /** 预启动与完整初始化共用的幂等标记，防止重复加载 hook_core/core.so 或重复装 seccomp。 */
+    private static volatile boolean configLoaded;
+    private static volatile boolean hookCoreLoaded;
+    private static volatile boolean coreLibLoaded;
+    private static volatile boolean nativeBypassDone;
+    private static volatile boolean preShellStarted;
+    /** 重定向开启前预读的补丁包附加 dex；开启后 selfApk 路径只能读到原包。 */
+    private static volatile byte[] preShellFpDex;
+    private static volatile boolean preShellFpChecked;
+
+    /**
+     * 加固壳前最小初始化：只做配置读取、hook_core/core.so 加载与签名绕过，
+     * 不碰 Context、Instrumentation、预去优化；补丁包内模块/wrapper dex 在重定向
+     * 开启前预读缓存，完整初始化仍在原工厂 instantiateClassLoader 返回后执行。
+     */
+    public static void startPreShellInit() {
+        synchronized (FPAInit.class) {
+            if (preShellStarted) {
+                return;
+            }
+            preShellStarted = true;
+        }
+        int[] failures = {0};
+        try {
+            DiagnosticEvents.record("init", "pre_shell_start", "running",
+                    "pkg=" + AppEnv.packageName + " proc=" + AppEnv.processName);
+            boolean configReady = ensureConfig(failures);
+            runStage("hardening_shell", FPAInit::recordHardeningShell, failures);
+            if (!configReady) {
+                DiagnosticEvents.record("init", "pre_shell_complete", "degraded",
+                        "reason=config_unavailable");
+                return;
+            }
+            boolean hookReady = ensureHookCore(failures);
+            if (hookReady) {
+                // 这些条目和解包后的模块都在补丁包内；一旦 native 重定向开启，
+                // 再按 selfApk 打开只会读到原包，所以必须提前预读/解包。
+                runStage("preload_fp_dex", FPAInit::preloadFpDex, failures);
+                runStage("preload_wrapper_dex", ModuleLoader::preloadWrapperDexes, failures);
+                runStage("preload_embedded_modules", EmbeddedModuleProvider::preload, failures);
+            }
+            boolean coreReady = hookReady && ensureCoreLib(failures);
+            if (hookReady && coreReady) {
+                ensureNativeBypass(failures);
+            }
+            boolean ready = hookReady && coreReady && nativeBypassDone;
+            DiagnosticEvents.record("init", "pre_shell_complete", ready ? "ok" : "degraded",
+                    "hookReady=" + hookReady + " coreReady=" + coreReady
+                            + " bypassDone=" + nativeBypassDone
+                            + " activeEngine=" + SignBypass.lastActiveEngine
+                            + " activeType=" + SignBypass.lastActiveType
+                            + " code=" + SignBypass.lastDiagnosticCode);
+            FPAHook.log0(TAG, "pre-shell bypass ready=" + ready
+                    + ", engine=" + SignBypass.lastActiveEngine
+                    + ", type=" + SignBypass.lastActiveType
+                    + ", code=" + SignBypass.lastDiagnosticCode);
+        } catch (Throwable t) {
+            DiagnosticEvents.record("init", "pre_shell_complete", "failed",
+                    t.getClass().getSimpleName() + ": " + String.valueOf(t.getMessage()));
+            FPAHook.log0(TAG, "pre-shell init failed " + Log.getStackTraceString(t));
+        }
+    }
 
     /**
      * 串起 FPA 的完整初始化流程，包括配置读取、类加载器调整、Native 能力与模块加载。
@@ -73,7 +135,7 @@ public class FPAInit {
                 AppUtils.remoteOATFiles(AppEnv.packageName);
             }, failures);
 
-            boolean configReady = runStage("config", FPAInit::performFPAConfig, failures);
+            boolean configReady = ensureConfig(failures);
             runStage("hardening_shell", FPAInit::recordHardeningShell, failures);
             runStage("crash_recorder", DiagnosticEvents::installCrashRecorder, failures);
             if (configReady) {
@@ -93,7 +155,7 @@ public class FPAInit {
             }
 
             runStage("message_queue_probe", MessageQueueCompat::probeAndRecord, failures);
-            boolean hookReady = runStage("hook_core", FPAInit::initHookCore, failures);
+            boolean hookReady = ensureHookCore(failures);
             if (hookReady) {
                 FPAHook.log0(TAG, "hook core ready");
                 runStage("pre_deopt", FPAInit::preDeopt, failures);
@@ -113,7 +175,7 @@ public class FPAInit {
                 }, failures);
                 contextReady = switched && AppEnv.appContext != null;
                 if (contextReady) {
-                    coreReady = runStage("native_core", FPAInit::loadFPALib, failures);
+                    coreReady = ensureCoreLib(failures);
                     runStage("inject_fp_dex", FPAInit::injectFileProviderDexFile, failures);
                     if (coreReady) {
                         FPAHook.log0(TAG, "switch app success");
@@ -122,7 +184,7 @@ public class FPAInit {
             } else {
                 contextReady = runStage("app_context", FPAInit::createAppContext, failures);
                 if (contextReady) {
-                    coreReady = runStage("native_core", FPAInit::loadFPALib, failures);
+                    coreReady = ensureCoreLib(failures);
                 }
             }
 
@@ -150,7 +212,7 @@ public class FPAInit {
             runStage("preload_embedded_modules", EmbeddedModuleProvider::preload, failures);
 
             if (contextReady && coreReady) {
-                runStage("native_bypass", FPAInit::loadNativeBypass, failures);
+                ensureNativeBypass(failures);
                 runStage("redirect_verify", FPAInit::verifySelfApkRedirect, failures);
                 DiagnosticEvents.record("init", "startup_complete",
                         failures[0] == 0 ? "ok" : "degraded",
@@ -199,6 +261,48 @@ public class FPAInit {
             }
             DiagnosticEvents.record("init", "stage_" + name, "failed", detail);
             return false;
+        }
+    }
+
+    private static boolean ensureConfig(int[] failures) {
+        if (configLoaded) {
+            return true;
+        }
+        boolean ok = runStage("config", FPAInit::performFPAConfig, failures);
+        if (ok) {
+            configLoaded = true;
+        }
+        return ok;
+    }
+
+    private static boolean ensureHookCore(int[] failures) {
+        if (hookCoreLoaded) {
+            return true;
+        }
+        boolean ok = runStage("hook_core", FPAInit::initHookCore, failures);
+        if (ok) {
+            hookCoreLoaded = true;
+        }
+        return ok;
+    }
+
+    private static boolean ensureCoreLib(int[] failures) {
+        if (coreLibLoaded) {
+            return true;
+        }
+        boolean ok = runStage("native_core", FPAInit::loadFPALib, failures);
+        if (ok) {
+            coreLibLoaded = true;
+        }
+        return ok;
+    }
+
+    private static void ensureNativeBypass(int[] failures) {
+        if (nativeBypassDone) {
+            return;
+        }
+        if (runStage("native_bypass", FPAInit::loadNativeBypass, failures)) {
+            nativeBypassDone = true;
         }
     }
 
@@ -293,19 +397,49 @@ public class FPAInit {
     }
 
     /**
+     * 重定向开启前缓存 fpa/fp 附加 dex；之后 selfApk 只能读到原始包，读不到补丁条目。
+     */
+    private static void preloadFpDex() throws IOException {
+        if (preShellFpChecked) {
+            return;
+        }
+        byte[] data = null;
+        if (AppEnv.fp) {
+            try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+                ZipEntry ze = zf.getEntry("fpa/fp");
+                if (ze != null) {
+                    try (InputStream is = zf.getInputStream(ze)) {
+                        data = DataUtils.readAllBytes(is);
+                    }
+                }
+            }
+        }
+        preShellFpDex = data;
+        preShellFpChecked = true;
+    }
+
+    /**
      * 在启用文件提供器注入时，把附加 dex 动态插入应用 ClassLoader。
      */
     private static void injectFileProviderDexFile() throws Exception {
         if (AppEnv.fp){
             byte[] data;
-            try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
-                var ze = zf.getEntry("fpa/fp");
-                if (ze == null) {
-                    FPAHook.log0(TAG, "fpa/fp entry missing, skip file provider dex");
+            if (preShellFpChecked) {
+                data = preShellFpDex;
+                if (data == null) {
+                    FPAHook.log0(TAG, "fpa/fp entry missing in pre-shell cache, skip file provider dex");
                     return;
                 }
-                try (InputStream is = zf.getInputStream(ze)) {
-                    data = DataUtils.readAllBytes(is);
+            } else {
+                try (ZipFile zf = new ZipFile(AppEnv.selfApk)) {
+                    var ze = zf.getEntry("fpa/fp");
+                    if (ze == null) {
+                        FPAHook.log0(TAG, "fpa/fp entry missing, skip file provider dex");
+                        return;
+                    }
+                    try (InputStream is = zf.getInputStream(ze)) {
+                        data = DataUtils.readAllBytes(is);
+                    }
                 }
             }
 

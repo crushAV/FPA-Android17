@@ -4,6 +4,12 @@
 
 UI 架构与动效统一版本：引入 ViewModel + StateFlow 不可变状态快照、统一动效 token 与预测性返回实现，补齐有界图标缓存和 Baseline Profile 基础设施（按要求本轮仅本地提交，未推送 / 未构造 / 未发布）。
 
+### 加固壳兼容
+
+- 自动识别加固壳 `AppComponentFactory`（爱加密 `s.h.e.l.l.*`、360、梆梆、腾讯乐固、网易易盾、百度等），改为两阶段启动：在原工厂 `instantiateClassLoader` 前恢复原始工厂名并执行最小壳前过签（config、hook_core、core.so、Java/native 签名重定向），不创建 Context / 不替换 Instrumentation / 不加载模块；原工厂返回后再执行完整初始化，避免壳 native 自校验读到修补包或早期 Hook 干扰壳流程
+- 重定向开启前预读并缓存补丁包内 `fpa/fp`、wrapper dex 与内置模块，修复提前开启 native 重定向后读不到补丁包条目的问题
+- 增强 mix seccomp：支持 `openat/openat2/newfstatat/statx` 的 dirfd 相对路径解析（如 `openat(dirfd, "base.apk")`），绝对路径改写增加缓冲区长度保护，目标路径更长时保留 ADDFD 主路径并禁用不安全的路径改写回退
+
 ### UI 架构与动效
 
 - 新增 `MainViewModel` / 不可变 `MainUiState`：首页应用列表、加载/刷新、搜索词、系统权限与主题设置统一收口到 `StateFlow`，`MainActivity` 通过 `collectAsStateWithLifecycle` 订阅；应用扫描、作用域同步与图标加载迁移到 `viewModelScope + Dispatchers.IO`，`AtomicBoolean` 防止重复刷新

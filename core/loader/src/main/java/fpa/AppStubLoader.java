@@ -32,9 +32,43 @@ public class AppStubLoader {
     private static volatile boolean loaded;
     /** 早期只读配置、延后加载 core 的加固壳（爱加密等）路径。 */
     private static volatile boolean deferredCore;
+    /** 加固壳在调用原工厂 instantiateClassLoader 前是否已经装好最小学签阶段。 */
+    private static volatile boolean preShellInvoked;
+    /** 预启动阶段和完整初始化共用同一个 core.dex ClassLoader，避免静态状态被加载两份。 */
+    private static ClassLoader coreClassLoader;
     /** 失败重试次数上限：早期时机不对导致的偶发失败允许再试一次，但不能无限重来。 */
     private static int attempts;
     private static int coreAttempts;
+
+    /** 已知加固壳的 AppComponentFactory 前缀；只用于自动识别并选择壳前过签路径。 */
+    private static final String[] HARDENING_FACTORY_PREFIXES = {
+            "s.h.e.l.l.",
+            "com.stub.stubapp",
+            "com.qihoo.",
+            "com.secneo.",
+            "com.tencent.stubshell",
+            "com.shell.",
+            "com.ijiami.",
+            "com.secshell.",
+            "com.baidu.protect",
+            "com.netease.nis",
+            "com.dingxiang.",
+            "com.nagain.",
+            "com.ali.protect",
+            "com.aliyun.protect",
+            "com.tencent.legu",
+    };
+    private static final String[] HARDENING_FACTORY_KEYWORDS = {
+            "stubapp",
+            "stubshell",
+            "secneo",
+            "bangcle",
+            "ijiami",
+            "qihoo",
+            "jiagu",
+            "nagain",
+            "secshell",
+    };
 
     /**
      * 准备阶段只读 appInfo 和 config.json，不加载核心 dex。
@@ -62,8 +96,8 @@ public class AppStubLoader {
     }
 
     /**
-     * 静态入口：普通应用立即加载 core；识别到爱加密 AppComponentFactory 时只做准备，
-     * 等 AppEntry 先完成原工厂的 instantiateClassLoader 再调用 loadDeferredCore()。
+     * 静态入口：普通应用立即加载 core；自动识别到加固壳 AppComponentFactory 时先只做准备，
+     * 等 AppEntry 完成壳前过签并让原工厂跑完 instantiateClassLoader 后再加载完整 core。
      */
     public static synchronized void load() {
         prepare();
@@ -73,19 +107,97 @@ public class AppStubLoader {
         String factory = originalComponentFactory;
         if (factory != null && isDeferredHardeningFactory(factory)) {
             deferredCore = true;
-            bootstrapLog("AppStubLoader", "defer FPA core until delegate classloader ready, factory=" + factory);
+            bootstrapLog("AppStubLoader", "hardening shell detected vendor="
+                    + detectHardeningVendor(factory)
+                    + ", pre-shell bypass enabled, factory=" + factory);
             return;
         }
         loadCoreLocked();
     }
 
-    /** 是否为需要延后 FPA 初始化的加固壳工厂（当前覆盖爱加密 s.h.e.l.l.*）。 */
+    /** 是否为需要先做壳前过签、再延后完整 FPA 初始化的加固壳工厂。 */
     public static boolean isDeferredHardeningFactory(String factory) {
         if (factory == null) {
             return false;
         }
         String lower = factory.trim().toLowerCase(java.util.Locale.ROOT);
-        return lower.startsWith("s.h.e.l.l.");
+        if (lower.isEmpty() || "fpa.appentry".equals(lower)) {
+            return false;
+        }
+        for (String prefix : HARDENING_FACTORY_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                return true;
+            }
+        }
+        for (String keyword : HARDENING_FACTORY_KEYWORDS) {
+            if (lower.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 返回识别出的壳厂商标签，仅用于启动日志和诊断事件。 */
+    public static String detectHardeningVendor(String factory) {
+        if (factory == null) {
+            return "none";
+        }
+        String lower = factory.trim().toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("s.h.e.l.l.") || lower.startsWith("com.shell.")
+                || lower.startsWith("com.ijiami.") || lower.startsWith("com.secshell.")
+                || lower.contains("ijiami")) {
+            return "ijiami";
+        }
+        if (lower.startsWith("com.stub.stubapp") || lower.startsWith("com.qihoo.")
+                || lower.contains("qihoo") || lower.contains("jiagu")) {
+            return "360";
+        }
+        if (lower.startsWith("com.secneo.") || lower.contains("secneo") || lower.contains("bangcle")) {
+            return "bangcle";
+        }
+        if (lower.startsWith("com.tencent.stubshell") || lower.startsWith("com.tencent.legu")
+                || lower.contains("stubshell")) {
+            return "tencent";
+        }
+        if (lower.startsWith("com.netease.nis")) {
+            return "netease";
+        }
+        if (lower.startsWith("com.baidu.protect")) {
+            return "baidu";
+        }
+        return isDeferredHardeningFactory(factory) ? "unknown" : "none";
+    }
+
+    /**
+     * 加固壳在原工厂 instantiateClassLoader 里加载 libexec/自校验前调用：
+     * 恢复 ApplicationInfo 的原始工厂名，并用同一个 core.dex ClassLoader 执行最小壳前过签
+     * （config + hook_core + core.so + Java/native 签名重定向），不创建 Context、不替换
+     * Instrumentation、不加载模块。完整初始化仍然留给 loadDeferredCore()。
+     */
+    public static synchronized void preloadForShell(ApplicationInfo info) {
+        if (!deferredCore || preShellInvoked || loaded) {
+            return;
+        }
+        ApplicationInfo targetInfo = info != null ? info : appInfo;
+        if (targetInfo != null && originalComponentFactory != null && !originalComponentFactory.isEmpty()) {
+            targetInfo.appComponentFactory = originalComponentFactory;
+        }
+        preShellInvoked = true;
+        try {
+            ClassLoader core_loader = ensureCoreDexLocked();
+            if (core_loader == null) {
+                return;
+            }
+            Method pre = core_loader.loadClass("fpa.core.CoreEntry")
+                    .getMethod("preShellInit", ClassLoader.class, ApplicationInfo.class);
+            pre.invoke(null, AppEntry.class.getClassLoader(), targetInfo != null ? targetInfo : appInfo);
+            bootstrapLog("AppStubLoader", "pre-shell bypass ready vendor="
+                    + detectHardeningVendor(originalComponentFactory)
+                    + ", factory=" + originalComponentFactory);
+        } catch (Throwable t) {
+            Log.e("FPA", "FPA壳前过签初始化失败，继续原工厂启动", t);
+            bootstrapLog("AppStubLoader", "pre-shell bypass failed: " + Log.getStackTraceString(t));
+        }
     }
 
     /** 原工厂 instantiateClassLoader 完成后调用；仅在延后路径生效，可重复调用。 */
@@ -97,28 +209,38 @@ public class AppStubLoader {
         loadCoreLocked();
     }
 
+    private static ClassLoader ensureCoreDexLocked() throws Exception {
+        if (coreClassLoader != null) {
+            return coreClassLoader;
+        }
+        Log.d("FPA", "Load from " + appInfo.sourceDir);
+        byte[] dex;
+        try (ZipFile zf = new ZipFile(appInfo.sourceDir)) {
+            ZipEntry ze = zf.getEntry("fpa/core.dex");
+            if (ze == null) {
+                // 不是 FPA 补丁包（或被二次打包抹掉了），直接走原版逻辑
+                bootstrapLog("AppStubLoader", "no fpa/core.dex, run as stock");
+                return null;
+            }
+            try (InputStream is = zf.getInputStream(ze)) {
+                dex = readAllBytes(is);
+            }
+        }
+        coreClassLoader = loadDexInMemory(dex);
+        return coreClassLoader;
+    }
+
     private static void loadCoreLocked() {
         if (loaded || coreAttempts >= 2) {
             return;
         }
         coreAttempts++;
         try {
-            Log.d("FPA", "Load from " + appInfo.sourceDir);
-            byte[] dex;
-            try (ZipFile zf = new ZipFile(appInfo.sourceDir)) {
-                ZipEntry ze = zf.getEntry("fpa/core.dex");
-                if (ze == null) {
-                    // 不是 FPA 补丁包（或被二次打包抹掉了），直接走原版逻辑
-                    loaded = true;
-                    bootstrapLog("AppStubLoader", "no fpa/core.dex, run as stock");
-                    return;
-                }
-                try (InputStream is = zf.getInputStream(ze)) {
-                    dex = readAllBytes(is);
-                }
+            ClassLoader core_loader = ensureCoreDexLocked();
+            if (core_loader == null) {
+                loaded = true;
+                return;
             }
-
-            ClassLoader core_loader = loadDexInMemory(dex);
             Method core_init = core_loader.loadClass("fpa.core.CoreEntry").getMethod("loadAppInPack", ClassLoader.class, ApplicationInfo.class);
             core_init.invoke(null, AppEntry.class.getClassLoader(), appInfo);
 
