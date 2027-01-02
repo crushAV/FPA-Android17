@@ -36,15 +36,22 @@ public class NativeCalls {
     /**
      * Binder 层过签：拦截 libbinder 的 ioctl，原地改写 PM 查询应答。
      *
-     * @param target          目标应用包名
-     * @param hasCertCode     IPackageManager.hasSigningCertificate 的 transaction code，未知传 -1
-     * @param checkSigsCode   checkSignatures 的 transaction code，未知传 -1
-     * @param getInfoCode     getPackageInfo 的 transaction code，未知传 -1
-     * @param level           档位
+     * @param target              目标应用包名
+     * @param hasCertCode         IPackageManager.hasSigningCertificate 的 transaction code，未知传 -1
+     * @param checkSigsCode       checkSignatures 的 transaction code，未知传 -1
+     * @param getInfoCode         getPackageInfo 的 transaction code，未知传 -1
+     * @param getInfoVersionedCode getPackageInfoVersioned 的 transaction code，未知传 -1
+     * @param checkUidSigsCode    checkUidSignatures 的 transaction code，未知传 -1
+     * @param level               档位
      */
     public static native boolean enable_got_binder(String target, int hasCertCode,
                                                    int checkSigsCode, int getInfoCode,
-                                                   int level);
+                                                   int getInfoVersionedCode,
+                                                   int checkUidSigsCode, int level);
+    /**
+     * 从 IPackageManager$Stub 读取 TRANSACTION_* 静态字段，供 Java 反射失败时兜底。
+     */
+    public static native int read_pm_transaction_code(String fieldName);
     /**
      * GOTBinder 引擎的 seccomp 重定向：与 mix 档同一套 syscall 拦截，
      * 但不安装会替换 buffer 指针的旧 binder 实现。

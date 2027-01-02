@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <link.h>
 #include <linux/seccomp.h>
 #include <stdio.h>
 #include <string.h>
@@ -60,7 +61,21 @@ static bool test_seccomp_available() {
     return ret >= 0;
 }
 
+static int binder_mapped_cb(struct dl_phdr_info *info, size_t, void *) {
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') {
+        return 0;
+    }
+    const char *leaf = strrchr(info->dlpi_name, '/');
+    leaf = leaf == nullptr ? info->dlpi_name : leaf + 1;
+    return strcmp(leaf, "libbinder.so") == 0 ? 1 : 0;
+}
+
 static bool test_binder_loaded() {
+    // 早期 dlopen("libbinder.so") 受 linker namespace 影响可能失败，
+    // 但 libbinder 实际已在进程映射中；先看已加载模块，避免 caps 假阴性。
+    if (dl_iterate_phdr(binder_mapped_cb, nullptr) != 0) {
+        return true;
+    }
     void *handle = dlopen("libbinder.so", RTLD_NOW | RTLD_NOLOAD);
     if (handle != nullptr) {
         dlclose(handle);
@@ -75,21 +90,18 @@ static bool test_binder_loaded() {
 }
 
 const char *fpa_native_self_check() {
-    static char buffer[512];
-    static bool initialized = false;
-    if (!initialized) {
-        bool seccomp = test_seccomp_available();
-        bool user_notif = test_user_notif_supported();
-        bool binder = test_binder_loaded();
-        bool dobby = reinterpret_cast<uintptr_t>(&DobbyHook) != 0;
-        bool plt = true;
-        int api = android_get_device_api_level();
-        snprintf(buffer, sizeof(buffer),
-                 "seccomp=%d;dobby=%d;plt=%d;binder=%d;user_notif=%d;api=%d",
-                 seccomp ? 1 : 0, dobby ? 1 : 0, plt ? 1 : 0, binder ? 1 : 0,
-                 user_notif ? 1 : 0, api > 0 ? api : __ANDROID_API__);
-        initialized = true;
-    }
+    // 不缓存整串：binder 能力可能随进程加载阶段变化，每次重新探测。
+    static thread_local char buffer[512];
+    bool seccomp = test_seccomp_available();
+    bool user_notif = test_user_notif_supported();
+    bool binder = test_binder_loaded();
+    bool dobby = reinterpret_cast<uintptr_t>(&DobbyHook) != 0;
+    bool plt = true;
+    int api = android_get_device_api_level();
+    snprintf(buffer, sizeof(buffer),
+             "seccomp=%d;dobby=%d;plt=%d;binder=%d;user_notif=%d;api=%d",
+             seccomp ? 1 : 0, dobby ? 1 : 0, plt ? 1 : 0, binder ? 1 : 0,
+             user_notif ? 1 : 0, api > 0 ? api : __ANDROID_API__);
     return buffer;
 }
 

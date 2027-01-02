@@ -13,6 +13,7 @@
 #include "native_guard.h"
 
 #include <android/log.h>
+#include <atomic>
 #include <cerrno>
 #include <cinttypes>
 #include <cstdio>
@@ -454,11 +455,18 @@ std::string g_target_package;
 int g_has_signing_certificate_code = -1;
 int g_check_signatures_code = -1;
 int g_get_package_info_code = -1;
+int g_get_package_info_versioned_code = -1;
+int g_check_uid_signatures_code = -1;
 int g_level = 1;
+JavaVM *g_jvm = nullptr;
+jclass g_pm_sign_bypass_class = nullptr;
+jmethodID g_patch_package_info_reply_method = nullptr;
+std::atomic<uint32_t> g_match_log_count{0};
+std::atomic<uint32_t> g_patch_log_count{0};
 
 // ---------- 缓冲区访问 ----------
 
-bool range_readable(uintptr_t addr, size_t len) {
+bool range_accessible(uintptr_t addr, size_t len, bool need_write) {
     if (addr == 0 || len == 0 || addr + len < addr) {
         return false;
     }
@@ -476,13 +484,22 @@ bool range_readable(uintptr_t addr, size_t len) {
         if (sscanf(line, "%" SCNxPTR "-%" SCNxPTR " %7s", &start, &end, perms) != 3) {
             continue;
         }
-        if (addr >= start && want_end <= end && perms[0] == 'r') {
+        if (addr >= start && want_end <= end && perms[0] == 'r'
+                && (!need_write || perms[1] == 'w')) {
             ok = true;
             break;
         }
     }
     fclose(fp);
     return ok;
+}
+
+bool range_readable(uintptr_t addr, size_t len) {
+    return range_accessible(addr, len, false);
+}
+
+bool range_writable(uintptr_t addr, size_t len) {
+    return range_accessible(addr, len, true);
 }
 
 // ---------- 事务识别 ----------
@@ -553,18 +570,26 @@ bool data_contains_package(const binder_transaction_data *txn) {
     return false;
 }
 
+bool code_matches(int configured, uint32_t code) {
+    return configured > 0 && code == static_cast<uint32_t>(configured);
+}
+
 PmMethod classify(const binder_transaction_data *txn) {
     if (txn->data_size == 0 || txn->data.ptr.buffer == 0) {
         return PmMethod::None;
     }
     uint32_t code = txn->code;
-    if (g_has_signing_certificate_code < 0 && g_check_signatures_code < 0
-            && g_get_package_info_code < 0) {
+    if (g_has_signing_certificate_code <= 0 && g_check_signatures_code <= 0
+            && g_get_package_info_code <= 0
+            && g_get_package_info_versioned_code <= 0
+            && g_check_uid_signatures_code <= 0) {
         return PmMethod::None;
     }
-    bool is_pm_code = (code == static_cast<uint32_t>(g_has_signing_certificate_code))
-                      || (code == static_cast<uint32_t>(g_check_signatures_code))
-                      || (code == static_cast<uint32_t>(g_get_package_info_code));
+    bool is_pm_code = code_matches(g_has_signing_certificate_code, code)
+                      || code_matches(g_check_signatures_code, code)
+                      || code_matches(g_check_uid_signatures_code, code)
+                      || code_matches(g_get_package_info_code, code)
+                      || code_matches(g_get_package_info_versioned_code, code);
     if (!is_pm_code) {
         return PmMethod::None;
     }
@@ -574,10 +599,11 @@ PmMethod classify(const binder_transaction_data *txn) {
     if (!data_contains_package(txn)) {
         return PmMethod::None;
     }
-    if (code == static_cast<uint32_t>(g_has_signing_certificate_code)) {
+    if (code_matches(g_has_signing_certificate_code, code)) {
         return PmMethod::HasSigningCertificate;
     }
-    if (code == static_cast<uint32_t>(g_check_signatures_code)) {
+    if (code_matches(g_check_signatures_code, code)
+            || code_matches(g_check_uid_signatures_code, code)) {
         return PmMethod::CheckSignatures;
     }
     return PmMethod::GetPackageInfo;
@@ -685,6 +711,15 @@ bool scan_write_commands(binder_write_read *bwr) {
                 PmMethod method = classify(txn);
                 if (method != PmMethod::None) {
                     g_pending[txn->cookie] = {txn->code, method};
+                    uint32_t log_index = g_match_log_count.fetch_add(1);
+                    if (log_index < 8) {
+                        char detail[192];
+                        snprintf(detail, sizeof(detail),
+                                 "code=%u method=%d cookie=%" PRIu64,
+                                 txn->code, static_cast<int>(method),
+                                 static_cast<uint64_t>(txn->cookie));
+                        fpa_diag_log("gotbinder", "got_binder_match", "ok", detail);
+                    }
                 }
             }
         }
@@ -703,7 +738,8 @@ bool patch_int32_reply(const binder_transaction_data *txn, int32_t value) {
         return false;
     }
     uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
-    if (buf == 0 || !range_readable(buf, sizeof(int32_t) * 2)) {
+    if (buf == 0 || !range_readable(buf, sizeof(int32_t) * 2)
+            || !range_writable(buf, sizeof(int32_t) * 2)) {
         return false;
     }
     auto *ints = reinterpret_cast<int32_t *>(buf);
@@ -718,6 +754,78 @@ bool patch_int32_reply(const binder_transaction_data *txn, int32_t value) {
     }
     ints[1] = value;
     return true;
+}
+
+// getPackageInfo 的应答是变长 Parcel。复用 Java 侧 patchPackageInfoReply 重新序列化，
+// 只有结果不超过原 buffer 且不含 binder 对象时才原位回写，绝不替换 data.ptr.buffer。
+bool patch_package_info_reply_inplace(binder_transaction_data *txn) {
+    if (txn == nullptr || txn->data.ptr.buffer == 0 || txn->data_size == 0
+            || txn->data_size > 1024 * 1024 || txn->offsets_size != 0
+            || g_jvm == nullptr || g_pm_sign_bypass_class == nullptr
+            || g_patch_package_info_reply_method == nullptr) {
+        return false;
+    }
+    uintptr_t buf = static_cast<uintptr_t>(txn->data.ptr.buffer);
+    size_t size = static_cast<size_t>(txn->data_size);
+    if (!range_readable(buf, size) || !range_writable(buf, size)) {
+        return false;
+    }
+
+    JNIEnv *env = nullptr;
+    bool need_detach = false;
+    if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+            return false;
+        }
+        need_detach = true;
+    }
+
+    jbyteArray input = env->NewByteArray(static_cast<jsize>(size));
+    if (input == nullptr) {
+        if (need_detach) {
+            g_jvm->DetachCurrentThread();
+        }
+        return false;
+    }
+    env->SetByteArrayRegion(input, 0, static_cast<jsize>(size),
+                            reinterpret_cast<const jbyte *>(buf));
+    auto output = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+            g_pm_sign_bypass_class, g_patch_package_info_reply_method, input));
+    env->DeleteLocalRef(input);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (output != nullptr) {
+            env->DeleteLocalRef(output);
+        }
+        if (need_detach) {
+            g_jvm->DetachCurrentThread();
+        }
+        return false;
+    }
+    if (output == nullptr) {
+        if (need_detach) {
+            g_jvm->DetachCurrentThread();
+        }
+        return false;
+    }
+
+    jsize output_size = env->GetArrayLength(output);
+    bool result = false;
+    if (output_size > 0 && static_cast<size_t>(output_size) <= size) {
+        env->GetByteArrayRegion(output, 0, output_size,
+                                reinterpret_cast<jbyte *>(buf));
+        if (!env->ExceptionCheck()) {
+            txn->data_size = static_cast<binder_size_t>(output_size);
+            result = true;
+        } else {
+            env->ExceptionClear();
+        }
+    }
+    env->DeleteLocalRef(output);
+    if (need_detach) {
+        g_jvm->DetachCurrentThread();
+    }
+    return result;
 }
 
 // 读取方向各命令的数据长度；SIZE_MAX 表示未知，停止扫描。
@@ -786,28 +894,51 @@ void scan_read_commands(binder_write_read *bwr) {
 
         if (cmd == kBrReply) {
             uintptr_t txn_at = base + off + sizeof(uint32_t);
-            const auto *txn = reinterpret_cast<const binder_transaction_data *>(txn_at);
+            auto *txn = reinterpret_cast<binder_transaction_data *>(txn_at);
 
             auto it = g_pending.find(txn->cookie);
             if (it != g_pending.end()) {
                 PmMethod method = it->second.method;
                 g_pending.erase(it);
+                bool patched = false;
+                const char *method_name = "unknown";
                 if (method == PmMethod::HasSigningCertificate && g_level >= 1) {
-                    if (patch_int32_reply(txn, 1)) {
+                    method_name = "hasCert";
+                    patched = patch_int32_reply(txn, 1);
+                    if (patched) {
                         GOT_BINDER_INFO("hasSigningCertificate reply patched to 1");
                     } else {
                         GOT_BINDER_INFO("hasSigningCertificate reply not patched (size=%" PRIu64 ")",
                                         static_cast<uint64_t>(txn->data_size));
                     }
                 } else if (method == PmMethod::CheckSignatures && g_level >= 1) {
-                    if (patch_int32_reply(txn, 0)) {
+                    method_name = "checkSigs";
+                    patched = patch_int32_reply(txn, 0);
+                    if (patched) {
                         GOT_BINDER_INFO("checkSignatures reply patched to 0");
                     }
                 } else if (method == PmMethod::GetPackageInfo) {
-                    // getPackageInfo 的应答是变长 Parcel，内部含 PackageInfo 序列化数据。
-                    // 在这里就地改长度/字段需要精确重现 Parcel 布局，风险高于收益；
-                    // 签名替换已由 Java 层 PackageInfo(Parcel) hook 完成。
-                    GOT_BINDER_INFO("getPackageInfo reply observed, signing handled in java layer");
+                    method_name = "getInfo";
+                    patched = patch_package_info_reply_inplace(txn);
+                    if (patched) {
+                        GOT_BINDER_INFO("getPackageInfo reply patched in place");
+                    } else {
+                        GOT_BINDER_INFO("getPackageInfo reply skipped (size=%" PRIu64
+                                        " offsets=%" PRIu64 ")",
+                                        static_cast<uint64_t>(txn->data_size),
+                                        static_cast<uint64_t>(txn->offsets_size));
+                    }
+                }
+                uint32_t log_index = g_patch_log_count.fetch_add(1);
+                if (log_index < 8 && method != PmMethod::None) {
+                    char detail[192];
+                    snprintf(detail, sizeof(detail),
+                             "method=%s status=%s dataSize=%" PRIu64 " offsets=%" PRIu64,
+                             method_name, patched ? "ok" : "skipped",
+                             static_cast<uint64_t>(txn->data_size),
+                             static_cast<uint64_t>(txn->offsets_size));
+                    fpa_diag_log("gotbinder", "got_binder_patch",
+                                 patched ? "ok" : "skipped", detail);
                 }
             }
         }
@@ -829,14 +960,78 @@ int ioctl_proxy(int fd, unsigned long request, void *args) {
     return ret;
 }
 
-bool install(const std::string &target_package, int has_cert_code, int check_sigs_code,
-             int get_info_code, int level) {
+static int resolve_pm_transaction_code_jni(JNIEnv *env, const char *field_name) {
+    if (env == nullptr || field_name == nullptr) {
+        return -1;
+    }
+    jclass stub = env->FindClass("android/content/pm/IPackageManager$Stub");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return -1;
+    }
+    if (stub == nullptr) {
+        return -1;
+    }
+    jfieldID field = env->GetStaticFieldID(stub, field_name, "I");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(stub);
+        return -1;
+    }
+    if (field == nullptr) {
+        env->DeleteLocalRef(stub);
+        return -1;
+    }
+    jint value = env->GetStaticIntField(stub, field);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(stub);
+        return -1;
+    }
+    env->DeleteLocalRef(stub);
+    return value > 0 ? static_cast<int>(value) : -1;
+}
+
+static void load_java_helpers(JNIEnv *env) {
+    if (env == nullptr || g_pm_sign_bypass_class != nullptr) {
+        return;
+    }
+    env->GetJavaVM(&g_jvm);
+    jclass local_class = env->FindClass("fpa/core/signbypass/PMSignBypass");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    if (local_class == nullptr) {
+        return;
+    }
+    g_pm_sign_bypass_class = static_cast<jclass>(env->NewGlobalRef(local_class));
+    env->DeleteLocalRef(local_class);
+    if (g_pm_sign_bypass_class == nullptr) {
+        return;
+    }
+    g_patch_package_info_reply_method = env->GetStaticMethodID(
+            g_pm_sign_bypass_class, "patchPackageInfoReply", "([B)[B");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        g_patch_package_info_reply_method = nullptr;
+    }
+    GOT_BINDER_INFO("java getPackageInfo reply helper ready=%d",
+                    g_patch_package_info_reply_method != nullptr);
+}
+
+bool install(JNIEnv *env, const std::string &target_package, int has_cert_code,
+             int check_sigs_code, int get_info_code, int get_info_versioned_code,
+             int check_uid_signatures_code, int level) {
     std::lock_guard<std::mutex> guard(g_lock);
     g_target_package = target_package;
     g_has_signing_certificate_code = has_cert_code;
     g_check_signatures_code = check_sigs_code;
     g_get_package_info_code = get_info_code;
+    g_get_package_info_versioned_code = get_info_versioned_code;
+    g_check_uid_signatures_code = check_uid_signatures_code;
     g_level = level;
+    load_java_helpers(env);
 
     if (g_installed) {
         return true;
@@ -863,15 +1058,37 @@ bool install(const std::string &target_package, int has_cert_code, int check_sig
     g_installed = true;
     GOT_BINDER_LOG("got binder installed slot=%p target=%s level=%d",
                    reinterpret_cast<void *>(slot), g_target_package.c_str(), g_level);
-    fpa_diag_log("gotbinder", "hook_install", "ok", "shadow_verify_ok ioctl_got_patched=true");
+    char install_detail[224];
+    snprintf(install_detail, sizeof(install_detail),
+             "shadow_verify_ok ioctl_got_patched=true hasCert=%d checkSigs=%d getInfo=%d "
+             "getInfoVersioned=%d checkUidSigs=%d level=%d",
+             has_cert_code, check_sigs_code, get_info_code,
+             get_info_versioned_code, check_uid_signatures_code, level);
+    fpa_diag_log("gotbinder", "hook_install", "ok", install_detail);
     return true;
 }
 
 }  // namespace got_binder
 
+extern "C" __attribute__((used, visibility("default"))) jint
+fpa_read_pm_transaction_code(JNIEnv *env, jclass, jstring field_name) {
+    if (env == nullptr || field_name == nullptr) {
+        return -1;
+    }
+    const char *chars = env->GetStringUTFChars(field_name, nullptr);
+    if (chars == nullptr) {
+        return -1;
+    }
+    int value = got_binder::resolve_pm_transaction_code_jni(env, chars);
+    env->ReleaseStringUTFChars(field_name, chars);
+    return value;
+}
+
 extern "C" __attribute__((used, visibility("default"))) jboolean
 fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
-                      jint check_sigs_code, jint get_info_code, jint level) {
+                      jint check_sigs_code, jint get_info_code,
+                      jint get_info_versioned_code, jint check_uid_signatures_code,
+                      jint level) {
     if (target == nullptr) {
         return JNI_FALSE;
     }
@@ -880,7 +1097,29 @@ fpa_got_binder_enable(JNIEnv *env, jclass, jstring target, jint has_cert_code,
     if (chars != nullptr) {
         env->ReleaseStringUTFChars(target, chars);
     }
-    bool ok = got_binder::install(package, has_cert_code, check_sigs_code,
-                                  get_info_code, level);
+    // Java 侧解析失败时由 JNI 直接读 IPackageManager$Stub 静态字段兜底。
+    if (has_cert_code <= 0) {
+        has_cert_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_hasSigningCertificate");
+    }
+    if (check_sigs_code <= 0) {
+        check_sigs_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_checkSignatures");
+    }
+    if (get_info_code <= 0) {
+        get_info_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_getPackageInfo");
+    }
+    if (get_info_versioned_code <= 0) {
+        get_info_versioned_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_getPackageInfoVersioned");
+    }
+    if (check_uid_signatures_code <= 0) {
+        check_uid_signatures_code = got_binder::resolve_pm_transaction_code_jni(
+                env, "TRANSACTION_checkUidSignatures");
+    }
+    bool ok = got_binder::install(env, package, has_cert_code, check_sigs_code,
+                                  get_info_code, get_info_versioned_code,
+                                  check_uid_signatures_code, level);
     return ok ? JNI_TRUE : JNI_FALSE;
 }

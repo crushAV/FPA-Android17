@@ -46,36 +46,23 @@ class StrongSignBypass extends BaseNativeSignBypass {
             FPAHook.log0(TAG, "seccomp unavailable, continue with java + got binder fallback");
         }
 
-        int hasCertCode = transactionCode("hasSigningCertificate");
-        int checkSigsCode = transactionCode("checkSignatures");
-        int getInfoCode = transactionCode("getPackageInfo");
+        PackageTransactionCodes codes = PackageTransactionCodes.resolve();
+        String codeStatus = codes.allResolved() ? "ok" : "degraded";
+        DiagnosticEvents.record("bypass", "transaction_codes", codeStatus, codes.describe());
         try {
             boolean binderOk = NativeCalls.enable_got_binder(AppEnv.packageName,
-                    hasCertCode, checkSigsCode, getInfoCode, AppEnv.BYPASS_SIGN_STRONG);
-            DiagnosticEvents.record("bypass", "got_binder_hook", binderOk ? "ok" : "failed",
+                    codes.hasSigningCertificate, codes.checkSignatures,
+                    codes.getPackageInfo, codes.getPackageInfoVersioned,
+                    codes.checkUidSignatures, AppEnv.BYPASS_SIGN_STRONG);
+            String hookStatus = binderOk && codes.allResolved() ? "ok"
+                    : (binderOk ? "degraded" : "failed");
+            DiagnosticEvents.record("bypass", "got_binder_hook", hookStatus,
                     "engine=fpa type=" + AppEnv.BYPASS_SIGN_STRONG
-                            + " hasCert=" + hasCertCode + " checkSigs=" + checkSigsCode
-                            + " getInfo=" + getInfoCode);
+                            + " " + codes.describe());
             FPAHook.log0(TAG, "binder=" + binderOk
-                    + " hasCert=" + hasCertCode
-                    + " checkSigs=" + checkSigsCode
-                    + " getInfo=" + getInfoCode);
+                    + " " + codes.describe());
         } catch (UnsatisfiedLinkError e) {
             FPAHook.log0(TAG, "binder entry missing: " + e);
-        }
-    }
-
-    /**
-     * 读 IPackageManager$Stub 的 TRANSACTION_ 常量；取不到返回 -1。
-     */
-    private static int transactionCode(String method) {
-        String field = "TRANSACTION_" + method;
-        try {
-            Class<?> stub = Class.forName("android.content.pm.IPackageManager$Stub");
-            return stub.getDeclaredField(field).getInt(null);
-        } catch (Throwable t) {
-            FPAHook.log0(TAG, "read " + field + " failed: " + t);
-            return -1;
         }
     }
 }

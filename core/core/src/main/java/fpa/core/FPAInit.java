@@ -71,6 +71,7 @@ public class FPAInit {
             AppUtils.remoteOATFiles(AppEnv.packageName);
 
             performFPAConfig();
+            recordHardeningShell();
             DiagnosticEvents.installCrashRecorder();
             DiagnosticEvents.record("init", "config_ready", "ok",
                     "standalone=" + AppEnv.standalone
@@ -136,6 +137,42 @@ public class FPAInit {
 
         }catch (Throwable e){
             FPAHook.log0(TAG,"create app failed " + Log.getStackTraceString(e));
+        }
+    }
+
+    /**
+     * 记录目标包原本的 appComponentFactory（加固壳入口）以便按样本定位问题。
+     * 只做诊断，不根据厂商名改变过签行为。
+     */
+    private static void recordHardeningShell() {
+        try {
+            String factory = AppEnv.baseApp == null ? null : AppEnv.baseApp.appComponentFactory;
+            if (factory == null || factory.trim().isEmpty()) {
+                DiagnosticEvents.record("init", "hardening_shell", "none", "factory=none");
+                return;
+            }
+            factory = factory.trim();
+            String lower = factory.toLowerCase(java.util.Locale.ROOT);
+            String vendor;
+            if (lower.startsWith("s.h.e.l.l.")
+                    || lower.startsWith("com.stub.stubapp")
+                    || lower.startsWith("com.qihoo.")) {
+                vendor = "360";
+            } else if (lower.startsWith("com.secneo.")) {
+                vendor = "bangcle";
+            } else if (lower.startsWith("com.tencent.stubshell")) {
+                vendor = "tencent";
+            } else if (lower.startsWith("com.shell.")
+                    || lower.startsWith("com.ijiami.")
+                    || lower.startsWith("com.secshell.")) {
+                vendor = "ijiami";
+            } else {
+                vendor = "unknown";
+            }
+            DiagnosticEvents.record("init", "hardening_shell", "detected",
+                    "vendor=" + vendor + " factory=" + factory);
+        } catch (Throwable t) {
+            FPAHook.log0(TAG, "record hardening shell failed: " + t);
         }
     }
 
