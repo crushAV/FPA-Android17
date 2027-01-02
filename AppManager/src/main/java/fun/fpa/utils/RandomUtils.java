@@ -32,50 +32,44 @@
 
 package fun.fpa.utils;
 
-import java.util.Random;
+import java.security.SecureRandom;
 
 /**
  * RandomUtils 工具类，负责通用辅助逻辑。
  */
 public class RandomUtils {
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String ALPHANUMERIC = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    private static final String LOWERCASE = "abcdefghijklmnopqrstuvwxyz";
+    private static final String LOWERCASE_DIGITS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+    private static String randomString(int length, String alphabet) {
+        if (length <= 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+        }
+        return sb.toString();
+    }
+
     /**
      * 获取RandomString相关信息。
      */
     public static String getRandomString(int length) {
-        String str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        Random random = new Random();
-        StringBuffer sb = new StringBuffer();
-        for (int i = 0; i < length; i++) {
-            int number = random.nextInt(62);
-            sb.append(str.charAt(number));
-        }
-        return sb.toString();
+        return randomString(length, ALPHANUMERIC);
     }
     /**
      * 获取RandomString0相关信息。
      */
     public static String getRandomString0(int length) {
-        String str = "abcdefghijklmnopqrstuvwxyz";
-        Random random = new Random();
-        StringBuffer sb = new StringBuffer();
-        for (int i = 0; i < length; i++) {
-            int number = random.nextInt(str.length() - 1);
-            sb.append(str.charAt(number));
-        }
-
-        return sb.toString();
+        return randomString(length, LOWERCASE);
     }
     /**
      * 获取RandomString2相关信息。
      */
     public static String getRandomString2(int length) {
-        String str = "abcdefghijklmnopqrstuvwxyz0123456789";
-        Random random = new Random();
-        StringBuffer sb = new StringBuffer();
-        for (int i = 0; i < length; i++) {
-            int number = random.nextInt(str.length() - 1);
-            sb.append(str.charAt(number));
-        }
-        return sb.toString();
+        return randomString(length, LOWERCASE_DIGITS);
     }
 }

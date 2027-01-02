@@ -8,10 +8,13 @@ import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
@@ -56,6 +59,8 @@ public final class RepoCache {
     private static final String KEY_PAYLOAD = "payload";
     private static final String CACHE_FILE = "repo_modules_v2.json.gz";
     private static final long REFRESH_DEBOUNCE_MS = 15_000L;
+    /** 仓库索引解压后当前约 20MB；上限留足增长空间，防止异常响应把内存撑爆。 */
+    private static final long MAX_INDEX_BYTES = 64L * 1024 * 1024;
 
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .connectTimeout(Duration.ofSeconds(20))
@@ -220,7 +225,17 @@ public final class RepoCache {
                         continue;
                     }
                     ResponseBody body = response.body();
-                    payload = body != null ? body.string() : null;
+                    if (body == null) {
+                        lastError = "empty response body";
+                        continue;
+                    }
+                    if (body.contentLength() > MAX_INDEX_BYTES) {
+                        lastError = "response too large";
+                        continue;
+                    }
+                    try (InputStream input = body.byteStream()) {
+                        payload = readLimitedUtf8(input, MAX_INDEX_BYTES);
+                    }
                 }
                 if (payload == null || payload.isEmpty()) {
                     lastError = "empty response";
@@ -245,6 +260,56 @@ public final class RepoCache {
         }
         sLastError = lastError != null ? lastError : "unknown error";
         return null;
+    }
+
+    private static String readLimitedUtf8(InputStream input, long maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new IOException("repo index exceeds limit: " + maxBytes + " bytes");
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toString(StandardCharsets.UTF_8.name());
+    }
+
+    private static final class LimitedInputStream extends FilterInputStream {
+        private final long limit;
+        private long count;
+
+        LimitedInputStream(InputStream in, long limit) {
+            super(in);
+            this.limit = limit;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = super.read();
+            if (value != -1) {
+                addCount(1);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int read = super.read(b, off, len);
+            if (read > 0) {
+                addCount(read);
+            }
+            return read;
+        }
+
+        private void addCount(int delta) throws IOException {
+            count += delta;
+            if (count > limit) {
+                throw new IOException("repo cache exceeds limit: " + limit + " bytes");
+            }
+        }
     }
 
     private static File cacheFile(Context context) {
@@ -279,7 +344,8 @@ public final class RepoCache {
         try (FileInputStream fis = new FileInputStream(file);
              BufferedInputStream bis = new BufferedInputStream(fis);
              GZIPInputStream gz = new GZIPInputStream(bis);
-             InputStreamReader reader = new InputStreamReader(gz, StandardCharsets.UTF_8)) {
+             InputStream limited = new LimitedInputStream(gz, MAX_INDEX_BYTES);
+             InputStreamReader reader = new InputStreamReader(limited, StandardCharsets.UTF_8)) {
             return parse(context, reader);
         } catch (Throwable t) {
             Log.w(TAG, "load repo cache failed", t);

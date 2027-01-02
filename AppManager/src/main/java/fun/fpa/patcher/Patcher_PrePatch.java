@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -37,16 +38,10 @@ public class Patcher_PrePatch {
         Async.runLoading(context, operator -> {
             operator.setText(context.getString(R.string.patch_preprocessing_apk));
 
+            File runDir = null;
             if (PMUtils.isapks(input_base_apk)){
-                String pkg_dec_cache_path = context.getCacheDir() + "/pre_init_apks/";
-                File preInitDir = new File(pkg_dec_cache_path);
-                if (preInitDir.exists()) {
-                    FileUtils.delete(preInitDir);
-                }
-                if (!preInitDir.exists() && !preInitDir.mkdirs()) {
-                    throw new IllegalStateException("Failed to create pre_init_apks cache");
-                }
-                String canonicalDir = preInitDir.getCanonicalPath();
+                runDir = createRunDir(context);
+                String canonicalDir = runDir.getCanonicalPath();
                 String baseApkPath = null;
                 newConfig.splitApkPaths = new ArrayList<>();
                 try (ZipFile zf = new ZipFile(input_base_apk)) {
@@ -58,7 +53,7 @@ public class Patcher_PrePatch {
                         // apks 里可能混着 toc.pb 等非 APK 条目，只解 apk；
                         // 同时拒绝 ../ 和绝对路径，避免写到缓存目录之外。
                         if (!name.endsWith(".apk")) continue;
-                        File targetFile = new File(preInitDir, name);
+                        File targetFile = new File(runDir, name);
                         String canonicalTarget = targetFile.getCanonicalPath();
                         if (!canonicalTarget.startsWith(canonicalDir + File.separator)) {
                             continue;
@@ -105,14 +100,18 @@ public class Patcher_PrePatch {
                     }
                 }catch (Exception ignored){ }
 
-                restoreEmbeddedModules(context, newConfig);
+                if (runDir == null) {
+                    runDir = createRunDir(context);
+                }
+                restoreEmbeddedModules(context, newConfig, runDir);
 
                 try (ZipFile zf = new ZipFile(newConfig.sourceApkPath)) {
                     ZipEntry ze = zf.getEntry("fpa/o_app.apk");
                     if (ze != null) {
-                        String mCache = context.getCacheDir().getAbsolutePath() + "/o_app_temp.apk";
+                        File mCacheFile = new File(runDir, "o_app_temp.apk");
+                        String mCache = mCacheFile.getAbsolutePath();
                         try (InputStream is = zf.getInputStream(ze);
-                             OutputStream os = new FileOutputStream(mCache)) {
+                             OutputStream os = new FileOutputStream(mCacheFile)) {
                             DataUtils.copyStream(is, os);
                         }
                         newConfig.extra_app_apk_path = mCache;
@@ -125,11 +124,38 @@ public class Patcher_PrePatch {
     }
 
     /**
+     * 每次预处理使用独立缓存目录，避免连续/并行 Patch 共用固定文件名时互相截断。
+     * 只顺带清理超过 24 小时的旧目录，不能动仍在被下游 Activity 使用的本次或其它会话目录。
+     */
+    private static File createRunDir(Context context) {
+        File root = new File(context.getCacheDir(), "pre_init_apks");
+        if (!root.exists() && !root.mkdirs() && !root.isDirectory()) {
+            throw new IllegalStateException("Failed to create pre_init_apks cache");
+        }
+        long cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L;
+        File[] stale = root.listFiles();
+        if (stale != null) {
+            for (File child : stale) {
+                if (child != null && child.isDirectory() && child.lastModified() < cutoff) {
+                    FileUtils.delete(child);
+                }
+            }
+        }
+        String name = "run_" + System.currentTimeMillis() + "_"
+                + UUID.randomUUID().toString().substring(0, 8);
+        File runDir = new File(root, name);
+        if (!runDir.mkdirs() && !runDir.isDirectory()) {
+            throw new IllegalStateException("Failed to create patch run cache: " + runDir);
+        }
+        return runDir;
+    }
+
+    /**
      * 重新 Patch 时恢复上次内置的模块清单，避免独立模式产物丢掉已选模块。
      */
-    private static void restoreEmbeddedModules(Context context, PatchConfig config){
+    private static void restoreEmbeddedModules(Context context, PatchConfig config, File runDir){
         if (!config.standalone) return;
-        File dir = new File(context.getCacheDir(), "embed_restore");
+        File dir = new File(runDir, "embed_restore");
         if (dir.exists()) {
             FileUtils.delete(dir);
         }

@@ -66,77 +66,139 @@ public class FPAInit {
      * 串起 FPA 的完整初始化流程，包括配置读取、类加载器调整、Native 能力与模块加载。
      */
     public static void startInit(){
+        int[] failures = {0};
         try {
-            AppUtils.removeProfileFiles(AppEnv.packageName);
-            AppUtils.remoteOATFiles(AppEnv.packageName);
+            runStage("profile_cleanup", () -> {
+                AppUtils.removeProfileFiles(AppEnv.packageName);
+                AppUtils.remoteOATFiles(AppEnv.packageName);
+            }, failures);
 
-            performFPAConfig();
-            recordHardeningShell();
-            DiagnosticEvents.installCrashRecorder();
-            DiagnosticEvents.record("init", "config_ready", "ok",
-                    "standalone=" + AppEnv.standalone
-                            + " engine=" + AppEnv.sign_bypass_engine
-                            + " type=" + AppEnv.sign_bypass_type
-                            + " alias=" + BypassAlias.describeType(
-                                    AppEnv.sign_bypass_engine, AppEnv.sign_bypass_type)
-                            + " snapshot=" + (AppEnv.signatureSnapshot == null
-                                    ? "none" : AppEnv.signatureSnapshot.describe()));
-            FPAHook.log0(TAG, "config ready, standalone=" + AppEnv.standalone
-                    + ", engine=" + AppEnv.sign_bypass_engine
-                    + ", type=" + AppEnv.sign_bypass_type);
-            MessageQueueCompat.probeAndRecord();
-            initHookCore();
-            FPAHook.log0(TAG, "hook core ready");
-            preDeopt();
-            FPAHook.log0(TAG, "pre-deopt done");
+            boolean configReady = runStage("config", FPAInit::performFPAConfig, failures);
+            runStage("hardening_shell", FPAInit::recordHardeningShell, failures);
+            runStage("crash_recorder", DiagnosticEvents::installCrashRecorder, failures);
+            if (configReady) {
+                DiagnosticEvents.record("init", "config_ready", "ok",
+                        "standalone=" + AppEnv.standalone
+                                + " engine=" + AppEnv.sign_bypass_engine
+                                + " type=" + AppEnv.sign_bypass_type
+                                + " alias=" + BypassAlias.describeType(
+                                        AppEnv.sign_bypass_engine, AppEnv.sign_bypass_type)
+                                + " snapshot=" + (AppEnv.signatureSnapshot == null
+                                        ? "none" : AppEnv.signatureSnapshot.describe()));
+                FPAHook.log0(TAG, "config ready, standalone=" + AppEnv.standalone
+                        + ", engine=" + AppEnv.sign_bypass_engine
+                        + ", type=" + AppEnv.sign_bypass_type);
+            } else {
+                FPAHook.log0(TAG, "config unavailable, continue with defaults");
+            }
 
-            if (AppEnv.dynamicMode && AppEnv.packageName.equals(AppEnv.processName)){
-                try {
+            runStage("message_queue_probe", MessageQueueCompat::probeAndRecord, failures);
+            boolean hookReady = runStage("hook_core", FPAInit::initHookCore, failures);
+            if (hookReady) {
+                FPAHook.log0(TAG, "hook core ready");
+                runStage("pre_deopt", FPAInit::preDeopt, failures);
+            } else {
+                FPAHook.log0(TAG, "hook core unavailable, skip pre-deopt");
+            }
+
+            boolean dynamicMain = AppEnv.dynamicMode
+                    && AppEnv.packageName != null
+                    && AppEnv.packageName.equals(AppEnv.processName);
+            boolean contextReady = false;
+            boolean coreReady = false;
+            if (dynamicMain) {
+                boolean switched = runStage("dynamic_switch", () -> {
                     getApplicationInfo();
                     initClassLoaderInject();
-                    loadFPALib();
-                    injectFileProviderDexFile();
-                    FPAHook.log0(TAG,"switch app success ");
-                }catch (Throwable t){
-                    FPAHook.log0(TAG,"switch app failed " + Log.getStackTraceString(t));
+                }, failures);
+                contextReady = switched && AppEnv.appContext != null;
+                if (contextReady) {
+                    coreReady = runStage("native_core", FPAInit::loadFPALib, failures);
+                    runStage("inject_fp_dex", FPAInit::injectFileProviderDexFile, failures);
+                    if (coreReady) {
+                        FPAHook.log0(TAG, "switch app success");
+                    }
                 }
-            }else {
-                createAppContext();
-                loadFPALib();
+            } else {
+                contextReady = runStage("app_context", FPAInit::createAppContext, failures);
+                if (contextReady) {
+                    coreReady = runStage("native_core", FPAInit::loadFPALib, failures);
+                }
             }
 
             // 独立模式：补丁包脱离管理器运行，启动期完全不碰 fun.fpa 的 ContentProvider，
             // 避免设备上没装管理器时在这里卡住或抛异常。
-            if (AppEnv.appContext != null && !AppEnv.standalone) {
-                RemoteAccessBridge.initialize(AppEnv.appContext);
+            if (contextReady && AppEnv.appContext != null && !AppEnv.standalone) {
+                runStage("remote_bridge", () -> RemoteAccessBridge.initialize(AppEnv.appContext), failures);
             }
 
-            createFakeInstrumentation();
-
-            if (AppEnv.baseApp.appComponentFactory != null){
-                try {
-                    AppEnv.appClassLoader.loadClass(AppEnv.baseApp.appComponentFactory);
-                }catch (Exception ignored){ }
+            if (contextReady && AppEnv.appContext != null) {
+                runStage("fake_instrumentation", FPAInit::createFakeInstrumentation, failures);
+            } else {
+                FPAHook.log0(TAG, "app context unavailable, skip instrumentation replacement");
             }
 
+            if (AppEnv.baseApp != null && AppEnv.appClassLoader != null
+                    && AppEnv.baseApp.appComponentFactory != null) {
+                runStage("preload_component_factory", () -> AppEnv.appClassLoader.loadClass(
+                        AppEnv.baseApp.appComponentFactory), failures);
+            }
 
-            ModuleLoader.preloadWrapperDexes();
+            runStage("preload_wrapper_dex", ModuleLoader::preloadWrapperDexes, failures);
             // 必须在 loadNativeBypass 之前：重定向开启后 selfApk 路径读到的是原包，
             // 里面的 fpa/modules.json 和模块 apk 都取不到，内置模块会静默变 0 个。
-            EmbeddedModuleProvider.preload();
-            loadNativeBypass();
-            verifySelfApkRedirect();
-            DiagnosticEvents.record("init", "startup_complete", "ok",
-                    "activeEngine=" + SignBypass.lastActiveEngine
-                            + " activeType=" + SignBypass.lastActiveType
-                            + " code=" + SignBypass.lastDiagnosticCode);
-            refreshScopeModulePaths();
+            runStage("preload_embedded_modules", EmbeddedModuleProvider::preload, failures);
 
-            showDebugBuildToast();
-            initModules();
+            if (contextReady && coreReady) {
+                runStage("native_bypass", FPAInit::loadNativeBypass, failures);
+                runStage("redirect_verify", FPAInit::verifySelfApkRedirect, failures);
+                DiagnosticEvents.record("init", "startup_complete",
+                        failures[0] == 0 ? "ok" : "degraded",
+                        "failedStages=" + failures[0]
+                                + " activeEngine=" + SignBypass.lastActiveEngine
+                                + " activeType=" + SignBypass.lastActiveType
+                                + " code=" + SignBypass.lastDiagnosticCode);
+                runStage("refresh_scope_paths", FPAInit::refreshScopeModulePaths, failures);
+            } else {
+                DiagnosticEvents.record("init", "startup_complete", "degraded",
+                        "failedStages=" + failures[0]
+                                + " contextReady=" + contextReady
+                                + " coreReady=" + coreReady);
+                FPAHook.log0(TAG, "startup degraded: contextReady=" + contextReady
+                        + " coreReady=" + coreReady);
+            }
 
+            runStage("debug_toast", FPAInit::showDebugBuildToast, failures);
+            if (contextReady && AppEnv.appContext != null) {
+                runStage("init_modules", FPAInit::initModules, failures);
+            } else {
+                FPAHook.log0(TAG, "app context unavailable, skip module loading");
+            }
         }catch (Throwable e){
             FPAHook.log0(TAG,"create app failed " + Log.getStackTraceString(e));
+            DiagnosticEvents.record("init", "fatal", "failed",
+                    e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()));
+        }
+    }
+
+    private interface InitStage {
+        void run() throws Throwable;
+    }
+
+    private static boolean runStage(String name, InitStage stage, int[] failures) {
+        try {
+            stage.run();
+            return true;
+        } catch (Throwable t) {
+            failures[0]++;
+            FPAHook.log0(TAG, "init stage failed: " + name + "\n" + Log.getStackTraceString(t));
+            String detail = t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage());
+            if (detail.length() > 240) {
+                detail = detail.substring(0, 240);
+            }
+            DiagnosticEvents.record("init", "stage_" + name, "failed", detail);
+            return false;
         }
     }
 
@@ -201,29 +263,31 @@ public class FPAInit {
      * 构造替代 Instrumentation 并回写到 ActivityThread，确保应用创建流程仍可控。
      */
     @SuppressLint({"SoonBlockedPrivateApi", "DiscouragedPrivateApi"})
-    private static void createFakeInstrumentation() {
-        try {
-            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
-            Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+    private static void createFakeInstrumentation() throws Throwable {
+        Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+        Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
 
-            Instrumentation instrumentation = new Instrumentation();
-            // mThread / mAppContext 声明在 Instrumentation 上，不随子类变化。
-            Class<?> instrumentationClz = Instrumentation.class;
+        Instrumentation instrumentation = new Instrumentation();
+        // mThread / mAppContext 声明在 Instrumentation 上，不随子类变化。
+        Class<?> instrumentationClz = Instrumentation.class;
 
-            Field mThreadField = findObjectField(instrumentationClz, "mThread");
-            mThreadField.setAccessible(true);
-            mThreadField.set(instrumentation, activityThread);
-
-            Field mAppContextField = findObjectField(instrumentationClz, "mAppContext");
-            mAppContextField.setAccessible(true);
-            mAppContextField.set(instrumentation, AppEnv.appContext);
-
-            Field mInstruemntationField = activityThreadClz.getDeclaredField("mInstrumentation");
-            mInstruemntationField.setAccessible(true);
-            mInstruemntationField.set(activityThread, instrumentation);
-        }catch (Exception e){
-            throw new ExceptionInInitializerError("FPA初始化失败!!!\n" + e);
+        Field mThreadField = findObjectField(instrumentationClz, "mThread");
+        if (mThreadField == null) {
+            throw new IllegalStateException("Instrumentation.mThread not found");
         }
+        mThreadField.setAccessible(true);
+        mThreadField.set(instrumentation, activityThread);
+
+        Field mAppContextField = findObjectField(instrumentationClz, "mAppContext");
+        if (mAppContextField == null) {
+            throw new IllegalStateException("Instrumentation.mAppContext not found");
+        }
+        mAppContextField.setAccessible(true);
+        mAppContextField.set(instrumentation, AppEnv.appContext);
+
+        Field mInstruemntationField = activityThreadClz.getDeclaredField("mInstrumentation");
+        mInstruemntationField.setAccessible(true);
+        mInstruemntationField.set(activityThread, instrumentation);
     }
 
     /**
@@ -318,25 +382,33 @@ public class FPAInit {
     /**
      * 基于当前 ActivityThread 和 LoadedApk 创建可用的应用 Context。
      */
-    private static void createAppContext(){
-        try {
-            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
-            Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+    private static void createAppContext() throws Throwable {
+        Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+        Object activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
 
-            Field mBoundApplicationField = findObjectField(activityThreadClz, "mBoundApplication");
-            mBoundApplicationField.setAccessible(true);
-            Object mBoundApplication = mBoundApplicationField.get(activityThread);
+        Field mBoundApplicationField = findObjectField(activityThreadClz, "mBoundApplication");
+        if (mBoundApplicationField == null || activityThread == null) {
+            throw new IllegalStateException("ActivityThread.mBoundApplication not found");
+        }
+        mBoundApplicationField.setAccessible(true);
+        Object mBoundApplication = mBoundApplicationField.get(activityThread);
+        if (mBoundApplication == null) {
+            throw new IllegalStateException("ActivityThread.mBoundApplication is null");
+        }
 
-            Field loadedApkField = findObjectField(mBoundApplication.getClass(), "info");
-            loadedApkField.setAccessible(true);
-            Object loadedApk = loadedApkField.get(mBoundApplication);
+        Field loadedApkField = findObjectField(mBoundApplication.getClass(), "info");
+        if (loadedApkField == null) {
+            throw new IllegalStateException("mBoundApplication.info not found");
+        }
+        loadedApkField.setAccessible(true);
+        Object loadedApk = loadedApkField.get(mBoundApplication);
 
-            Class<?> contextImplClz = Class.forName("android.app.ContextImpl");
-            Method createAppContext = HiddenApiBypass.getDeclaredMethod(contextImplClz,"createAppContext",activityThreadClz,  LoadedApk.class);
-            createAppContext.setAccessible(true);
-            AppEnv.appContext = (Context) createAppContext.invoke(null, activityThread, loadedApk);
-        }catch (Exception e){
-            throw new ExceptionInInitializerError("FPA初始化失败!!!\n" + e);
+        Class<?> contextImplClz = Class.forName("android.app.ContextImpl");
+        Method createAppContext = HiddenApiBypass.getDeclaredMethod(contextImplClz,"createAppContext",activityThreadClz,  LoadedApk.class);
+        createAppContext.setAccessible(true);
+        AppEnv.appContext = (Context) createAppContext.invoke(null, activityThread, loadedApk);
+        if (AppEnv.appContext == null) {
+            throw new IllegalStateException("ContextImpl.createAppContext returned null");
         }
     }
     /**
@@ -345,6 +417,9 @@ public class FPAInit {
     private static void setFieldValue(Object obj, String fieldName, Object value) {
         try {
             Field field = findObjectField(obj.getClass(), fieldName);
+            if (field == null) {
+                throw new IllegalStateException("field not found: " + fieldName);
+            }
             field.setAccessible(true);
             field.set(obj, value);
         } catch (Exception e) {
@@ -357,6 +432,9 @@ public class FPAInit {
     private static void switchField(Object fromObj, Object toObj, String name){
         try {
             Field field = findObjectField(fromObj.getClass(), name);
+            if (field == null) {
+                throw new IllegalStateException("field not found: " + name);
+            }
             field.setAccessible(true);
             Object value = field.get(fromObj);
             field.set(toObj, value);
@@ -367,24 +445,38 @@ public class FPAInit {
     /**
      * 从 ActivityThread 的绑定信息中提取当前进程的 ApplicationInfo 与 LoadedApk。
      */
-    private static void getApplicationInfo() {
-        try {
-            Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
-            activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
-            Field mmAppBindDataField = findObjectField(Class.forName("android.app.ActivityThread"), "mBoundApplication");
-            mmAppBindDataField.setAccessible(true);
-            Object mAppBindData = mmAppBindDataField.get(activityThread);
+    private static void getApplicationInfo() throws Throwable {
+        Class<?> activityThreadClz = Class.forName("android.app.ActivityThread");
+        activityThread = HiddenApiBypass.getDeclaredMethod(activityThreadClz,"currentActivityThread").invoke(null);
+        if (activityThread == null) {
+            throw new IllegalStateException("ActivityThread.currentActivityThread returned null");
+        }
+        Field mmAppBindDataField = findObjectField(activityThreadClz, "mBoundApplication");
+        if (mmAppBindDataField == null) {
+            throw new IllegalStateException("ActivityThread.mBoundApplication not found");
+        }
+        mmAppBindDataField.setAccessible(true);
+        Object mAppBindData = mmAppBindDataField.get(activityThread);
+        if (mAppBindData == null) {
+            throw new IllegalStateException("ActivityThread.mBoundApplication is null");
+        }
 
-            Field loadedApkField = findObjectField(mAppBindData.getClass(), "info");
-            loadedApkField.setAccessible(true);
-            loadedApk = (LoadedApk) loadedApkField.get(mAppBindData);
+        Field loadedApkField = findObjectField(mAppBindData.getClass(), "info");
+        if (loadedApkField == null) {
+            throw new IllegalStateException("mBoundApplication.info not found");
+        }
+        loadedApkField.setAccessible(true);
+        loadedApk = (LoadedApk) loadedApkField.get(mAppBindData);
 
-            Field infoField = findObjectField(mAppBindData.getClass(), "appInfo");
-            infoField.setAccessible(true);
+        Field infoField = findObjectField(mAppBindData.getClass(), "appInfo");
+        if (infoField == null) {
+            throw new IllegalStateException("mBoundApplication.appInfo not found");
+        }
+        infoField.setAccessible(true);
 
-            selfApplicationInfo =  (ApplicationInfo) infoField.get(mAppBindData);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+        selfApplicationInfo = (ApplicationInfo) infoField.get(mAppBindData);
+        if (selfApplicationInfo == null) {
+            throw new IllegalStateException("mBoundApplication.appInfo is null");
         }
     }
     /**
@@ -393,6 +485,9 @@ public class FPAInit {
     private static Object getObjectField(Object obj, String fieldName) {
         try {
             Field field = findObjectField(obj.getClass(), fieldName);
+            if (field == null) {
+                throw new IllegalStateException("field not found: " + fieldName);
+            }
             field.setAccessible(true);
             return field.get(obj);
         } catch (Exception e) {

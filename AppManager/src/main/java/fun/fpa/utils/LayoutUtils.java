@@ -5,9 +5,7 @@ package fun.fpa.utils;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.graphics.Point;
 import android.graphics.Rect;
-import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -58,14 +56,11 @@ public class LayoutUtils {
      * 获取ScreenHeightW相关信息。
      */
     public static int getScreenHeightW(Window window) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Rect rect = window.getWindowManager().getCurrentWindowMetrics().getBounds();
-            return rect.height();
-        }else {
-            Point point = new Point();
-            window.getWindowManager().getDefaultDisplay().getSize(point);
-            return point.y;
+        if (window == null || window.getWindowManager() == null) {
+            return 0;
         }
+        Rect rect = window.getWindowManager().getCurrentWindowMetrics().getBounds();
+        return rect.height();
     }
     /**
      * 查找ParentViewByClass相关内容。
@@ -114,17 +109,16 @@ public class LayoutUtils {
         boolean visibleRect = v.getGlobalVisibleRect(rect);
 
         if (visibleRect) {
-            Point point = new Point();
             Context baseContext = v.getContext();
             if (!(baseContext instanceof Activity) && (baseContext instanceof ContextWrapper)) {
                 baseContext = ((ContextWrapper)baseContext).getBaseContext();
             }
 
-
-            if (baseContext instanceof Activity) {
-                ((Activity) baseContext).getWindowManager().getDefaultDisplay().getSize(point);
-
-                return rect.top >= 0 && (rect.top - 100) <= point.y && rect.left >= 0 && rect.left <= point.x;
+            if (baseContext instanceof Activity && ((Activity) baseContext).getWindow() != null) {
+                Rect bounds = ((Activity) baseContext).getWindow().getWindowManager()
+                        .getCurrentWindowMetrics().getBounds();
+                return rect.top >= 0 && (rect.top - 100) <= bounds.height()
+                        && rect.left >= 0 && rect.left <= bounds.width();
             }
         }
         return false;

@@ -1,93 +1,68 @@
 #include <jni.h>
 #include <sys/stat.h>
-
-#include <string>
 #include <unistd.h>
-#include "sys/mman.h"
-#include <sys/prctl.h>
-#include <asm/unistd.h>
-#include <sys/stat.h>
-#include <asm-generic/fcntl.h>
-#include <fcntl.h>
+#include <time.h>
+#include <string>
+
+static bool isSceneOrRootBinaryPresent() {
+    struct stat st{};
+    return stat("/dev/cpuset/scene-daemon", &st) == 0
+            || stat("/system/bin/su", &st) == 0
+            || stat("/system/bin/suu", &st) == 0;
+}
 
 extern "C"
 JNIEXPORT jboolean JNICALL
 Java_fun_fpa_utils_SimpleDetect_detect(JNIEnv *env, jclass clazz) {
-
-    {
-        auto *ss = new struct stat();
-        auto stat_scene = stat("/dev/cpuset/scene-daemon", ss);
-        if (stat_scene == 0) {
-            return true;
-        }
-
-        auto *ss22 = new struct stat();
-        auto stat_su = stat("/system/bin/su", ss22);
-        if (stat_su == 0) {
-            return true;
-        }
-
-        stat_su = stat("/system/bin/suu", ss22);
-        if (stat_su == 0) {
-            return true;
-        }
+    (void) env;
+    (void) clazz;
+    if (isSceneOrRootBinaryPresent()) {
+        return true;
     }
+    struct stat scratch{};
     for (int i = 0; i < 8; ++i) {
-
-        for (int i = 0; i < 1024; ++i) {
-            stat("/system/bin/su", nullptr);
+        for (int n = 0; n < 1024; ++n) {
+            stat("/system/bin/su", &scratch);
         }
 
         struct timespec time_start{}, time_end{};
-
-        // 统计 /system/bin/su 的 stat 时间
         clock_gettime(CLOCK_MONOTONIC, &time_start);
-        for (int i = 0; i < 16; ++i) {
-            stat("/system/bin/su", nullptr);
+        for (int n = 0; n < 16; ++n) {
+            stat("/system/bin/su", &scratch);
         }
-
         clock_gettime(CLOCK_MONOTONIC, &time_end);
+        long diff_ns = (time_end.tv_sec - time_start.tv_sec) * 1000000000L
+                + (time_end.tv_nsec - time_start.tv_nsec);
 
-        long diff_ns = (time_end.tv_sec - time_start.tv_sec) * 1000000000L +
-                       (time_end.tv_nsec - time_start.tv_nsec);
-
-        // 统计 /system/bin/sh 的 stat 时间
         clock_gettime(CLOCK_MONOTONIC, &time_start);
-
-        for (int i = 0; i < 16; ++i) {
-            chmod("/system/bin/su", S_IXOTH);
+        for (int n = 0; n < 16; ++n) {
+            stat("/system/bin/sh", &scratch);
         }
-
         clock_gettime(CLOCK_MONOTONIC, &time_end);
-
-
-        long diff_ns2 = (time_end.tv_sec - time_start.tv_sec) * 1000000000L +
-                        (time_end.tv_nsec - time_start.tv_nsec);
+        long diff_ns2 = (time_end.tv_sec - time_start.tv_sec) * 1000000000L
+                + (time_end.tv_nsec - time_start.tv_nsec);
 
         if (diff_ns <= diff_ns2) {
             break;
         }
-
         if (i == 7) {
             return true;
         }
     }
-
-
-
     return false;
 }
-
 
 extern "C"
 JNIEXPORT void JNICALL
 Java_fun_fpa_utils_SimpleDetect_doStat(JNIEnv *env, jclass clazz, jint ppid) {
-    auto *stat_proc = new struct stat();
-    stat((std::string("/proc/").append(std::to_string(ppid + 1))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid + 2))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid + 3))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid - 4))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid - 3))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid - 2))).c_str(), stat_proc);
-    stat((std::string("/proc/").append(std::to_string(ppid - 1))).c_str(), stat_proc);
+    (void) env;
+    (void) clazz;
+    struct stat st{};
+    stat((std::string("/proc/").append(std::to_string(ppid + 1))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid + 2))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid + 3))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid - 4))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid - 3))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid - 2))).c_str(), &st);
+    stat((std::string("/proc/").append(std::to_string(ppid - 1))).c_str(), &st);
 }

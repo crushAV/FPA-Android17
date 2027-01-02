@@ -2,11 +2,14 @@ package fun.fpa.provider;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -19,6 +22,8 @@ import fun.fpa.IRemoteService;
 import fun.fpa.scope.DaemonServiceController;
 import fun.fpa.scope.ModuleScopeProvider;
 import fpa.remote.IRemoteAccessService;
+
+import java.util.zip.ZipFile;
 
 /**
  * FrameworkBridgeProvider 提供器，负责封装数据访问或能力分发逻辑。
@@ -48,6 +53,11 @@ public class FrameworkBridgeProvider extends ContentProvider {
             return super.call(method, arg, extras);
         }
 
+        if (!isCallerPatchedTarget()) {
+            Log.w(AUTHORITY, "Reject bridge request from non-patched caller uid=" + Binder.getCallingUid());
+            return noOpResult();
+        }
+
         refreshCallerScopeIfNeeded(extras);
 
         IRemoteService remoteService = FPAApp.service;
@@ -62,6 +72,60 @@ public class FrameworkBridgeProvider extends ContentProvider {
             result.putBinder(KEY_BINDER, NoOpRemoteAccessService.INSTANCE);
         }
         return result;
+    }
+
+    private Bundle noOpResult() {
+        Bundle result = new Bundle();
+        result.putBinder(KEY_BINDER, NoOpRemoteAccessService.INSTANCE);
+        return result;
+    }
+
+    /**
+     * 只允许已打补丁的目标应用获取真实 Binder。
+     *
+     * 不能使用 signature 权限：FPA 支持自定义签名打补丁，而且管理器签名证书随包公开，
+     * 签名权限既会误伤正常用户，也提供不了真正的身份边界。这里改为检查调用方当前安装的
+     * base APK 内是否真的存在 fpa/config.json，未打补丁的普通应用一律只拿到 NoOp。
+     */
+    private boolean isCallerPatchedTarget() {
+        int uid = Binder.getCallingUid();
+        if (uid == Process.myUid()) {
+            return true;
+        }
+        try {
+            String[] packages = requireContext().getPackageManager().getPackagesForUid(uid);
+            if (packages == null) {
+                return false;
+            }
+            for (String packageName : packages) {
+                if (isPatchedPackage(packageName)) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(AUTHORITY, "Failed to verify caller patched state", t);
+        }
+        return false;
+    }
+
+    private boolean isPatchedPackage(@NonNull String packageName) {
+        try {
+            PackageManager packageManager = requireContext().getPackageManager();
+            PackageInfo info = packageManager.getPackageInfo(packageName, 0);
+            if (info == null || info.applicationInfo == null) {
+                return false;
+            }
+            String sourceDir = info.applicationInfo.sourceDir;
+            if (TextUtils.isEmpty(sourceDir)) {
+                return false;
+            }
+            try (ZipFile zipFile = new ZipFile(sourceDir)) {
+                return zipFile.getEntry("fpa/config.json") != null;
+            }
+        } catch (Throwable t) {
+            Log.w(AUTHORITY, "Failed to inspect caller APK for " + packageName, t);
+            return false;
+        }
     }
 
     /**

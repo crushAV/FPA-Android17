@@ -12,6 +12,8 @@ import `fun`.fpa.BuildConfig
 import `fun`.fpa.patcher.PatchConfig
 import `fun`.fpa.scope.ModuleScopeProvider
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,6 +78,24 @@ object BackupManager {
     fun suggestedFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         return "FPA-backup-$stamp.fpa-backup.json"
+    }
+
+    /** 按字节上限流式读取备份文件，避免在 readText() 之前先把超大文件整体读进内存。 */
+    @Throws(BackupException::class)
+    fun readBackupText(input: InputStream): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_BACKUP_SIZE) {
+                throw BackupException("backup size invalid")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString("UTF-8")
     }
 
     /** 生成完整备份 JSON，包含格式版本、应用版本与 SHA-256 校验和。 */
@@ -276,8 +296,12 @@ object BackupManager {
 
     private fun parseExportDir(obj: JSONObject?): BackupExportDir? {
         if (obj == null) return null
+        val uri = obj.optString("uri", "").trim()
+        if (uri.isNotEmpty() && !uri.startsWith("content://")) {
+            throw BackupException("backup export dir invalid")
+        }
         return BackupExportDir(
-            uri = obj.optString("uri", "").trim(),
+            uri = uri,
             label = obj.optString("label", "").trim()
         )
     }

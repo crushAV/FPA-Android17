@@ -1,11 +1,13 @@
 package fpa.core.module;
 
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.text.TextUtils;
 import android.util.Log;
 
+import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -77,6 +79,7 @@ public class ModuleLoader {
      */
     public static void loadModule(String apkPath, String packageName, int requestedApiLevel){
         try {
+            validateModulePath(apkPath, packageName);
             int apiLevel = resolveApiLevel(apkPath, packageName, requestedApiLevel);
             WrapperLoadPlan wrapperLoadPlan = createWrapperLoadPlan(apiLevel);
             FPAHook.log0(TAG, "Loading module from " + apkPath + (TextUtils.isEmpty(packageName) ? "" : ", package=" + packageName) + ", apiLevel=" + apiLevel + ", wrappers=" + Arrays.toString(wrapperLoadPlan.wrapperNames));
@@ -93,6 +96,52 @@ public class ModuleLoader {
         } catch (Throwable throwable) {
             FPAHook.log0(TAG, "load module failed " + apkPath + "\n" + Log.getStackTraceString(throwable));
         }
+    }
+
+    /**
+     * 模块路径白名单校验。
+     *
+     * scope JSON 位于共享存储，内容可能被其它有存储权限的应用改写；不能直接信任其中的 apkPath。
+     * 只允许两类来源：
+     * 1. PackageManager 中该包名当前真实的 base APK（正常通过安装器安装的模块）；
+     * 2. 应用私有目录 files/fpa_modules/<packageName>.apk（补丁包内置模块解包结果）。
+     */
+    private static void validateModulePath(String apkPath, String packageName) throws Exception {
+        if (TextUtils.isEmpty(apkPath) || TextUtils.isEmpty(packageName)) {
+            throw new SecurityException("module path/package is empty");
+        }
+        Context context = AppEnv.appContext;
+        if (context == null) {
+            throw new SecurityException("module context unavailable");
+        }
+        File candidate = new File(apkPath).getCanonicalFile();
+        if (!candidate.isFile() || candidate.length() <= 0) {
+            throw new SecurityException("module APK missing or empty: " + apkPath);
+        }
+
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            PackageInfo info = packageManager.getPackageInfo(packageName, 0);
+            if (info != null && info.applicationInfo != null
+                    && !TextUtils.isEmpty(info.applicationInfo.sourceDir)) {
+                File installed = new File(info.applicationInfo.sourceDir).getCanonicalFile();
+                if (candidate.equals(installed)) {
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
+            // 未安装的包只可能是补丁包内置模块，继续检查私有目录白名单。
+        }
+
+        File embeddedDir = new File(context.getFilesDir(), "fpa_modules").getCanonicalFile();
+        File expectedEmbedded = new File(embeddedDir, packageName + ".apk").getCanonicalFile();
+        if (candidate.equals(expectedEmbedded)
+                && expectedEmbedded.getParentFile() != null
+                && expectedEmbedded.getParentFile().equals(embeddedDir)) {
+            return;
+        }
+        throw new SecurityException("module path is neither installed package sourceDir nor embedded module: "
+                + apkPath + " package=" + packageName);
     }
 
     /**

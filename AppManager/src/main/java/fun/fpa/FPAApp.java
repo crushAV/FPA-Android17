@@ -24,12 +24,31 @@ public class FPAApp extends Application {
     public static String fp_path;
 
     public static volatile IRemoteService service;
+    private static volatile Handler mainHandler;
+
+    private static Handler getMainHandler() {
+        Handler handler = mainHandler;
+        if (handler == null) {
+            synchronized (FPAApp.class) {
+                handler = mainHandler;
+                if (handler == null) {
+                    handler = new Handler(Looper.getMainLooper());
+                    mainHandler = handler;
+                }
+            }
+        }
+        return handler;
+    }
 
     /**
      * 在主线程弹出一条短提示。
      */
     public static void toast(String msg){
-        new Handler(Looper.getMainLooper()).post(()-> Toast.makeText(appContext, "" + msg, Toast.LENGTH_SHORT).show());
+        Context context = appContext;
+        if (context == null) {
+            return;
+        }
+        getMainHandler().post(()-> Toast.makeText(context, "" + msg, Toast.LENGTH_SHORT).show());
     }
 
     /**

@@ -154,9 +154,9 @@ fun ToolsScreen(state: MainUiState, actions: MainActions) {
                 var preview: BackupPreview? = null
                 var error: String? = null
                 try {
-                    val input = appContext.contentResolver.openInputStream(uri)
+                    val text = appContext.contentResolver.openInputStream(uri)
+                        ?.use { BackupManager.readBackupText(it) }
                         ?: throw IllegalStateException("open input stream failed")
-                    val text = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     json = text
                     preview = BackupManager.preview(appContext, text)
                 } catch (t: Throwable) {

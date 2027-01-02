@@ -1,15 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <!-- 安装 APK 与日志导出都暂存在应用私有 cacheDir，只暴露这一处；
+         不再配置 external-path / external-cache-path，避免把整个外部存储纳入可授权范围。 -->
     <cache-path
         name="install_apk_cache"
-        path="." />
-    <external-path
-        name="install_apk"
-        path="." />
-    <external-cache-path
-        name="install_apk_external_cache"
-        path="." />
-    <cache-path
-        name="log_export"
         path="." />
 </paths>

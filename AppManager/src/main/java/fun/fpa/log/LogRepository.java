@@ -27,6 +27,10 @@ public final class LogRepository {
     public static final String FRAMEWORK_SOURCE_ID = "_framework";
     private static final String LOG_ROOT_DIR_NAME = ".logs";
     private static final Pattern ENTRY_PATTERN = Pattern.compile("^(\\[\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}])\\s?(.*)$");
+    private static final Pattern PACKAGE_NAME_PATTERN =
+            Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$");
+    private static final Pattern SOURCE_ID_PATTERN =
+            Pattern.compile("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$");
 
     /**
      * 初始化LogRepository实例。
@@ -58,7 +62,8 @@ public final class LogRepository {
                 continue;
             }
             String sourceId = child.getName();
-            if (TextUtils.isEmpty(sourceId) || FRAMEWORK_SOURCE_ID.equals(sourceId)) {
+            if (TextUtils.isEmpty(sourceId) || FRAMEWORK_SOURCE_ID.equals(sourceId)
+                    || !SOURCE_ID_PATTERN.matcher(sourceId).matches()) {
                 continue;
             }
             if (!containsLogFiles(child)) {
@@ -76,7 +81,7 @@ public final class LogRepository {
      * 打开Reader相关内容。
      */
     public static PagedLogReader openReader(String targetPackageName, String sourceId) {
-        File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
+        File sourceDir = resolveSourceDir(targetPackageName, sourceId);
         return new PagedLogReader(sourceDir);
     }
 
@@ -85,7 +90,10 @@ public final class LogRepository {
      * 按文件序号从旧到新拼接，保证时间顺序。
      */
     public static String readAllText(String targetPackageName, String sourceId) {
-        File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
+        File sourceDir = resolveSourceDir(targetPackageName, sourceId);
+        if (sourceDir == null) {
+            return "";
+        }
         File[] files = sourceDir.listFiles();
         if (files == null || files.length == 0) {
             return "";
@@ -118,7 +126,10 @@ public final class LogRepository {
      * @return 是否全部删除成功。
      */
     public static boolean clearLogs(String targetPackageName, String sourceId) {
-        File sourceDir = new File(getLogRootDir(targetPackageName), sourceId);
+        File sourceDir = resolveSourceDir(targetPackageName, sourceId);
+        if (sourceDir == null) {
+            return false;
+        }
         File[] files = sourceDir.listFiles();
         if (files == null || files.length == 0) {
             return true;
@@ -151,8 +162,39 @@ public final class LogRepository {
      * 获取LogRootDir相关信息。
      */
     private static File getLogRootDir(String targetPackageName) {
+        if (TextUtils.isEmpty(targetPackageName)
+                || !PACKAGE_NAME_PATTERN.matcher(targetPackageName).matches()) {
+            return null;
+        }
         File storageRoot = Environment.getExternalStorageDirectory();
+        if (storageRoot == null) {
+            return null;
+        }
         return new File(storageRoot, "Android/media/" + targetPackageName + "/" + LOG_ROOT_DIR_NAME);
+    }
+
+    /**
+     * 解析日志源目录并保证结果严格位于该目标包自己的日志根目录下。
+     * targetPackageName 来自 Intent extras，sourceId 来自调用参数，两者都不能直接拼路径。
+     */
+    private static File resolveSourceDir(String targetPackageName, String sourceId) {
+        if (TextUtils.isEmpty(sourceId) || !SOURCE_ID_PATTERN.matcher(sourceId).matches()) {
+            return null;
+        }
+        File root = getLogRootDir(targetPackageName);
+        if (root == null) {
+            return null;
+        }
+        try {
+            File canonicalRoot = root.getCanonicalFile();
+            File candidate = new File(canonicalRoot, sourceId).getCanonicalFile();
+            if (!canonicalRoot.equals(candidate.getParentFile())) {
+                return null;
+            }
+            return candidate;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

@@ -92,7 +92,7 @@ public class Async {
         try {
             run.run();
         }catch (Throwable t){
-
+            Log.e("AsyncErr", "safeInvoke failed", t);
         }
     }
     /**
@@ -103,10 +103,11 @@ public class Async {
             try {
                 run.run();
             }catch (Throwable t){
+                Log.e("AsyncErr", "runOnUi failed", t);
                 try {
                     onFailed.run(t);
                 }catch (Throwable t2){
-
+                    Log.e("AsyncErr", "onFailed callback failed", t2);
                 }
             }
         });
@@ -119,7 +120,7 @@ public class Async {
             try {
                 run.run();
             }catch (Throwable t){
-
+                Log.e("AsyncErr", "delayed runOnUi failed", t);
             }
         },time);
     }
@@ -131,7 +132,7 @@ public class Async {
             try {
                 run.run();
             }catch (Throwable t){
-
+                Log.e("AsyncErr", "runOnUi failed", t);
             }
         });
     }
@@ -160,7 +161,7 @@ public class Async {
             try {
                 run.run();
             }catch (Throwable t){
-
+                Log.e("AsyncErr", "runCommon(" + tag + ") failed", t);
             }
         },tag).start();
     }
@@ -172,10 +173,11 @@ public class Async {
             try {
                 run.run();
             }catch (Throwable t){
+                Log.e("AsyncErr", "runCommon(" + tag + ") failed", t);
                 try {
                     onFailed.run(t);
                 }catch (Throwable t2){
-
+                    Log.e("AsyncErr", "runCommon onFailed failed", t2);
                 }
             }
         },tag).start();
