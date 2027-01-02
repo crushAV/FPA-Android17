@@ -1,5 +1,35 @@
 # Changelog
 
+## [5.9.5] - 2027-01-02
+
+过签稳定性与安全边界修复版本：收紧 Android 17 strong / GOTBinder 过签链路、启动降级与诊断，并加固桥接、模块加载、文件读取和临时目录隔离。
+
+### 过签核心与 Native
+
+- Android 17 `strong` 过签：`IPackageManager` transaction code 改为符号/版本表/动态探测三层兜底解析，新增 `transaction_codes`、`got_binder_match`、`got_binder_patch` 诊断并区分 degraded 状态
+- GOTBinder 扩展 `getPackageInfoVersioned` 与 `checkUidSignatures`，`getPackageInfo` 应答复用 Java helper 原位回写；修复 libbinder 能力探测假阴性并记录加固壳入口指纹
+- GOTBinder binder 应答改为线程内 LIFO 栈配对事务，避免 `BR_TRANSACTION_COMPLETE` 提前清栈并补全读写命令长度表
+- 新增 `hasUidSigningCertificate`，按 AIDL 参数解析 UID 覆盖 `checkUidSignatures` / `hasUidSigningCertificate`；Java 侧支持原始 X.509 证书入参，隐藏字段回退 `HiddenApiBypass`
+- `SigningInfo` 公钥改为从官方证书派生；摘要 hook 命中后重置 `MessageDigest`；`old_sign` 只记录当前 APK 实际签名者，不再混入密钥轮换历史证书
+- `SignBypass` 校验引擎真实启用结果与能力，seccomp 不可用时明确禁用而非假装启用；启动初始化拆分为分阶段降级并记录失败诊断
+- Native seccomp 重定向支持目标路径与源 APK inode 双重匹配、目标路径缓冲区过短保护与跳过诊断；补齐 binder/mix 重定向判定中的同类边界处理
+
+### 安全与兼容性加固
+
+- `FrameworkBridgeProvider` 仅向已打补丁的目标应用（base APK 含 `fpa/config.json`）返回真实 Binder，其它调用方返回 NoOp；保留自定义签名兼容，不增加 signature 权限
+- `ModuleLoader` 增加模块路径白名单：仅允许已安装包真实 base APK 或私有目录 `files/fpa_modules/<包名>.apk`，并校验 canonical path
+- `FPAInit` 分阶段捕获异常并记录 `stage_*` 诊断，局部失败按降级继续；补齐反射字段空检查并避免 `ExceptionInInitializerError`
+- 启动时 native 库提取后强制只读并校验（避免 `UnsatisfiedLinkError`），内置模块解包失败可重试且只读校验失败拒绝加载
+- 备份导入改为 4MB 流式读取；仓库索引网络与磁盘解压均设 64MB 上限；日志路径校验包名与 canonical 父目录
+- `DocumentHelper` 禁止 DOCTYPE/ENTITY 并关闭外部实体与 XInclude；`FileProvider` 仅暴露应用私有 cache 目录；系统备份排除 `custom_jks` 与 `fp.dex`；移除未使用的前台服务权限
+- Patch 预处理与 split 签名使用独立 `run_*` 缓存目录并清理过期目录，避免并行或重复 Patch 互相覆盖
+
+### 工程卫生
+
+- 删除 `FunLock`、`NamedRunningPool`、`PMHelper`、`SimpleDetect` 等无引用死代码
+- 修复 `RandomUtils` 随机边界越界、`LayoutUtils` 废弃 API、`FPAApp.toast` 空 Context 风险、`Async` 静默吞异常；`fpa.cpp` 修复空指针 `stat` 与无效 `chmod` 调用
+- 修复 `primary.prof` 路径误建目录、日志流未关闭、split 输入输出同路径截断等细节问题
+
 ## [5.9.0] - 2027-01-02
 
 ### 过签增强（Android 17）
