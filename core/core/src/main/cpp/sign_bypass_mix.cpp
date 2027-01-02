@@ -14,6 +14,8 @@
 #include <linux/seccomp.h>
 #include <linux/stat.h>
 #include <pthread.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <map>
 #include <string>
 #include <sys/ioctl.h>
@@ -34,6 +36,9 @@ static void *mix_target_mmap_addr = MAP_FAILED;
 static size_t mix_target_mmap_size = 0;
 static std::string mix_baseline_seccomp_line = "Seccomp:\t0";
 static std::string mix_baseline_seccomp_filters_line = "Seccomp_filters:\t0";
+static std::string mix_baseline_sigcgt_line;
+static std::string mix_baseline_sigign_line;
+static std::string mix_baseline_sigblk_line;
 static int mix_baseline_seccomp_value = 0;
 static pthread_mutex_t mix_proc_read_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::map<std::string, size_t> mix_proc_read_offsets;
@@ -52,6 +57,9 @@ static std::map<std::string, bool> mix_apk_fds;
 #endif
 #ifndef __NR_kill
 #define __NR_kill 129
+#endif
+#ifndef __NR_rt_sigaction
+#define __NR_rt_sigaction 134
 #endif
 
 #define SECMAGIC 0xABCDEF00
@@ -134,6 +142,7 @@ static bool mix_build_local_readlink_path(struct seccomp_notif *req, const char 
                                           std::string *local_path);
 static ssize_t mix_process_read(pid_t pid, void *local, const void *remote, size_t size);
 static void mix_send_syscall_result(struct seccomp_notif *req, int64_t value, int error);
+static ssize_t mix_process_write(pid_t pid, void *remote, const void *local, size_t size);
 
 static char mix_native_log_path[512] = {};
 static pthread_mutex_t mix_native_log_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -187,6 +196,99 @@ static void mix_native_log_line(const char *tag, const char *message) {
     long written = syscall(__NR_write, fd, line, static_cast<size_t>(len));
     (void) written;
     syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+}
+
+__attribute__((visibility("hidden")))
+static void mix_raw_append_log(const char *line, size_t len) {
+    if (mix_native_log_path[0] == '\0' || len == 0) {
+        return;
+    }
+    int fd = static_cast<int>(syscall(__NR_openat, AT_FDCWD, mix_native_log_path,
+                                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+                                      0666, static_cast<long>(SECMAGIC)));
+    if (fd < 0) {
+        return;
+    }
+    long written = syscall(__NR_write, fd, line, len);
+    (void) written;
+    syscall(__NR_close, fd, static_cast<long>(SECMAGIC));
+}
+
+// 壳在 kill(SIGKILL) 被伪成功后常继续执行 BRK #0 触发 SIGTRAP（不走 syscall，seccomp 无法拦截）。
+// 用常驻 SIGTRAP handler 吞掉同步 trap 并记录 PC；日志写入只用原始 syscall，避免信号处理函数自锁。
+__attribute__((visibility("hidden")))
+static void mix_sigtrap_handler(int, siginfo_t *info, void *ucontext) {
+    static volatile sig_atomic_t trap_logs = 0;
+    if (trap_logs >= 20) {
+        return;
+    }
+    trap_logs = trap_logs + 1;
+    unsigned long pc = 0;
+#if defined(__aarch64__)
+    if (ucontext != nullptr) {
+        ucontext_t *uc = static_cast<ucontext_t *>(ucontext);
+        pc = static_cast<unsigned long>(uc->uc_mcontext.pc);
+    }
+#endif
+    char line[320] = {};
+    size_t pos = 0;
+    auto put_str = [&](const char *text) {
+        while (text != nullptr && *text != '\0' && pos + 1 < sizeof(line)) {
+            line[pos++] = *text++;
+        }
+    };
+    auto put_dec = [&](long value) {
+        char tmp[24] = {};
+        int n = 0;
+        unsigned long uv;
+        if (value < 0) {
+            put_str("-");
+            uv = static_cast<unsigned long>(-(value + 1)) + 1;
+        } else {
+            uv = static_cast<unsigned long>(value);
+        }
+        do {
+            tmp[n++] = static_cast<char>('0' + (uv % 10));
+            uv /= 10;
+        } while (uv != 0 && n < 20);
+        while (n > 0 && pos + 1 < sizeof(line)) {
+            line[pos++] = tmp[--n];
+        }
+    };
+    auto put_hex = [&](unsigned long value) {
+        const char *digits = "0123456789abcdef";
+        char tmp[20] = {};
+        int n = 0;
+        do {
+            tmp[n++] = digits[value & 0xF];
+            value >>= 4;
+        } while (value != 0 && n < 16);
+        put_str("0x");
+        while (n > 0 && pos + 1 < sizeof(line)) {
+            line[pos++] = tmp[--n];
+        }
+    };
+    put_str("[signal-native] TrapDiag -> sig=SIGTRAP pc=");
+    put_hex(pc);
+    put_str(" code=");
+    put_dec(info != nullptr ? info->si_code : 0);
+    put_str(" addr=");
+    put_hex(reinterpret_cast<unsigned long>(info != nullptr ? info->si_addr : nullptr));
+    put_str(" pid=");
+    put_dec(getpid());
+    put_str(" tid=");
+    put_dec(static_cast<long>(syscall(SYS_gettid)));
+    put_str("\n");
+    mix_raw_append_log(line, pos);
+}
+
+__attribute__((visibility("hidden")))
+static void mix_install_sigtrap_handler() {
+    struct sigaction sa = {};
+    sa.sa_sigaction = mix_sigtrap_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTRAP, &sa, nullptr);
 }
 
 __attribute__((visibility("hidden")))
@@ -297,6 +399,7 @@ static bool mix_is_fatal_signal(int sig) {
         case SIGINT:
         case SIGQUIT:
         case SIGILL:
+        case SIGTRAP:
         case SIGABRT:
         case SIGBUS:
         case SIGFPE:
@@ -429,6 +532,9 @@ static void mix_capture_status_baseline() {
         mix_baseline_seccomp_value = atoi(value);
     }
     mix_read_status_line(content, "Seccomp_filters:", &mix_baseline_seccomp_filters_line);
+    mix_read_status_line(content, "SigCgt:", &mix_baseline_sigcgt_line);
+    mix_read_status_line(content, "SigIgn:", &mix_baseline_sigign_line);
+    mix_read_status_line(content, "SigBlk:", &mix_baseline_sigblk_line);
 }
 
 __attribute__((visibility("hidden")))
@@ -481,6 +587,8 @@ void mix_io_redirect_register(){
     add_nr(static_cast<uint32_t>(__NR_kill), MIX_FILTER_ARGS3);
     add_nr(static_cast<uint32_t>(__NR_tgkill), MIX_FILTER_ARGS3);
     add_nr(static_cast<uint32_t>(__NR_tkill), MIX_FILTER_ARGS3);
+    // SIGTRAP handler 安装后，拦截壳对 SIGTRAP disposition 的改写/查询，伪造为默认处理。
+    add_nr(static_cast<uint32_t>(__NR_rt_sigaction), MIX_FILTER_ARGS4);
     filter.push_back(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 
     auto append_magic_block = [&](size_t arg_offset) -> size_t {
@@ -1059,6 +1167,15 @@ static bool mix_build_sanitized_status(const std::string &status_path, std::stri
     mix_replace_status_line(content, "NoNewPrivs:", "NoNewPrivs:\t0");
     mix_replace_status_line(content, "Seccomp:", mix_baseline_seccomp_line.c_str());
     mix_replace_status_line(content, "Seccomp_filters:", mix_baseline_seccomp_filters_line.c_str());
+    if (!mix_baseline_sigcgt_line.empty()) {
+        mix_replace_status_line(content, "SigCgt:", mix_baseline_sigcgt_line.c_str());
+    }
+    if (!mix_baseline_sigign_line.empty()) {
+        mix_replace_status_line(content, "SigIgn:", mix_baseline_sigign_line.c_str());
+    }
+    if (!mix_baseline_sigblk_line.empty()) {
+        mix_replace_status_line(content, "SigBlk:", mix_baseline_sigblk_line.c_str());
+    }
     return true;
 }
 
@@ -2624,6 +2741,34 @@ static void mix_seccomp_notify_handler(){
             free(req);
             return;
         }
+    } else if (req->data.nr == __NR_rt_sigaction) {
+        int sig = static_cast<int>(req->data.args[0]);
+        if (sig == SIGTRAP) {
+            static int trap_sa_logs = 0;
+            if (trap_sa_logs < 8) {
+                trap_sa_logs++;
+                char detail[160] = {};
+                snprintf(detail, sizeof(detail),
+                         "nr=rt_sigaction sig=5 act=0x%lx oldact=0x%lx",
+                         static_cast<unsigned long>(req->data.args[1]),
+                         static_cast<unsigned long>(req->data.args[2]));
+                mix_native_log_line("SignalDiag", detail);
+            }
+            if (req->data.args[2] != 0) {
+                // 查询旧处理函数时写回全零（SIG_DFL），隐藏 FPA 的 SIGTRAP handler。
+                unsigned long zero_action[4] = {};
+                mix_process_write(static_cast<pid_t>(req->pid),
+                                  reinterpret_cast<void *>(req->data.args[2]),
+                                  zero_action, sizeof(zero_action));
+            }
+            if (req->data.args[1] != 0 || req->data.args[2] != 0) {
+                // 改写 disposition 也同样伪成功但不真正下发，保持常驻 handler。
+                mix_send_syscall_result(req, 0, 0);
+                free(resp);
+                free(req);
+                return;
+            }
+        }
     }
 
     resp->id = req->id;
@@ -2719,6 +2864,7 @@ static jboolean mix_io_redirect_impl(JNIEnv *env, jstring source_, jstring targe
         mix_binder_pm_redirect_register(env);
     }
     mix_capture_status_baseline();
+    mix_install_sigtrap_handler();
     mix_ensure_proc_fd_apk_fd();
     mix_io_redirect_register();
     fpa_diag_log("bypass", "seccomp_install", mix_seccomp_fd > 0 ? "ok" : "failed",

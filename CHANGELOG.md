@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.1.8] - 2027-01-02
+
+根据 6.1.7 现场 `SignalDiag` 结果继续封堵爱加密的双重自杀路径：`kill(SIGKILL)` 被拦截后壳改用 `BRK` 指令触发 `SIGTRAP` 终止进程。
+
+### 修复与诊断
+
+- **拦截 SIGKILL 后的 SIGTRAP**：新增常驻 `SIGTRAP` 信号处理器吞掉壳的 `BRK #0` 同步陷阱并记录 `TrapDiag`（PC、si_code、si_addr），使进程在 `kill(SIGKILL)` 被伪成功后不再被 `SIGTRAP` 杀死
+- **隐藏信号处理痕迹**：`Seccomp` 之外同步按启动基线清洗 `/proc/self/status` 的 `SigCgt` / `SigIgn` / `SigBlk`；seccomp 新增 `rt_sigaction` 通知，拦截壳对 `SIGTRAP` disposition 的改写与查询（查询伪造为 `SIG_DFL`，改写伪成功但保持常驻 handler）
+- **信号拦截补全**：致命信号列表加入 `SIGTRAP`，`kill`/`tgkill`/`tkill` 发送 `SIGTRAP` 时同样阻断
+
+### 版本
+
+- 版本号更新为 6.1.8（versionCode 75）
+
 ## [6.1.7] - 2027-01-02
 
 针对爱加密企业版 `s.h.e.l.l.A.instantiateClassLoader` 阶段被 `SIGKILL` 强制终止的问题，新增信号级拦截与落盘诊断。

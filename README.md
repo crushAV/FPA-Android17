@@ -16,7 +16,7 @@
 
 **FPA 免 root 的 Xposed 框架。** 开源仅供参考，BUG 反馈请移步 FunBox 群组：<https://t.me/QToolC>
 
-当前版本 **6.1.7**（versionCode 74）：在 6.1.6 日志查看器、全仓 UI 溢出适配与弹簧动效基础上，针对爱加密企业版 `instantiateClassLoader` 阶段被 `SIGKILL` 终止的问题，新增 seccomp 层 `kill`/`tgkill`/`tkill` 自自杀信号拦截与 `SignalDiag` 调用点落盘诊断，尝试阻止壳保护线程强杀进程并保留现场。
+当前版本 **6.1.8**（versionCode 75）：在 6.1.7 通过 seccomp 拦截爱加密 `kill(SIGKILL)` 自杀的基础上，进一步用常驻 `SIGTRAP` 处理器吞掉壳随后的 `BRK` 陷阱，并隐藏/伪造 `/proc/self/status` 信号状态与 `rt_sigaction(SIGTRAP)` 查询，继续尝试绕过企业壳的双重强杀。
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
