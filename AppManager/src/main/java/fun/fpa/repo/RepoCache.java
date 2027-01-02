@@ -324,6 +324,7 @@ public final class RepoCache {
         }
         jr.endObject();
 
+        result = sanitizeModules(result);
         result.sort((o1, o2) -> {
             int byAvail = Integer.compare(o2.avail_apps.size(), o1.avail_apps.size());
             if (byAvail != 0) {
@@ -331,6 +332,29 @@ public final class RepoCache {
             }
             return Long.compare(o2.new_version_time, o1.new_version_time);
         });
+        return result;
+    }
+
+    /**
+     * 过滤缺少包名的坏条目并按包名去重，避免列表出现重复 key 或点开详情时崩溃。
+     */
+    static List<RepoData.ModuleInfo> sanitizeModules(List<RepoData.ModuleInfo> source) {
+        List<RepoData.ModuleInfo> result = new ArrayList<>();
+        if (source == null) {
+            return result;
+        }
+        Set<String> seenPkgs = new HashSet<>();
+        for (RepoData.ModuleInfo info : source) {
+            if (info == null || info.pkg == null) {
+                continue;
+            }
+            String pkg = info.pkg.trim();
+            if (pkg.isEmpty() || !seenPkgs.add(pkg)) {
+                continue;
+            }
+            info.pkg = pkg;
+            result.add(info);
+        }
         return result;
     }
 

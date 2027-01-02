@@ -51,6 +51,7 @@ import `fun`.fpa.utils.RandomUtils
 import `fun`.fpa.utils.async.Async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.noties.markwon.Markwon
@@ -98,6 +99,12 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
 
     val moduleName = if (info.desc.isNullOrEmpty()) info.pkg else info.desc
     var tab by remember { mutableStateOf(0) }
+    var readmeReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // WebView 首次初始化开销较大，避开 Activity 打开转场的前几帧。
+        delay(280)
+        readmeReady = true
+    }
     var groups by remember { mutableStateOf<List<RepoVersionGroup>>(emptyList()) }
     var loadingVersions by remember { mutableStateOf(false) }
     var versionsLoaded by remember { mutableStateOf(false) }
@@ -150,7 +157,7 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
             )
 
             if (tab == 0) {
-                RepoReadme(info = info)
+                RepoReadme(info = info, ready = readmeReady)
             } else {
                 if (loadingVersions) {
                     LinearProgressIndicator(
@@ -268,20 +275,50 @@ fun RepoDetailScreen(pkg: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun RepoReadme(info: RepoData.ModuleInfo) {
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.javaScriptEnabled = false
-                loadDataWithBaseURL(null, info.readme_html ?: "", "text/html", "utf-8", null)
+private fun RepoReadme(info: RepoData.ModuleInfo, ready: Boolean) {
+    if (!ready) {
+        Box(modifier = Modifier.fillMaxSize())
+    } else {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    settings.javaScriptEnabled = false
+                    loadDataWithBaseURL(null, info.readme_html ?: "", "text/html", "utf-8", null)
+                }
+            },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.destroy()
             }
-        }
-    )
+        )
+    }
+}
+
+private val repoMarkwonLock = Any()
+
+@Volatile
+private var repoMarkwon: Markwon? = null
+
+/** Markwon 构建开销较高，所有版本卡片复用同一实例。 */
+private fun getRepoMarkwon(ctx: Context): Markwon {
+    repoMarkwon?.let { return it }
+    synchronized(repoMarkwonLock) {
+        repoMarkwon?.let { return it }
+        val built = Markwon.builder(ctx.applicationContext)
+            .usePlugin(SoftBreakAddsNewLinePlugin.create())
+            .usePlugin(HtmlPlugin.create())
+            .usePlugin(TablePlugin.create(ctx.applicationContext))
+            .usePlugin(StrikethroughPlugin.create())
+            .usePlugin(TaskListPlugin.create(ctx.applicationContext))
+            .build()
+        repoMarkwon = built
+        return built
+    }
 }
 
 @Composable
@@ -312,14 +349,7 @@ private fun RepoVersionCard(group: RepoVersionGroup, accent: androidx.compose.ui
                         TextView(ctx).apply {
                             textSize = 13f
                             setTextColor(colors.onSurface.toArgb())
-                            val markwon = Markwon.builder(ctx)
-                                .usePlugin(SoftBreakAddsNewLinePlugin.create())
-                                .usePlugin(HtmlPlugin.create())
-                                .usePlugin(TablePlugin.create(ctx))
-                                .usePlugin(StrikethroughPlugin.create())
-                                .usePlugin(TaskListPlugin.create(ctx))
-                                .build()
-                            markwon.setMarkdown(this, group.descText)
+                            getRepoMarkwon(ctx).setMarkdown(this, group.descText)
                         }
                     }
                 )

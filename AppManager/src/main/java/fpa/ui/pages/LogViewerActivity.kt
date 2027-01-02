@@ -181,14 +181,20 @@ private class LogViewerState(
         val sourceId = currentSourceId()
         Thread({
             val text = LogRepository.readAllText(targetPackageName, sourceId)
-            main.post {
-                if (text.isEmpty()) {
-                    toast(R.string.log_viewer_empty_logs)
-                    return@post
+            if (text.isEmpty()) {
+                main.post { toast(R.string.log_viewer_empty_logs) }
+                return@Thread
+            }
+            val out = try {
+                File(context.cacheDir, "fpa-log-" + System.currentTimeMillis() + ".txt").also { file ->
+                    FileOutputStream(file).use { fos -> fos.write(text.toByteArray(Charsets.UTF_8)) }
                 }
+            } catch (t: Throwable) {
+                main.post { toast(R.string.log_viewer_copy_failed) }
+                return@Thread
+            }
+            main.post {
                 try {
-                    val out = File(context.cacheDir, "fpa-log-" + System.currentTimeMillis() + ".txt")
-                    FileOutputStream(out).use { fos -> fos.write(text.toByteArray(Charsets.UTF_8)) }
                     val uri: Uri = FileProvider.getUriForFile(
                         context,
                         context.packageName + ".FileProvider",

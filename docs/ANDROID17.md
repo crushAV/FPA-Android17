@@ -1,9 +1,10 @@
-# Android 17（API 37）适配说明（5.8.1）
+# Android 17（API 37）适配说明（5.9.0）
 
 ## 预测性返回
 
 - **系统跨 Activity**：`FpaPage` 默认不注册 `BackHandler`，交由 Android 15+/17 框架按手势进度播放
-  `overrideActivityTransition` 注册的 `fpa_page_enter/exit/pop_enter/pop_exit` 转场；仅当页面需要退出确认
+  `overrideActivityTransition` 注册的 `fpa_page_enter/exit/pop_enter/pop_exit` 转场；5.9.0 起转场移除透明度渐隐，
+  改为不透明页面完整推入/让位，二级页首帧后延迟启用玻璃模糊；仅当页面需要退出确认
   （`PatchConfigScreen`）或临时不可返回（Patch 进行中）时通过 `interceptBack = true` + `PredictiveBackHandler`
   接管并播放应用内跟手动画，取消时弹簧回弹。
 - **应用内**：主界面非首页 Tab 使用 `PredictiveBackHandler` 跟手侧滑/缩放并回到「应用」页；首页 Tab 不拦截，

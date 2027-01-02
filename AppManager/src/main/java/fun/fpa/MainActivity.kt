@@ -364,18 +364,39 @@ class MainActivity : FpaActivity() {
             try {
                 val uri = file?.uri ?: return@selectFiles
                 val cachePath = cacheDir.absolutePath + "/cached_.apk"
-                FileUtils.delete(File(cachePath))
-                val selected = contentResolver.openInputStream(uri)
-                if (selected == null) {
-                    toast(getString(R.string.main_pick_file_failed))
-                    return@selectFiles
-                }
-                selected.use { ins ->
-                    FileOutputStream(cachePath).use { out ->
-                        DataUtils.copyStream(ins, out)
+                val appContext = applicationContext
+                // 大 APK 的复制可能持续数秒，放到后台线程避免主线程卡死/ANR。
+                Thread({
+                    try {
+                        FileUtils.delete(File(cachePath))
+                        val selected = appContext.contentResolver.openInputStream(uri)
+                        if (selected == null) {
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    toast(getString(R.string.main_pick_file_failed))
+                                }
+                            }
+                            return@Thread
+                        }
+                        selected.use { ins ->
+                            FileOutputStream(cachePath).use { out ->
+                                DataUtils.copyStream(ins, out)
+                            }
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                Patcher_PrePatch.doProcess(this, cachePath, null, false)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        Log.e("SystemFileSelector", Log.getStackTraceString(e))
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                toast(getString(R.string.main_process_apk_failed_format, e.message))
+                            }
+                        }
                     }
-                }
-                Patcher_PrePatch.doProcess(this, cachePath, null, false)
+                }, "fpa-pick-apk-copy").start()
             } catch (e: Exception) {
                 Log.e("SystemFileSelector", Log.getStackTraceString(e))
                 toast(getString(R.string.main_process_apk_failed_format, e.message))

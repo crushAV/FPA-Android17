@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -47,6 +48,7 @@ import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -129,22 +131,26 @@ fun RepoListScreen(onBack: () -> Unit) {
     }
 
     val keyword = query.trim().lowercase()
-    val filtered = modules.filter { info ->
-        val matchQuery = keyword.isEmpty() ||
-            info.pkg.orEmpty().lowercase().contains(keyword) ||
-            info.desc.orEmpty().lowercase().contains(keyword) ||
-            info.summary.orEmpty().lowercase().contains(keyword) ||
-            info.author.orEmpty().lowercase().contains(keyword)
-        val matchScope = scopeFilter.isNullOrEmpty() || info.full_avail_apps.orEmpty().contains(scopeFilter)
-        matchQuery && matchScope
-    }.sortedWith(
-        if (sortByTime) {
-            compareByDescending<RepoData.ModuleInfo> { it.new_version_time }
-        } else {
-            compareByDescending<RepoData.ModuleInfo> { it.avail_apps.orEmpty().size }
-                .thenByDescending { it.new_version_time }
+    val filtered by remember(keyword, sortByTime, scopeFilter) {
+        derivedStateOf {
+            modules.filter { info ->
+                val matchQuery = keyword.isEmpty() ||
+                    info.pkg.orEmpty().lowercase().contains(keyword) ||
+                    info.desc.orEmpty().lowercase().contains(keyword) ||
+                    info.summary.orEmpty().lowercase().contains(keyword) ||
+                    info.author.orEmpty().lowercase().contains(keyword)
+                val matchScope = scopeFilter.isNullOrEmpty() || info.full_avail_apps.orEmpty().contains(scopeFilter)
+                matchQuery && matchScope
+            }.sortedWith(
+                if (sortByTime) {
+                    compareByDescending<RepoData.ModuleInfo> { it.new_version_time }
+                } else {
+                    compareByDescending<RepoData.ModuleInfo> { it.avail_apps.orEmpty().size }
+                        .thenByDescending { it.new_version_time }
+                }
+            )
         }
-    )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         FpaPage(
@@ -154,6 +160,11 @@ fun RepoListScreen(onBack: () -> Unit) {
         ) {
             val accent = LocalAccentColor.current
             val listBackdrop = rememberLayerBackdrop()
+            var glassReady by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(280)
+                glassReady = true
+            }
             var barHeightPx by remember { mutableIntStateOf(0) }
             val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
             val listTopPadding = if (barHeightPx > 0) barHeight + 12.dp else 64.dp
@@ -166,7 +177,7 @@ fun RepoListScreen(onBack: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(listBackdrop)
+                        .then(if (glassReady) Modifier.layerBackdrop(listBackdrop) else Modifier)
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -257,10 +268,10 @@ fun RepoListScreen(onBack: () -> Unit) {
                                 }
                             }
                         } else {
-                            itemsIndexed(
+                            items(
                                 items = filtered,
-                                key = { index, info -> "${info.pkg.orEmpty()}#$index" }
-                            ) { _, info ->
+                                key = { info -> info.pkg }
+                            ) { info ->
                                 RepoModuleCard(
                                     info = info,
                                     onClick = {
@@ -280,6 +291,7 @@ fun RepoListScreen(onBack: () -> Unit) {
                 val filterActive = !filter.isNullOrEmpty()
                 FpaFloatingGlassBar(
                     backdrop = listBackdrop,
+                    enabled = glassReady,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()

@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +62,10 @@ import `fun`.fpa.R
  */
 @Composable
 fun FpaSplashHost(state: MainUiState, settings: ThemeSettings) {
-    var visible by remember { mutableStateOf(true) }
+    // 旋转/分屏/切换语言/清数据等 Activity 重建不应重播启动页；只有真正冷启动时 visible 初始为 true。
+    var visible by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
+        if (!visible) return@LaunchedEffect
         // 总时长约 850ms：淡出前停留约 610ms（期间最多等首屏数据到 610ms），淡出 240ms
         var waited = 0L
         while (state.loading && waited < 610L) {

@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:interpolator/fast_out_slow_in"
+    android:interpolator="@android:interpolator/linear"
     android:shareInterpolator="true">
-    <alpha
-        android:duration="260"
-        android:fromAlpha="1.0"
-        android:toAlpha="0.0" />
+    <!-- 当前页跟手完整右滑退出，保留不透明页面，避免预测返回时出现渐变消失。 -->
     <translate
-        android:duration="340"
+        android:duration="300"
         android:fromXDelta="0"
-        android:toXDelta="18%p" />
+        android:toXDelta="100%p" />
 </set>

@@ -260,6 +260,12 @@ fun FpaPage(
     val colors = MiuixTheme.colorScheme
     val animationColor = LocalAnimationColor.current
     val backdrop = rememberLayerBackdrop()
+    var glassReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // 转场首帧先画纯色顶栏，等 Activity 打开动画接近结束再启用玻璃模糊，避免首帧创建 RenderEffect 掉帧。
+        delay(280)
+        glassReady = true
+    }
     val pageBack = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     // 默认不注册返回拦截，让系统在 Android 15+ / 17 上直接驱动跨 Activity 的预测性返回转场；
@@ -320,7 +326,7 @@ fun FpaPage(
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = pageBack.value
-                    alpha = 1f - p * 0.18f
+                    // 预测性返回保持页面不透明，仅做跟手位移/缩小与压暗，避免渐隐感。
                     translationX = p * size.width * 0.24f
                     val scale = 1f - p * 0.045f
                     scaleX = scale
@@ -331,7 +337,7 @@ fun FpaPage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(backdrop)
+                    .then(if (glassReady) Modifier.layerBackdrop(backdrop) else Modifier)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             ) {
                 Spacer(Modifier.height(PageTopBarHeight))
@@ -355,7 +361,7 @@ fun FpaPage(
                 subtitle = subtitle,
                 onBack = onBack,
                 actions = actions,
-                backdrop = backdrop,
+                backdrop = if (glassReady) backdrop else null,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -442,6 +448,7 @@ fun FpaFloatingGlassBar(
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
     shape: Shape = Capsule(),
+    enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit
 ) {
     val glass = LocalGlassStyle.current
@@ -454,29 +461,34 @@ fun FpaFloatingGlassBar(
     )
     val lensPx = with(LocalDensity.current) { (glass.lensDp * 0.45f).toPx() }
     val innerShadowRadius = 8.dp
+    val glassModifier = if (enabled) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                blur(glass.blurDp.toPx())
+                lens(lensPx, lensPx)
+            },
+            highlight = {
+                Highlight.Default.copy(alpha = if (glass.isLight) 0.86f else 0.58f)
+            },
+            shadow = {
+                Shadow(alpha = if (glass.isLight) 0.16f else 0.30f)
+            },
+            innerShadow = {
+                InnerShadow(radius = innerShadowRadius, alpha = if (glass.isLight) 0.10f else 0.18f)
+            },
+            onDrawSurface = {
+                drawRect(surface.copy(alpha = glass.surfaceAlpha))
+            }
+        )
+    } else {
+        Modifier.background(surface.copy(alpha = glass.surfaceAlpha), shape)
+    }
     Row(
         modifier = modifier
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    blur(glass.blurDp.toPx())
-                    lens(lensPx, lensPx)
-                },
-                highlight = {
-                    Highlight.Default.copy(alpha = if (glass.isLight) 0.86f else 0.58f)
-                },
-                shadow = {
-                    Shadow(alpha = if (glass.isLight) 0.16f else 0.30f)
-                },
-                innerShadow = {
-                    InnerShadow(radius = innerShadowRadius, alpha = if (glass.isLight) 0.10f else 0.18f)
-                },
-                onDrawSurface = {
-                    drawRect(surface.copy(alpha = glass.surfaceAlpha))
-                }
-            )
+            .then(glassModifier)
             .border(0.8.dp, rim, shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -496,6 +508,7 @@ fun FpaSheet(
     val colors = MiuixTheme.colorScheme
     val animationColor = LocalAnimationColor.current
     val backdrop = rememberLayerBackdrop()
+    var glassReady by remember { mutableStateOf(false) }
     val appear = remember { Animatable(0f) }
     val backProgress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
@@ -504,6 +517,11 @@ fun FpaSheet(
     val sheetShape = remember { RoundedCornerShape(28.dp) }
     LaunchedEffect(Unit) {
         appear.animateTo(1f, tween(300, easing = FpaEaseOut))
+    }
+    LaunchedEffect(Unit) {
+        // 浮层入场首帧先画纯色顶栏，入场动画接近结束再启用玻璃模糊。
+        delay(220)
+        glassReady = true
     }
     fun resetAfterClose() {
         // 父级正常关闭时本浮层会在下一帧移出组合，作用域随之取消；
@@ -577,7 +595,8 @@ fun FpaSheet(
                 .graphicsLayer {
                     val p = backProgress.value
                     val a = appear.value
-                    alpha = a * (1f - p * 0.14f)
+                    // 返回手势不叠透明度渐隐；只有打开浮层时用 appear 做入场。
+                    alpha = a
                     translationX = p * size.width * 0.24f
                     translationY = (1f - a) * offsetPx
                     val scale = 1f - p * 0.045f
@@ -592,7 +611,7 @@ fun FpaSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(colors.background)
-                    .layerBackdrop(backdrop)
+                    .then(if (glassReady) Modifier.layerBackdrop(backdrop) else Modifier)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -620,7 +639,7 @@ fun FpaSheet(
                 title = title,
                 subtitle = subtitle,
                 onBack = dismiss,
-                backdrop = backdrop,
+                backdrop = if (glassReady) backdrop else null,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))

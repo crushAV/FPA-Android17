@@ -60,6 +60,7 @@ import `fun`.fpa.utils.SystemFileSelector
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -80,7 +81,8 @@ fun SignatureScreen(onBack: () -> Unit) {
     val animationColor = LocalAnimationColor.current
     val spacing = LocalUiSpacing.current
 
-    var signatures by remember { mutableStateOf(SignatureProvider.getSignatures()) }
+    var signatures by remember { mutableStateOf<List<SignConfig>>(emptyList()) }
+    var signaturesLoading by remember { mutableStateOf(true) }
     var form by remember { mutableStateOf<SignatureForm?>(null) }
     var deleteTarget by remember { mutableStateOf<SignConfig?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -89,7 +91,17 @@ fun SignatureScreen(onBack: () -> Unit) {
     val formBack = remember { Animatable(0f) }
 
     fun reload() {
-        signatures = SignatureProvider.getSignatures()
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+            signatures = loaded
+            signaturesLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+        signatures = loaded
+        signaturesLoading = false
     }
 
     fun loadAliases(editing: SignatureForm) {
@@ -112,6 +124,8 @@ fun SignatureScreen(onBack: () -> Unit) {
                     } else {
                         SigningUtils.listAliases(editing.jksBytes ?: ByteArray(0), requestKey)
                     }
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (t: Throwable) {
                     null
                 }
@@ -157,16 +171,24 @@ fun SignatureScreen(onBack: () -> Unit) {
                             context.getString(R.string.signature_select_file_title),
                             "*/*"
                         ) { file ->
-                            try {
-                                val input = context.contentResolver.openInputStream(file.uri)
-                                if (input == null) throw IllegalStateException(context.getString(R.string.common_file_open_failed))
-                                val bytes = input.use { DataUtils.readAllBytes(it) }
-                                form = SignatureForm(existing = null, jksBytes = bytes)
-                            } catch (t: Throwable) {
-                                notice = context.getString(
-                                    R.string.signature_save_failed_format,
-                                    t.message ?: t.toString()
-                                )
+                            scope.launch {
+                                try {
+                                    val bytes = withContext(Dispatchers.IO) {
+                                        val input = context.contentResolver.openInputStream(file.uri)
+                                            ?: throw IllegalStateException(
+                                                context.getString(R.string.common_file_open_failed)
+                                            )
+                                        input.use { DataUtils.readAllBytes(it) }
+                                    }
+                                    form = SignatureForm(existing = null, jksBytes = bytes)
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (t: Throwable) {
+                                    notice = context.getString(
+                                        R.string.signature_save_failed_format,
+                                        t.message ?: t.toString()
+                                    )
+                                }
                             }
                         }
                     },
@@ -175,6 +197,13 @@ fun SignatureScreen(onBack: () -> Unit) {
                     Text(text = stringResource(R.string.signature_add), style = MiuixTheme.textStyles.button)
                 }
                 Spacer(Modifier.height(spacing.listGap))
+                if (signaturesLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    )
+                }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         signatures.forEachIndexed { index, sign ->
@@ -309,7 +338,6 @@ fun SignatureScreen(onBack: () -> Unit) {
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = formBack.value
-                        alpha = 1f - p * 0.18f
                         translationX = p * size.width * 0.24f
                         val scale = 1f - p * 0.045f
                         scaleX = scale

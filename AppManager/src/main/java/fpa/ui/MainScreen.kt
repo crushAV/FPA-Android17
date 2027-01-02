@@ -169,7 +169,7 @@ fun MainScreen(state: MainUiState, themeSettings: ThemeSettings, actions: MainAc
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = tabBack.value
-                        alpha = 1f - p * 0.18f
+                        // 预测性返回只做跟手位移/缩小和压暗，不叠透明度渐隐，避免页面像淡出。
                         translationX = p * size.width * 0.24f
                         val scale = 1f - p * 0.045f
                         scaleX = scale

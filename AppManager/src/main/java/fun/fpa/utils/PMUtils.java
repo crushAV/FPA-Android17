@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -191,10 +192,8 @@ public class PMUtils {
                 if (!sourceFile.exists() || !sourceFile.isFile()) {
                     throw new IOException("APK not found: " + sourceFile.getAbsolutePath());
                 }
-                String targetName = isSplitInstall && i == 0 ? "base.apk" : sourceFile.getName();
-                while (!usedNames.add(targetName)) {
-                    targetName = i + "_" + sourceFile.getName();
-                }
+                String desiredName = isSplitInstall && i == 0 ? "base.apk" : sourceFile.getName();
+                String targetName = uniqueFileName(desiredName, i, usedNames);
                 File targetFile = new File(stageDir, targetName);
                 copyFileOrThrow(sourceFile, targetFile);
                 stagedPaths.add(targetFile.getAbsolutePath());
@@ -203,7 +202,24 @@ public class PMUtils {
         } catch (IOException e) {
             FileUtils.delete(stageDir);
             throw e;
+        } catch (RuntimeException e) {
+            FileUtils.delete(stageDir);
+            throw new IOException("Failed to stage APK for remote install", e);
         }
+    }
+
+    /**
+     * 生成互不冲突的文件名；即使 desiredName 恰好占用候选重名后缀也不会死循环。
+     */
+    static String uniqueFileName(String desiredName, int index, Set<String> usedNames) {
+        String base = desiredName == null || desiredName.isEmpty() ? "apk_" + index + ".apk" : desiredName;
+        String candidate = base;
+        int suffix = 1;
+        while (!usedNames.add(candidate)) {
+            candidate = index + "_" + suffix + "_" + base;
+            suffix++;
+        }
+        return candidate;
     }
 
     /**
@@ -273,7 +289,9 @@ public class PMUtils {
 
     private static void installApksBlocking(Context context, String baseApk, List<String> apkFiles){
         final Context appContext = context.getApplicationContext();
-        final String baseApkPath = appContext.getCacheDir() + "/base_install.apk";
+        // 每次安装使用独立临时名，避免并发安装互相覆盖/删除 base 文件。
+        final String baseApkPath = new File(appContext.getCacheDir(),
+                "base_install_" + UUID.randomUUID().toString().substring(0, 8) + ".apk").getAbsolutePath();
         PackageInstaller packageInstaller = appContext.getPackageManager().getPackageInstaller();
         int sessionId = -1;
         PackageInstaller.Session session = null;
@@ -306,12 +324,14 @@ public class PMUtils {
             session = packageInstaller.openSession(sessionId);
 
             // 写入所有 split apk 到 session
+            HashSet<String> usedEntryNames = new HashSet<>();
+            int entryIndex = 0;
             for (String path : mPatchs) {
                 File apk = new File(path);
                 if (!apk.isFile()) {
                     throw new IOException("APK not found: " + path);
                 }
-                String name = apk.getName();
+                String name = uniqueFileName(apk.getName(), entryIndex++, usedEntryNames);
                 long sizeBytes = apk.length();
                 try (OutputStream out = session.openWrite(name, 0, sizeBytes);
                      InputStream in = new FileInputStream(apk)) {

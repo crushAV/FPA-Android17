@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] - 2027-01-02
+## [5.9.0] - 2027-01-02
 
 ### 过签增强（Android 17）
 
@@ -9,6 +9,21 @@
 - 新增 `bypass_sign_enhance_mode`（`auto`/`on`/`off`）：默认按引擎自动选择增强等级；高风险 `getPackageInfo` hook 仅用于 strong / GOTBinder 或显式 `on`，并限制为公开 2 参重载、只处理本包请求；外包签名读取加入缓存，避免 Android 17 启动卡死回归
 - 原生防检测：mix 与 seccomp 档支持 `openat2` 路径重定向（保留 `open_how` 标志）；mix 补 `pread64`/`readv`/`preadv`/`preadv2` 的 `/proc/self/{status,maps,smaps}` 清洗并隐藏 FPA 临时库/缓存映射，非法 `readv iovcnt` 直接返回错误避免回退读取原始 maps；openat 路径改写失败改为返回 EFAULT，避免继续放行补丁包路径；远程路径改为按页分段读取直到 NUL，避免跨页读取失败；FPA 原生监控线程改用普通 binder 命名
 - 修复与适配：Android 17 `libbinder.so` 改用 `dl_iterate_phdr` 定位 GOT，相对动态指针回退改用真实加载基址；强档 seccomp 安装失败时记录降级诊断并继续 Java + binder 覆盖；`IProcessObserver.onProcessStarted` / `IUidObserver` 重载适配（b49df28）；mix openat 重定向增加 `mix_redirect_fd` 诊断事件
+
+### 启动页与转场体验
+
+- 启动页显示状态改为可保存状态：旋转、分屏、切换语言、清理数据等 Activity 重建不再重播启动页
+- 外观设置增加进程级缓存，二级页首帧不再重复读 SharedPreferences；清数据时同步失效缓存
+- 二级页跳转改为不透明页面的跟手推入/让位退出，预测性返回和返回滑动移除透明度渐隐；转场首帧后延迟启用顶栏/浮层玻璃模糊
+- 模块仓库：筛选排序结果缓存并改用稳定列表 key，详情页延迟初始化 WebView、复用 Markwon；签名管理异步加载签名列表；多用户管理切页签不再残留旧列表、缓存应用图标并避免启动期重复 binder 探测
+
+### 全量代码审计修复
+
+- 签名编辑内层的预测性返回补齐移除透明度渐隐，与页面/浮层/主标签的跟手转场保持一致
+- 主界面导入 APK、补丁页预置签名 APK、签名页导入 JKS 的文件读取改到后台线程，避免大文件阻塞主线程；日志分享写文件同样移出主线程
+- 仓库解析过滤空包名并按包名去重，避免列表重复 key 崩溃与详情页空包名异常；模块详情 WebView 退出时销毁释放
+- 修复安装 staging 重名文件冲突时的死循环、split 安装 session 重名条目与并发安装临时 base 文件互相覆盖；多用户切换页签时不再残留上一页签的错误提示
+- 修复补丁配置页重新生成配置时丢失 `bypass_sign_enhance_mode`、模块选择图标误用外层包名的问题；补充文件名去重与仓库清洗单测
 
 
 ## [5.8.1] - 2027-01-02

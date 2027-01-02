@@ -106,6 +106,7 @@ object AppDataCleaner {
                 }
             }
         }
+        fpa.ui.theme.ThemePreferences.invalidateCache()
     }
 
     private fun deleteChildren(dir: File?): Long {

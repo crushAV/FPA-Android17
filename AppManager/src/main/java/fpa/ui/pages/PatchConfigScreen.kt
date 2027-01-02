@@ -155,7 +155,8 @@ fun PatchConfigScreen(
     var installConflict by remember { mutableStateOf(false) }
 
     LaunchedEffect(resumeTick) {
-        signConfigs = SignatureProvider.getSignatures()
+        val loadedSigns = withContext(Dispatchers.IO) { SignatureProvider.getSignatures() }
+        signConfigs = loadedSigns
         signIndex = resolveSignIndex(signConfigs, signId, signIndex)
         val chosen = signConfigs.getOrNull(signIndex)
         if (chosen != null && chosen.p_custom_id != signId) {
@@ -293,6 +294,7 @@ fun PatchConfigScreen(
             hook_core = hookCore
             bypass_sign_engine = engine
             bypass_sign_type = PatchConfig.coerceBypassType(engine, bypassType)
+            bypass_sign_enhance_mode = PatchConfig.normalizeBypassEnhanceMode(config.bypass_sign_enhance_mode)
             inject_file_provider = injectFileProvider
             useDynamicLoader = dynamicLoaderEnabled
             standalone = standaloneMode
@@ -394,7 +396,7 @@ fun PatchConfigScreen(
                                     version = "${appInfo2?.versionName ?: ""} (${appInfo2?.versionCode ?: 0})",
                                     recommended = info.isRecommendedFor(packageInfo.packageName),
                                     icon = try {
-                                        drawableToImageBitmap(provider.getAppIconByPackageName(app.packageName))
+                                        drawableToImageBitmap(provider.getAppIconByPackageName(info.packageName))
                                     } catch (t: Throwable) {
                                         null
                                     }
@@ -595,21 +597,33 @@ fun PatchConfigScreen(
                             context.getString(R.string.patch_select_apk_for_signature),
                             "application/vnd.android.package-archive"
                         ) { file ->
-                            val cachePath = context.cacheDir.absolutePath + "/sign_temp.apk"
-                            try {
-                                val input = context.contentResolver.openInputStream(file.uri)
-                                if (input == null) throw IllegalStateException(context.getString(R.string.common_file_open_failed))
-                                input.use { ins ->
-                                    FileOutputStream(cachePath).use { os -> DataUtils.copyStream(ins, os) }
+                            patchScope.launch {
+                                val cachePath = context.cacheDir.absolutePath + "/sign_temp.apk"
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        val input = context.contentResolver.openInputStream(file.uri)
+                                        if (input == null) {
+                                            throw IllegalStateException(
+                                                context.getString(R.string.common_file_open_failed)
+                                            )
+                                        }
+                                        input.use { ins ->
+                                            FileOutputStream(cachePath).use { os ->
+                                                DataUtils.copyStream(ins, os)
+                                            }
+                                        }
+                                    }
+                                    extraApkPath = cachePath
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (t: Throwable) {
+                                    File(cachePath).delete()
+                                    extraApkPath = null
+                                    noticeMessage = context.getString(
+                                        R.string.patch_fetch_prebuilt_signature_failed_format,
+                                        t.message ?: t.toString()
+                                    )
                                 }
-                                extraApkPath = cachePath
-                            } catch (t: Throwable) {
-                                File(cachePath).delete()
-                                extraApkPath = null
-                                noticeMessage = context.getString(
-                                    R.string.patch_fetch_prebuilt_signature_failed_format,
-                                    t.message ?: t.toString()
-                                )
                             }
                         }
                     } else {

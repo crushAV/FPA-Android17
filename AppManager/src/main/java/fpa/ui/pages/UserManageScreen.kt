@@ -47,6 +47,7 @@ import fpa.ui.theme.LocalAccentColor
 import fpa.ui.theme.LocalUiSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import `fun`.fpa.BuildConfig
 import `fun`.fpa.FPAApp
@@ -103,12 +104,21 @@ fun UserManageScreen(
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var items by remember { mutableStateOf<List<ManagedAppItem>>(emptyList()) }
+    var loadedTab by remember { mutableStateOf(-1) }
     var reloadKey by remember { mutableStateOf(0) }
     var installTarget by remember { mutableStateOf<Pair<ManagedAppItem, List<RemoteUserInfo>>?>(null) }
     var resultTitle by remember { mutableStateOf<String?>(null) }
     var resultMessage by remember { mutableStateOf<String?>(null) }
+    val shownItems = if (loadedTab == tab) items else emptyList()
+    val shownLoading = loading || loadedTab != tab
+    val shownError = if (loadedTab == tab) errorMessage else null
 
     LaunchedEffect(tab, reloadKey) {
+        if (loadedTab != tab) {
+            loadedTab = tab
+            items = emptyList()
+            errorMessage = null
+        }
         loading = true
         errorMessage = null
         try {
@@ -160,6 +170,11 @@ fun UserManageScreen(
             onBack = onBack
         ) {
             val listBackdrop = rememberLayerBackdrop()
+            var glassReady by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(280)
+                glassReady = true
+            }
             var barHeightPx by remember { mutableStateOf(0) }
             val barHeight = with(LocalDensity.current) { barHeightPx.toDp() }
             val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -167,9 +182,9 @@ fun UserManageScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(listBackdrop)
+                        .then(if (glassReady) Modifier.layerBackdrop(listBackdrop) else Modifier)
                 ) {
-                    val error = errorMessage
+                    val error = shownError
                     if (error != null) {
                         Box(
                             modifier = Modifier
@@ -185,7 +200,7 @@ fun UserManageScreen(
                                 color = colors.onSurfaceVariantSummary
                             )
                         }
-                    } else if (!loading && items.isEmpty()) {
+                    } else if (!shownLoading && shownItems.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -213,7 +228,7 @@ fun UserManageScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(spacing.listGap)
                         ) {
-                            if (loading) {
+                            if (shownLoading) {
                                 item(key = "user_manage_loading") {
                                     LinearProgressIndicator(
                                         modifier = Modifier
@@ -222,7 +237,7 @@ fun UserManageScreen(
                                     )
                                 }
                             }
-                            items(items = items, key = { it.packageName }) { item ->
+                            items(items = shownItems, key = { it.packageName }) { item ->
                                 UserManageCard(
                                     item = item,
                                     formatUser = { formatUserLabel(it) },
@@ -240,6 +255,7 @@ fun UserManageScreen(
                 // 固定悬浮液态玻璃胶囊：模块 / App 切换
                 FpaFloatingGlassBar(
                     backdrop = listBackdrop,
+                    enabled = glassReady,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -368,6 +384,9 @@ private fun UserManageCard(item: ManagedAppItem, formatUser: (RemoteUserInfo?) -
     }
 }
 
+/** 多用户列表图标按“包名#版本号”缓存，切换页签/重载时避免重复加载和生成 Bitmap。 */
+private val userManageIconCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+
 private fun loadManagedApps(context: Context, itemType: Int): List<ManagedAppItem> {
     val remote = UserManagementActivity.requireRemoteService(context)
     val rawUsers = remote.getUsers() ?: emptyList()
@@ -386,12 +405,15 @@ private fun loadManagedApps(context: Context, itemType: Int): List<ManagedAppIte
         if (!include) continue
         if (!map.containsKey(pkg.packageName)) {
             val applicationInfo = pkg.applicationInfo ?: continue
+            val iconKey = "${pkg.packageName}#${pkg.longVersionCode}"
+            val icon = userManageIconCache[iconKey] ?: drawableToImageBitmap(applicationInfo.loadIcon(pm))
+                .also { if (it != null) userManageIconCache[iconKey] = it }
             map[pkg.packageName] = PendingApp(
                 packageName = pkg.packageName,
                 label = appInfo.name ?: pkg.packageName,
                 versionName = pkg.versionName ?: "",
                 versionCode = pkg.longVersionCode,
-                icon = drawableToImageBitmap(applicationInfo.loadIcon(pm))
+                icon = icon
             )
         }
     }
@@ -456,6 +478,7 @@ private fun buildAppInfo(pm: PackageManager, packageInfo: PackageInfo): IAppInfo
 /** 多用户管理页宿主 Activity。 */
 class UserManagementActivity : FpaActivity() {
     private var currentTab by mutableStateOf(TAB_MODULES)
+    private var firstResume = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -481,6 +504,11 @@ class UserManagementActivity : FpaActivity() {
 
     override fun onResume() {
         super.onResume()
+        // onCreate 已做过一次完整校验，首次 onResume 不再重复 binder 探测，避免占用转场首帧。
+        if (firstResume) {
+            firstResume = false
+            return
+        }
         if (!canUseFeature()) finish()
     }
 

@@ -118,6 +118,16 @@ class ThemePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("fpa_ui", Context.MODE_PRIVATE)
 
     fun load(): ThemeSettings {
+        cached?.let { return it }
+        synchronized(cacheLock) {
+            cached?.let { return it }
+            val loaded = readFromPrefs()
+            cached = loaded
+            return loaded
+        }
+    }
+
+    private fun readFromPrefs(): ThemeSettings {
         val modeName = prefs.getString(KEY_MODE, ThemeMode.System.name) ?: ThemeMode.System.name
         val mode = ThemeMode.entries.firstOrNull { it.name == modeName } ?: ThemeMode.System
         return ThemeSettings(
@@ -150,13 +160,30 @@ class ThemePreferences(context: Context) {
             .putBoolean(KEY_ANIM_FOLLOWS_ACCENT, settings.animationFollowsAccent)
             .putInt(KEY_ANIMATION_COLOR, settings.animationArgb)
             .apply()
+        cached = settings
     }
 
-    fun reset() = prefs.edit().clear().apply()
+    fun reset() {
+        prefs.edit().clear().apply()
+        cached = ThemeSettings()
+    }
 
-    private companion object {
+    companion object {
+        // 进程级缓存：避免每个二级页面在转场首帧重新读盘解析 SharedPreferences。
+        @Volatile
+        private var cached: ThemeSettings? = null
+        private val cacheLock = Any()
+
+        /** 直接清空共享偏好（如清数据）后让缓存失效，下次 load 重新读取默认值。 */
+        @JvmStatic
+        fun invalidateCache() {
+            synchronized(cacheLock) {
+                cached = null
+            }
+        }
+
         // 前两个键与 5.2 的存储格式保持一致，老用户升级后外观不会重置
-        const val KEY_MODE = "theme_mode"
+        private const val KEY_MODE = "theme_mode"
         const val KEY_DYNAMIC = "dynamic_color"
         const val KEY_ACCENT = "accent_preset"
         const val KEY_GLASS = "glass_intensity"
